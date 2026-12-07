@@ -39,3 +39,14 @@ def test_worker_refuses_invalid_verifier_configuration_before_claiming_work(tmp_
     assert conn.execute("SELECT COUNT(*) FROM civic_runs").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM civic_consumed_items").fetchone()[0] == 0
     conn.close()
+
+
+@pytest.mark.parametrize(("selected", "expected"), [
+    ("gpt-6-astra", "gpt-6-astra"),
+    ("gpt-6.1-terra", "claude-haiku-4.5"),
+    ("auto", "claude-haiku-4.5"),
+])
+def test_civic_drafting_model_falls_back_from_unvetted_choices(selected, expected):
+    from beehive.civic.ai_gateway import civic_drafting_model
+
+    assert civic_drafting_model(selected) == expected

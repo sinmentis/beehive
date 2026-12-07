@@ -151,6 +151,22 @@ async def test_civic_model_failure_happens_before_scheduling(tmp_path, monkeypat
     conn.close()
 
 
+async def test_civic_cycle_drafts_with_vetted_model_when_global_choice_is_unvetted(
+    tmp_path, monkeypatch,
+):
+    from scripts import run_collector
+    from beehive.db.connection import connect
+
+    db_path = str(tmp_path / "civic.db")
+    connect(db_path).close()
+    monkeypatch.setattr(run_collector, "load_model", lambda _conn: "gpt-6.1-terra")
+    preflight = AsyncMock(side_effect=RuntimeError("stop after preflight"))
+    monkeypatch.setattr(run_collector, "require_available_civic_models", preflight)
+    with pytest.raises(RuntimeError, match="stop after preflight"):
+        await run_collector.run_civic_cycle(db_path)
+    preflight.assert_awaited_once_with("claude-haiku-4.5")
+
+
 def test_civic_catch_up_preserves_failed_run_and_is_idempotent(tmp_path):
     from datetime import timedelta
     from beehive.civic.scheduling import enqueue_partymap_catch_up, schedule_partymap_civic_run

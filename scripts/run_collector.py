@@ -36,7 +36,11 @@ from beehive.collector.summary_rewrite import (
     rollback_summary_rewrite,
     run_summary_rewrite,
 )
-from beehive.civic.ai_gateway import CopilotCivicGateway, require_available_civic_models
+from beehive.civic.ai_gateway import (
+    CopilotCivicGateway,
+    civic_drafting_model,
+    require_available_civic_models,
+)
 from beehive.civic.events import CivicEventLogger
 from beehive.db.channels import list_channels
 from beehive.db.civic_notifications import recover_expired_notifications
@@ -177,8 +181,13 @@ async def run_civic_cycle(
     conn = connect(db_path)
     init_schema(conn)
     try:
-        model = load_model(conn)
+        selected = load_model(conn)
+        model = civic_drafting_model(selected)
         event_logger.emit("civic.models.started", phase="preflight", status="started")
+        if model != selected:
+            event_logger.emit(
+                "civic.models.fallback", phase="preflight", status="completed",
+                detail=f"selected model {selected!r} is not vetted for Civic; using {model!r}")
         try:
             await require_available_civic_models(model)
         except Exception as exc:

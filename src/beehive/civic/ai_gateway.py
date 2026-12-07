@@ -28,7 +28,7 @@ from enum import Enum
 from typing import Protocol
 
 from beehive.ai.model_catalog import BUILTIN_MODELS, LIST_TIMEOUT_SECONDS
-from beehive.ai.model_selection import UnsupportedModelError
+from beehive.ai.model_selection import DEFAULT_MODEL, UnsupportedModelError
 from beehive.civic.limits import AI_CALL_TIMEOUT_SECONDS
 
 # The provider recorded on every stage receipt. One value today; a column rather than a constant
@@ -155,6 +155,17 @@ def require_supported_model(model: str) -> str:
     return model
 
 
+def civic_drafting_model(selected: str) -> str:
+    """The drafting model Civic runs with, given the Owner's global model choice.
+
+    The global choice follows the live account catalog, which can offer models this build has
+    never vetted. Civic keeps its fixed allowlist, but an unvetted or automatic choice falls back
+    to the vetted default instead of failing every scheduled run until someone notices."""
+    if selected != "auto" and selected in _ALLOWED_MODEL_IDS:
+        return selected
+    return require_supported_model(DEFAULT_MODEL)
+
+
 def verifier_model_for(drafting_model: str) -> str:
     """Pin a strong verifier from a different family, never lexical order or an automatic route."""
     require_supported_model(drafting_model)
@@ -191,6 +202,7 @@ __all__ = [
     "CivicAiStage",
     "CivicModelError",
     "CivicModelGateway",
+    "civic_drafting_model",
     "CivicModelRequest",
     "CivicModelResponse",
     "CopilotCivicGateway",
