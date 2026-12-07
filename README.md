@@ -119,6 +119,12 @@ job, plus a nightly backup.
 Beehive 0.1.0 is an alpha. Its maintainer uses it every day, but database upgrades between versions
 aren't guaranteed yet.
 
+## Support
+
+If Beehive is useful to you, you can buy me a coffee on Ko-fi.
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/sinmentis)
+
 ## License
 
 [MIT](LICENSE)
