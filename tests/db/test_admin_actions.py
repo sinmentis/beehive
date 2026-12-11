@@ -5,6 +5,8 @@ import pytest
 
 from beehive.connectors.base import RawItem
 from beehive.db.admin_actions import (
+    _pack,
+    _unpack,
     clear_channel_with_undo,
     delete_channel_with_undo,
     delete_email_group_with_undo,
@@ -14,7 +16,12 @@ from beehive.db.admin_actions import (
 )
 from beehive.db.channels import create_channel
 from beehive.db.connection import connect, init_schema
-from beehive.db.email_groups import assign_channel, create_email_group
+from beehive.db.email_groups import (
+    assign_channel,
+    create_email_group,
+    get_monitor_minimum_discount,
+    set_monitor_minimum_discount,
+)
 from beehive.db.items import insert_new
 from beehive.db.sources import (
     create_source,
@@ -218,6 +225,41 @@ def test_email_group_delete_restores_group_and_memberships(conn):
         """,
         (group_id, channel_id),
     ).fetchone()
+
+
+@pytest.mark.parametrize("deleted", ["group", "channel"])
+def test_undo_restores_the_monitor_policy_its_delete_removed(conn, deleted):
+    group_id = create_email_group(conn, "Deals")
+    store = create_channel(conn, "Store", "", kind="monitor")
+    assign_channel(conn, group_id, store)
+    set_monitor_minimum_discount(conn, group_id, 30)
+
+    if deleted == "group":
+        action_id = delete_email_group_with_undo(conn, group_id, target_label="Deals")
+    else:
+        action_id = delete_channel_with_undo(conn, store, target_label="Store")
+    assert get_monitor_minimum_discount(conn, group_id) is None
+
+    undo_admin_action(conn, action_id)
+
+    assert get_monitor_minimum_discount(conn, group_id) == 30
+
+
+def test_undo_of_a_schema_9_group_delete_skips_the_dropped_discount_column(conn):
+    group_id = create_email_group(conn, "Old")
+    action_id = delete_email_group_with_undo(conn, group_id, target_label="Old")
+    packed = conn.execute(
+        "SELECT undo_payload FROM admin_actions WHERE id = ?", (action_id,)).fetchone()[0]
+    payload = _unpack(packed)
+    payload["email_groups"][0]["minimum_discount_percent"] = 30
+    payload.pop("email_group_monitor_policies")
+    conn.execute(
+        "UPDATE admin_actions SET undo_payload = ? WHERE id = ?", (_pack(payload), action_id))
+    conn.commit()
+
+    undo_admin_action(conn, action_id)
+
+    assert conn.execute("SELECT 1 FROM email_groups WHERE id = ?", (group_id,)).fetchone()
 
 
 def test_undo_rejects_expired_action(conn):

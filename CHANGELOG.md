@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-11
+
+### Changed
+
+- Email groups no longer carry product rules of their own. The minimum product discount is now a
+  Monitor policy: it shows under the channel list only while the group includes a Monitor
+  channel, and it goes away when the last one leaves, so news-only groups such as a daily digest
+  never have it. Existing thresholds on groups with Monitor channels carry over unchanged.
+- Schema 10 moves the threshold into its own table. It is not backward compatible: a 1.3.0 image
+  refuses to start on a migrated database, so rolling back past this release needs the
+  pre-migration backup.
+
 ## [1.3.0] - 2026-12-11
 
 ### Added

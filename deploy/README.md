@@ -152,6 +152,11 @@ deploy/release.sh promote rollback
 
 ## One-time upgrade tasks
 
+Release 1.4.0 requires schema version 10. The backed-up migration copies each email group's
+minimum product discount into the Monitor policy table when the group has a Monitor channel, then
+drops the old column. Schema 10 raises the compatible version, so `promote rollback` to 1.3.0 will
+refuse to start; to roll back, restore the backup `migrate` took before promoting the old image.
+
 The reading UX follow-up uses the existing schema 7. After release, configure **Email groups >
 Website links** with the site's base HTTP(S) address to enable email return links. This is the
 `site_url` setting, not a value inferred from request headers. Leaving it blank preserves ordinary

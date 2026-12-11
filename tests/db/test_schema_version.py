@@ -32,6 +32,7 @@ _FINGERPRINTS = {
     7: "e3b8fbd4fed14bcb06e6bfb201fc0c9dcdf016a479d9c94d2ad4f94fd52c10de",
     8: "b580791410dfe47a1c26b6b04777d4b1f984662efd02bf0eb39031b4e74a273f",
     9: "7ec8f3b2f484860a4a3f45c3049ba549a657a97088591d592da11d5a7c5522b8",
+    10: "8be0eefa68564ff9f760b453cb57555be857b291e385f9adb73cabc3bf4e35e3",
 }
 
 
@@ -103,25 +104,41 @@ def test_current_database_skips_the_reconcile(conn):
     ).fetchone() is None
 
 
-def test_upgrade_adds_disabled_discount_filter_without_changing_existing_groups(conn):
+def test_upgrade_moves_discount_threshold_into_monitor_policy(conn):
+    """Schema 9 stored the threshold on every group. Schema 10 keeps it only where a Monitor
+    channel can use it, and drops the column so no news-only group carries it again."""
     init_schema(conn)
+    conn.execute("DROP TABLE email_group_monitor_policies")
     conn.execute(
-        "UPDATE email_groups SET subject_template = 'Saved subject', "
-        "send_interval_hours = 48 WHERE name = 'Default'"
+        "ALTER TABLE email_groups ADD COLUMN minimum_discount_percent INTEGER NOT NULL DEFAULT 0 "
+        "CHECK (minimum_discount_percent BETWEEN 0 AND 100)"
     )
-    conn.execute("ALTER TABLE email_groups DROP COLUMN minimum_discount_percent")
-    conn.execute("PRAGMA user_version = 8")
+    conn.execute("INSERT INTO channels (name, profile, kind) VALUES ('Store', '', 'monitor')")
+    conn.execute("INSERT INTO channels (name, profile, kind) VALUES ('News', '', 'editorial')")
+    conn.execute(
+        "INSERT INTO email_groups (name, minimum_discount_percent, subject_template) "
+        "VALUES ('Deals', 30, 'Saved subject'), ('Daily', 40, ''), ('Off', 0, '')"
+    )
+    conn.execute(
+        "INSERT INTO email_group_channels (email_group_id, channel_id) "
+        "SELECT g.id, c.id FROM email_groups g, channels c "
+        "WHERE (g.name, c.name) IN (VALUES ('Deals', 'Store'), ('Daily', 'News'))"
+    )
+    conn.execute("PRAGMA user_version = 9")
     conn.commit()
 
     init_schema(conn)
 
-    group = dict(conn.execute("SELECT * FROM email_groups WHERE name = 'Default'").fetchone())
-    assert group["minimum_discount_percent"] == 0
-    assert group["subject_template"] == "Saved subject"
-    assert group["send_interval_hours"] == 48
-    with pytest.raises(sqlite3.IntegrityError):
-        conn.execute("UPDATE email_groups SET minimum_discount_percent = 101")
-    conn.rollback()
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(email_groups)")}
+    assert "minimum_discount_percent" not in columns
+    policies = dict(conn.execute(
+        "SELECT g.name, p.minimum_discount_percent FROM email_group_monitor_policies p "
+        "JOIN email_groups g ON g.id = p.email_group_id"
+    ).fetchall())
+    assert policies == {"Deals": 30}
+    assert conn.execute(
+        "SELECT subject_template FROM email_groups WHERE name = 'Deals'"
+    ).fetchone()[0] == "Saved subject"
 
 
 @pytest.mark.parametrize("old_version", [0, 5])

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from beehive.digest.selection import select_channel_events
+from beehive.digest.selection import MonitorEmailPolicy, select_channel_events
 
 NOW = datetime(2026, 9, 28, 3, 0, tzinfo=timezone.utc)
 _FRESH_FETCH = (NOW - timedelta(hours=4)).isoformat()
@@ -44,7 +44,10 @@ def _select(events, channel, sources=None, seen=frozenset(), period=timedelta(da
             minimum_discount_percent=0):
     return select_channel_events(
         events, channel, sources or _sources(), now=NOW, seen_fingerprints=seen,
-        delivery_period=period, minimum_discount_percent=minimum_discount_percent)
+        delivery_period=period,
+        monitor_policy=(
+            MonitorEmailPolicy(minimum_discount_percent) if minimum_discount_percent else None
+        ))
 
 
 def test_news_older_than_three_days_expires_instead_of_lingering():

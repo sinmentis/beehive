@@ -343,6 +343,23 @@
     syncScheduleFields();
   });
 
+  // Monitor-only Email Group rules show only while a Monitor channel is selected. The server
+  // renders the initial state (including a validation error), so this only reacts to changes.
+  document.querySelectorAll("[data-monitor-policy]").forEach((policy) => {
+    const form = policy.closest("form");
+    if (!form) return;
+    form.addEventListener("change", (event) => {
+      if (!event.target.matches?.("input[name='channel_ids']")) return;
+      const active = Boolean(
+        form.querySelector("input[name='channel_ids'][data-kind='monitor']:checked"),
+      );
+      policy.hidden = !active;
+      policy.querySelectorAll("input").forEach((input) => {
+        input.disabled = !active;
+      });
+    });
+  });
+
   const namedDraftKey = (name) => `beehive:draft:${name}`;
   const draftKeyFor = (form) => form.dataset.draftKey
     ? namedDraftKey(form.dataset.draftKey)

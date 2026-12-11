@@ -1,10 +1,14 @@
+import sqlite3
+
 import pytest
 
 from beehive.db.channels import create_channel
 from beehive.db.connection import connect, init_schema
 from beehive.db.email_groups import (assign_channel, create_email_group, delete_email_group,
-                                      get_channel_group, get_email_group, list_email_groups,
-                                      list_member_channels, mark_checked, mark_sent, unassign_channel,
+                                      get_channel_group, get_email_group,
+                                      get_monitor_minimum_discount, list_email_groups,
+                                      list_member_channels, mark_checked, mark_sent,
+                                      set_monitor_minimum_discount, unassign_channel,
                                       update_email_group)
 
 
@@ -67,27 +71,68 @@ def test_update_email_group_blank_recipient_clears_override(conn):
     assert get_email_group(conn, group_id)["recipient_email"] is None
 
 
-def test_group_discount_survives_other_edits_and_can_be_disabled(conn):
-    group_id = create_email_group(conn, "Deals", minimum_discount_percent=30)
-    update_email_group(conn, group_id, "Renamed", "", None, 24)
-    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 30
+def _monitor_group(conn, name="Deals"):
+    group_id = create_email_group(conn, name)
+    channel_id = create_channel(conn, f"{name} monitor", "", kind="monitor")
+    assign_channel(conn, group_id, channel_id)
+    return group_id, channel_id
 
-    update_email_group(
-        conn, group_id, "Renamed", "", None, 24, minimum_discount_percent=0,
-    )
-    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 0
+
+def test_monitor_discount_is_a_separate_policy_that_survives_group_edits(conn):
+    group_id, _ = _monitor_group(conn)
+    set_monitor_minimum_discount(conn, group_id, 30)
+    update_email_group(conn, group_id, "Renamed", "", None, 24)
+    assert get_monitor_minimum_discount(conn, group_id) == 30
+    assert "minimum_discount_percent" not in get_email_group(conn, group_id)
+
+    set_monitor_minimum_discount(conn, group_id, 0)
+    assert get_monitor_minimum_discount(conn, group_id) is None
 
 
 @pytest.mark.parametrize("value", [-1, 101, 30.5, True, "30"])
-def test_group_discount_rejects_invalid_values_on_create_and_update(conn, value):
+def test_monitor_discount_rejects_invalid_values(conn, value):
+    group_id, _ = _monitor_group(conn)
+    set_monitor_minimum_discount(conn, group_id, 30)
     with pytest.raises(ValueError, match="minimum_discount_percent"):
-        create_email_group(conn, "Invalid", minimum_discount_percent=value)
-    group_id = create_email_group(conn, "Valid", minimum_discount_percent=30)
-    with pytest.raises(ValueError, match="minimum_discount_percent"):
-        update_email_group(
-            conn, group_id, "Valid", "", None, 24, minimum_discount_percent=value,
-        )
-    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 30
+        set_monitor_minimum_discount(conn, group_id, value)
+    assert get_monitor_minimum_discount(conn, group_id) == 30
+
+
+def test_text_only_group_cannot_hold_a_monitor_policy(conn):
+    group_id = create_email_group(conn, "Daily news")
+    assign_channel(conn, group_id, create_channel(conn, "News", "", kind="editorial"))
+    with pytest.raises(ValueError, match="Monitor channel"):
+        set_monitor_minimum_discount(conn, group_id, 30)
+    # The schema holds the rule for writers that skip the API.
+    with pytest.raises(sqlite3.IntegrityError, match="Monitor channel"):
+        conn.execute(
+            "INSERT INTO email_group_monitor_policies VALUES (?, 30)", (group_id,))
+    conn.rollback()
+    set_monitor_minimum_discount(conn, group_id, 0)
+    assert get_monitor_minimum_discount(conn, group_id) is None
+
+
+@pytest.mark.parametrize("remove", ["unassign", "move", "delete_channel"])
+def test_policy_goes_with_the_last_monitor_channel(conn, remove):
+    group_id, channel_id = _monitor_group(conn)
+    assign_channel(conn, group_id, create_channel(conn, "News", "", kind="editorial"))
+    set_monitor_minimum_discount(conn, group_id, 30)
+    if remove == "unassign":
+        unassign_channel(conn, channel_id)
+    elif remove == "move":
+        assign_channel(conn, create_email_group(conn, "Other"), channel_id)
+    else:
+        conn.execute("DELETE FROM channels WHERE id = ?", (channel_id,))
+        conn.commit()
+    assert get_monitor_minimum_discount(conn, group_id) is None
+
+
+def test_policy_stays_while_another_monitor_channel_remains(conn):
+    group_id, channel_id = _monitor_group(conn)
+    assign_channel(conn, group_id, create_channel(conn, "Second", "", kind="monitor"))
+    set_monitor_minimum_discount(conn, group_id, 30)
+    unassign_channel(conn, channel_id)
+    assert get_monitor_minimum_discount(conn, group_id) == 30
 
 
 def test_delete_email_group_removes_it(conn):

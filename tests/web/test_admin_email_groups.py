@@ -14,8 +14,10 @@ from beehive.db.email_groups import (
     create_email_group,
     get_channel_group,
     get_email_group,
+    get_monitor_minimum_discount,
     list_email_groups,
     list_member_channels,
+    set_monitor_minimum_discount,
 )
 from beehive.db.item_events import mark_item_events_ready, record_or_coalesce_event
 from beehive.db.items import insert_new_returning_id, update_ai_ranking_by_id
@@ -114,12 +116,16 @@ def test_new_email_group_form_notes_channel_already_in_another_group(authed_clie
 
 
 def test_create_email_group_succeeds_and_redirects_to_edit_page(authed_client, db_path):
+    conn = connect(db_path)
+    store = create_channel(conn, "Store", "", kind="monitor")
+    conn.close()
     resp = authed_client.post("/admin/email-groups/new", data={
         "name": "Weekly Roundup",
         "subject_template": "Weekly \u00b7 {date}",
         "recipient_email": "owner@example.com",
         "send_interval_hours": "168",
         "minimum_discount_percent": "30",
+        "channel_ids": [str(store)],
         "csrf_token": "csrf1",
     })
     assert resp.status_code == 303
@@ -131,7 +137,7 @@ def test_create_email_group_succeeds_and_redirects_to_edit_page(authed_client, d
     assert new_group["subject_template"] == "Weekly \u00b7 {date}"
     assert new_group["recipient_email"] == "owner@example.com"
     assert new_group["send_interval_hours"] == 168
-    assert new_group["minimum_discount_percent"] == 30
+    assert get_monitor_minimum_discount(conn, new_group["id"]) == 30
     assert resp.headers["location"] == (
         f"/admin/email-groups/{new_group['id']}/edit?created=1"
     )
@@ -298,6 +304,7 @@ def test_edit_email_group_form_shows_member_channel_checked(authed_client, db_pa
 def test_update_email_group_saves_changes_and_redirects(authed_client, db_path):
     conn = connect(db_path)
     group_id = create_email_group(conn, "Weekly", "Weekly \u00b7 {date}")
+    store = create_channel(conn, "Store", "", kind="monitor")
     conn.close()
 
     resp = authed_client.post(f"/admin/email-groups/{group_id}/edit", data={
@@ -306,6 +313,7 @@ def test_update_email_group_saves_changes_and_redirects(authed_client, db_path):
         "recipient_email": "owner@example.com",
         "send_interval_hours": "48",
         "minimum_discount_percent": "40",
+        "channel_ids": [str(store)],
         "csrf_token": "csrf1",
     })
     assert resp.status_code == 303
@@ -317,23 +325,68 @@ def test_update_email_group_saves_changes_and_redirects(authed_client, db_path):
     assert group["subject_template"] == "New subject \u00b7 {date}"
     assert group["recipient_email"] == "owner@example.com"
     assert group["send_interval_hours"] == 48
-    assert group["minimum_discount_percent"] == 40
+    assert get_monitor_minimum_discount(conn, group_id) == 40
     page = fromstring(authed_client.get(f"/admin/email-groups/{group_id}/edit").text)
-    assert page.xpath('string(//input[@name="minimum_discount_percent"]/@value)') == "40"
+    field, = page.xpath('//input[@name="minimum_discount_percent"]')
+    assert field.get("value") == "40"
+    assert field.get("disabled") is None
+    assert page.xpath("//*[@data-monitor-policy]/@hidden") == []
+
+
+def _deals_group(conn, minimum):
+    group_id = create_email_group(conn, "Deals")
+    store = create_channel(conn, "Store", "", kind="monitor")
+    assign_channel(conn, group_id, store)
+    set_monitor_minimum_discount(conn, group_id, minimum)
+    return group_id, store
+
+
+@pytest.mark.parametrize("editing", [False, True])
+def test_text_only_group_has_no_discount_policy(authed_client, db_path, editing):
+    """News-only groups have nothing a product discount could apply to, so the field stays
+    hidden and disabled, and a hand-crafted post with a threshold is refused before saving."""
+    conn = connect(db_path)
+    group_id = create_email_group(conn, "Daily news")
+    news = create_channel(conn, "News", "", kind="editorial")
+    assign_channel(conn, group_id, news)
+    conn.close()
+    url = f"/admin/email-groups/{group_id}/edit" if editing else "/admin/email-groups/new"
+
+    page = fromstring(authed_client.get(url).text)
+    policy, = page.xpath("//*[@data-monitor-policy]")
+    assert policy.get("hidden") is not None
+    assert policy.xpath(".//input")[0].get("disabled") is not None
+
+    response = authed_client.post(url, data={
+        "name": "Changed", "subject_template": "News", "send_interval_hours": "24",
+        "minimum_discount_percent": "30", "channel_ids": [str(news)], "csrf_token": "csrf1",
+    })
+    assert response.status_code == 400
+    assert "only applies to Monitor channels" in response.text
+    conn = connect(db_path)
+    assert get_monitor_minimum_discount(conn, group_id) is None
+    assert all(group["name"] != "Changed" for group in list_email_groups(conn))
+    conn.close()
+
+    saved = authed_client.post(url, data={
+        "name": "Saved", "subject_template": "News", "send_interval_hours": "24",
+        "channel_ids": [str(news)], "csrf_token": "csrf1",
+    })
+    assert saved.status_code == 303
 
 
 @pytest.mark.parametrize("editing", [False, True])
 @pytest.mark.parametrize("value", ["-1", "101", "30.5", "invalid"])
 def test_group_form_rejects_invalid_discount(authed_client, db_path, editing, value):
     conn = connect(db_path)
-    group_id = create_email_group(conn, "Deals", minimum_discount_percent=30)
+    group_id, store = _deals_group(conn, 30)
     url = f"/admin/email-groups/{group_id}/edit" if editing else "/admin/email-groups/new"
     response = authed_client.post(url, data={
         "name": "Changed", "subject_template": "Deals", "send_interval_hours": "24",
-        "minimum_discount_percent": value, "csrf_token": "csrf1",
+        "minimum_discount_percent": value, "channel_ids": [str(store)], "csrf_token": "csrf1",
     })
     assert response.status_code == 422
-    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 30
+    assert get_monitor_minimum_discount(conn, group_id) == 30
     assert all(group["name"] != "Changed" for group in list_email_groups(conn))
     conn.close()
 
@@ -347,16 +400,17 @@ def test_group_form_preserves_discount_after_other_errors(
     authed_client, db_path, editing, invalid,
 ):
     conn = connect(db_path)
-    group_id = create_email_group(conn, "Deals", minimum_discount_percent=40)
+    group_id, store = _deals_group(conn, 40)
     url = f"/admin/email-groups/{group_id}/edit" if editing else "/admin/email-groups/new"
     response = authed_client.post(url, data={
         "name": "Deals", "subject_template": "Deals", "send_interval_hours": "24",
-        "minimum_discount_percent": "30", "csrf_token": "csrf1", **invalid,
+        "minimum_discount_percent": "30", "channel_ids": [str(store)], "csrf_token": "csrf1",
+        **invalid,
     })
     assert response.status_code == 400
     page = fromstring(response.text)
     assert page.xpath('string(//input[@name="minimum_discount_percent"]/@value)') == "30"
-    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 40
+    assert get_monitor_minimum_discount(conn, group_id) == 40
     conn.close()
 
 
@@ -610,9 +664,10 @@ def test_preview_and_test_send_do_not_consume_pending_events(
         "Daily",
         "Digest · {date}",
         recipient_email="owner@example.com",
-        minimum_discount_percent=30,
     )
     assign_channel(conn, group_id, channel_id)
+    if kind == "monitor":
+        set_monitor_minimum_discount(conn, group_id, 30)
     conn.close()
 
     preview = authed_client.get(f"/admin/email-groups/{group_id}/preview")

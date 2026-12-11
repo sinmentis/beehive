@@ -29,6 +29,7 @@ from beehive.channels.definitions import get_definition, require_channel_kind
 from beehive.db.channels import mark_digest_sent
 from beehive.db.deep_reads import get_deep_reads_for_items
 from beehive.db.email_groups import (
+    get_monitor_minimum_discount,
     list_email_groups,
     list_member_channels,
     mark_abandoned,
@@ -50,7 +51,11 @@ from beehive.digest.compose import (
     render_digest_email,
     render_digest_email_html,
 )
-from beehive.digest.selection import news_fingerprint, select_channel_events
+from beehive.digest.selection import (
+    MonitorEmailPolicy,
+    news_fingerprint,
+    select_channel_events,
+)
 from beehive.domain.channels import PersistenceMode
 from beehive.email_routing import (
     EmailConfigurationError,
@@ -268,6 +273,10 @@ def _build_group_content(
     site_url = load_site_url(conn)
     delivery_period = email_group_send_period(group)
     member_channels = list_member_channels(conn, group["id"])
+    minimum_discount = get_monitor_minimum_discount(conn, group["id"])
+    monitor_policy = (
+        MonitorEmailPolicy(minimum_discount) if minimum_discount is not None else None
+    )
     channel_ids = [channel["id"] for channel in member_channels]
     grouped_events = _events_by_channel(list_ready_events_for_channels(conn, channel_ids))
     seen_fingerprints = frozenset(
@@ -300,7 +309,7 @@ def _build_group_content(
             now=now,
             seen_fingerprints=seen_fingerprints,
             delivery_period=delivery_period,
-            minimum_discount_percent=group.get("minimum_discount_percent", 0),
+            monitor_policy=monitor_policy,
         )
         seen_fingerprints |= selection.fingerprints
         duplicate_event_ids.extend(selection.duplicate_ids)

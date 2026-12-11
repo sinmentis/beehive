@@ -14,7 +14,7 @@ from beehive.db.channels import create_channel
 from beehive.db.connection import connect, init_schema
 from beehive.db.deep_reads import claim_deep_read, complete_deep_read_success, request_deep_read
 from beehive.db.email_groups import (
-    assign_channel, create_email_group, get_email_group, mark_sent, update_email_group,
+    assign_channel, create_email_group, get_email_group, mark_sent, set_monitor_minimum_discount,
 )
 from beehive.db.item_events import (
     mark_events_delivered,
@@ -61,10 +61,10 @@ def _make_group(conn, *channel_ids, name="Group", subject_template="Digest \u00b
                 recipient_email=None, send_interval_hours=24, minimum_discount_percent=0):
     group_id = create_email_group(
         conn, name, subject_template=subject_template,
-        recipient_email=recipient_email, send_interval_hours=send_interval_hours,
-        minimum_discount_percent=minimum_discount_percent)
+        recipient_email=recipient_email, send_interval_hours=send_interval_hours)
     for channel_id in channel_ids:
         assign_channel(conn, group_id, channel_id)
+    set_monitor_minimum_discount(conn, group_id, minimum_discount_percent)
     return group_id
 
 
@@ -185,10 +185,7 @@ def test_all_discount_filtered_updates_stay_pending_and_lowering_gate_releases_t
     assert _delivered_at(conn, event) is None
     assert _group_row(conn, group_id)["last_checked_at"] == _SENT_AT
     assert _group_row(conn, group_id)["last_sent_at"] is None
-    update_email_group(
-        conn, group_id, group["name"], group["subject_template"], None, 24,
-        minimum_discount_percent=20,
-    )
+    set_monitor_minimum_discount(conn, group_id, 20)
     preview = build_email_group_digest_preview(
         conn, get_email_group(conn, group_id), _EN, now=RUN_TIME,
     )

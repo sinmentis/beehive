@@ -3,17 +3,16 @@ email_group_channels tables) instead of a single fixed once-daily send. Each gro
 recipient, subject template, and send cadence; a Channel (editorial or monitor, either kind)
 belongs to at most one group at a time. assign_channel() is therefore always a *move*: it drops
 any previous membership row before inserting the new one, mirroring the DB-level guarantee from
-email_group_channels.channel_id being UNIQUE."""
+email_group_channels.channel_id being UNIQUE.
+
+A group carries no content rules of its own. Rules that only fit one Channel kind are typed
+policies (today only the Monitor discount threshold, email_group_monitor_policies) that apply to
+that kind's members and exist only while the group has such members."""
 from __future__ import annotations
 
 import sqlite3
 
 from beehive.db.connection import commit_unless_nested
-
-
-def _validate_minimum_discount(value: int) -> None:
-    if type(value) is not int or not 0 <= value <= 100:
-        raise ValueError("minimum_discount_percent must be an integer between 0 and 100")
 
 
 def create_email_group(conn: sqlite3.Connection, name: str, subject_template: str = "",
@@ -22,17 +21,14 @@ def create_email_group(conn: sqlite3.Connection, name: str, subject_template: st
                         schedule_mode: str = "interval",
                         schedule_timezone: str = "Pacific/Auckland",
                         schedule_time: str = "09:00",
-                        schedule_weekdays: str = "0,1,2,3,4,5,6",
-                        minimum_discount_percent: int = 0) -> int:
-    _validate_minimum_discount(minimum_discount_percent)
+                        schedule_weekdays: str = "0,1,2,3,4,5,6") -> int:
     cur = conn.execute(
         """
         INSERT INTO email_groups (
             name, subject_template, recipient_email, send_interval_hours,
-            schedule_mode, schedule_timezone, schedule_time, schedule_weekdays,
-            minimum_discount_percent
+            schedule_mode, schedule_timezone, schedule_time, schedule_weekdays
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             name,
@@ -43,7 +39,6 @@ def create_email_group(conn: sqlite3.Connection, name: str, subject_template: st
             schedule_timezone,
             schedule_time,
             schedule_weekdays,
-            minimum_discount_percent,
         ),
     )
     commit_unless_nested(conn)
@@ -66,10 +61,7 @@ def update_email_group(conn: sqlite3.Connection, group_id: int, name: str,
                         schedule_mode: str = "interval",
                         schedule_timezone: str = "Pacific/Auckland",
                         schedule_time: str = "09:00",
-                        schedule_weekdays: str = "0,1,2,3,4,5,6",
-                        minimum_discount_percent: int | None = None) -> None:
-    if minimum_discount_percent is not None:
-        _validate_minimum_discount(minimum_discount_percent)
+                        schedule_weekdays: str = "0,1,2,3,4,5,6") -> None:
     conn.execute(
         """
         UPDATE email_groups
@@ -80,8 +72,7 @@ def update_email_group(conn: sqlite3.Connection, group_id: int, name: str,
             schedule_mode = ?,
             schedule_timezone = ?,
             schedule_time = ?,
-            schedule_weekdays = ?,
-            minimum_discount_percent = COALESCE(?, minimum_discount_percent)
+            schedule_weekdays = ?
         WHERE id = ?
         """,
         (
@@ -93,11 +84,55 @@ def update_email_group(conn: sqlite3.Connection, group_id: int, name: str,
             schedule_timezone,
             schedule_time,
             schedule_weekdays,
-            minimum_discount_percent,
             group_id,
         ),
     )
     conn.commit()
+
+
+def group_has_monitor_channels(conn: sqlite3.Connection, group_id: int) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM email_group_channels "
+        "JOIN channels ON channels.id = email_group_channels.channel_id "
+        "WHERE email_group_channels.email_group_id = ? AND channels.kind = 'monitor' LIMIT 1",
+        (group_id,),
+    ).fetchone() is not None
+
+
+def get_monitor_minimum_discount(conn: sqlite3.Connection, group_id: int) -> int | None:
+    """The group's Monitor discount threshold, or None when no threshold applies."""
+    row = conn.execute(
+        "SELECT minimum_discount_percent FROM email_group_monitor_policies "
+        "WHERE email_group_id = ?",
+        (group_id,),
+    ).fetchone()
+    return int(row[0]) if row else None
+
+
+def set_monitor_minimum_discount(
+    conn: sqlite3.Connection, group_id: int, minimum_discount_percent: int | None,
+) -> None:
+    """Set or clear (None or 0) the group's Monitor discount threshold. Raises ValueError for a
+    value outside 0..100, or for a threshold on a group with no Monitor Channel, where it could
+    never apply."""
+    if minimum_discount_percent is not None and (
+        type(minimum_discount_percent) is not int or not 0 <= minimum_discount_percent <= 100
+    ):
+        raise ValueError("minimum_discount_percent must be an integer between 0 and 100")
+    if not minimum_discount_percent:
+        conn.execute(
+            "DELETE FROM email_group_monitor_policies WHERE email_group_id = ?", (group_id,))
+        commit_unless_nested(conn)
+        return
+    if not group_has_monitor_channels(conn, group_id):
+        raise ValueError("minimum_discount_percent needs a Monitor channel in the group")
+    conn.execute(
+        "INSERT INTO email_group_monitor_policies (email_group_id, minimum_discount_percent) "
+        "VALUES (?, ?) ON CONFLICT(email_group_id) DO UPDATE "
+        "SET minimum_discount_percent = excluded.minimum_discount_percent",
+        (group_id, minimum_discount_percent),
+    )
+    commit_unless_nested(conn)
 
 
 def delete_email_group(conn: sqlite3.Connection, group_id: int) -> None:

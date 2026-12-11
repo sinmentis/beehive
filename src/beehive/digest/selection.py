@@ -13,8 +13,9 @@ database.
    are out of date. They go out once the Source recovers, or expire.
 3. Current cutoff: an already-ready event below the Channel's current minimum_score stays open
    but is not delivered or counted as "more". This does not re-rank items or reopen closed events.
-   Monitor events must also meet the Email Group's minimum merchant-reference discount, when
-   enabled. Missing or invalid prices fail that gate; other Channel kinds are unchanged.
+   Monitor events must also pass the Email Group's MonitorEmailPolicy, when it has one: a
+   minimum merchant-reference discount, where missing or invalid prices fail. Policies are typed
+   per Channel kind, so a policy never reaches events of another kind.
 4. Duplicates: an editorial headline already delivered, or already picked for this email, is
    closed unsent.
 5. Ranked by AI score, newest first on ties. The first highlight_count are delivered; the rest
@@ -47,6 +48,13 @@ class ChannelSelection:
     fingerprints: frozenset[Fingerprint]
     below_cutoff_count: int = 0
     below_discount_count: int = 0
+
+
+@dataclass(frozen=True)
+class MonitorEmailPolicy:
+    """Email rules an Email Group applies only to its Monitor Channels."""
+
+    minimum_discount_percent: int
 
 
 def _meets_minimum_discount(event: dict, minimum: int) -> bool:
@@ -116,7 +124,7 @@ def select_channel_events(
     now: datetime,
     seen_fingerprints: frozenset[Fingerprint],
     delivery_period: timedelta,
-    minimum_discount_percent: int = 0,
+    monitor_policy: MonitorEmailPolicy | None = None,
 ) -> ChannelSelection:
     """Apply the policy above to one Channel's ready events. seen_fingerprints holds editorial
     headlines already delivered or already picked earlier in this email; the headlines picked here
@@ -150,9 +158,9 @@ def select_channel_events(
         elif minimum_score > 0 and (event.get("item_ai_score") or 0) < minimum_score:
             below_cutoff_count += 1
         elif (
-            channel["kind"] == "monitor"
-            and minimum_discount_percent > 0
-            and not _meets_minimum_discount(event, minimum_discount_percent)
+            monitor_policy is not None
+            and channel["kind"] == "monitor"
+            and not _meets_minimum_discount(event, monitor_policy.minimum_discount_percent)
         ):
             below_discount_count += 1
         else:

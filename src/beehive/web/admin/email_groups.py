@@ -23,7 +23,9 @@ from beehive.db.email_groups import (
     create_email_group,
     get_channel_group,
     get_email_group,
+    get_monitor_minimum_discount,
     list_member_channels,
+    set_monitor_minimum_discount,
     unassign_channel,
     update_email_group,
 )
@@ -217,6 +219,17 @@ def _build_group_channel_rows(
     return rows
 
 
+def _includes_monitor_channel(conn: sqlite3.Connection, channel_ids: list[int] | None) -> bool:
+    ids = list(dict.fromkeys(channel_ids or []))
+    if not ids:
+        return False
+    placeholders = ", ".join("?" for _ in ids)
+    return conn.execute(
+        f"SELECT 1 FROM channels WHERE kind = 'monitor' AND id IN ({placeholders}) LIMIT 1",
+        ids,
+    ).fetchone() is not None
+
+
 def _render_new_email_group_page(
     request: Request,
     conn: sqlite3.Connection,
@@ -235,6 +248,7 @@ def _render_new_email_group_page(
     selected_channel_ids: set[int] | None = None,
     error: str | None = None,
     schedule_error: str | None = None,
+    policy_error: str | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
     default_recipient, default_error = _resolve_default_for_admin(conn, t)
@@ -261,6 +275,7 @@ def _render_new_email_group_page(
             "default_error": default_error,
             "error": error,
             "schedule_error": schedule_error,
+            "policy_error": policy_error,
             "initial_send_label": _schedule_preview_label({
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "schedule_mode": schedule_mode, "send_interval_hours": send_interval_hours,
@@ -353,6 +368,25 @@ def new_email_group_submit(
             schedule_error=t.text(str(exc)),
             status_code=400,
         )
+    if minimum_discount_percent and not _includes_monitor_channel(conn, channel_ids):
+        return _render_new_email_group_page(
+            request,
+            conn,
+            session,
+            t,
+            name=name,
+            subject_template=subject_template,
+            recipient_email=recipient_email,
+            send_interval_hours=send_interval_hours,
+            minimum_discount_percent=minimum_discount_percent,
+            schedule_mode=schedule_mode,
+            schedule_timezone=schedule_timezone,
+            schedule_time=schedule_time,
+            schedule_weekdays=set(schedule_weekdays or []),
+            selected_channel_ids=set(channel_ids or []),
+            policy_error=t.text("web.admin.task.monitor_policy_requires_monitor"),
+            status_code=400,
+        )
     group_id = create_email_group(
         conn,
         name,
@@ -363,10 +397,10 @@ def new_email_group_submit(
         schedule_timezone=normalized_schedule[1],
         schedule_time=normalized_schedule[2],
         schedule_weekdays=normalized_schedule[3],
-        minimum_discount_percent=minimum_discount_percent,
     )
     for channel_id in dict.fromkeys(channel_ids or []):
         assign_channel(conn, group_id, channel_id)
+    set_monitor_minimum_discount(conn, group_id, minimum_discount_percent)
     record_admin_action(
         conn,
         action_type="email_group_created",
@@ -400,6 +434,7 @@ def _render_edit_email_group_page(
     selected_channel_ids: set[int] | None = None,
     error: str | None = None,
     schedule_error: str | None = None,
+    policy_error: str | None = None,
     saved: bool = False,
     created: bool = False,
     test_sent: bool = False,
@@ -433,7 +468,7 @@ def _render_edit_email_group_page(
                 else send_interval_hours
             ),
             "minimum_discount_percent": (
-                group["minimum_discount_percent"]
+                (get_monitor_minimum_discount(conn, group["id"]) or 0)
                 if minimum_discount_percent is None
                 else minimum_discount_percent
             ),
@@ -467,6 +502,7 @@ def _render_edit_email_group_page(
             "default_error": default_error,
             "error": error,
             "schedule_error": schedule_error,
+            "policy_error": policy_error,
             "saved": saved,
             "created": created,
             "test_sent": test_sent,
@@ -590,6 +626,26 @@ def edit_email_group_submit(
             schedule_error=t.text(str(exc)),
             status_code=400,
         )
+    if minimum_discount_percent and not _includes_monitor_channel(conn, channel_ids):
+        return _render_edit_email_group_page(
+            request,
+            conn,
+            session,
+            group,
+            t,
+            name=name,
+            subject_template=subject_template,
+            recipient_email=recipient_email,
+            send_interval_hours=send_interval_hours,
+            minimum_discount_percent=minimum_discount_percent,
+            schedule_mode=schedule_mode,
+            schedule_timezone=schedule_timezone,
+            schedule_time=schedule_time,
+            schedule_weekdays=set(schedule_weekdays or []),
+            selected_channel_ids=set(channel_ids or []),
+            policy_error=t.text("web.admin.task.monitor_policy_requires_monitor"),
+            status_code=400,
+        )
     update_email_group(
         conn,
         group_id,
@@ -601,7 +657,6 @@ def edit_email_group_submit(
         schedule_timezone=normalized_schedule[1],
         schedule_time=normalized_schedule[2],
         schedule_weekdays=normalized_schedule[3],
-        minimum_discount_percent=minimum_discount_percent,
     )
     selected_ids = set(dict.fromkeys(channel_ids or []))
     current_member_ids = {c["id"] for c in list_member_channels(conn, group_id)}
@@ -609,6 +664,7 @@ def edit_email_group_submit(
         assign_channel(conn, group_id, channel_id)
     for channel_id in current_member_ids - selected_ids:
         unassign_channel(conn, channel_id)
+    set_monitor_minimum_discount(conn, group_id, minimum_discount_percent)
     record_admin_action(
         conn,
         action_type="email_group_updated",

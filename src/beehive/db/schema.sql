@@ -65,8 +65,6 @@ CREATE TABLE IF NOT EXISTS email_groups (
     subject_template TEXT NOT NULL DEFAULT '',
     recipient_email TEXT,
     send_interval_hours INTEGER NOT NULL DEFAULT 24,
-    minimum_discount_percent INTEGER NOT NULL DEFAULT 0
-        CHECK (minimum_discount_percent BETWEEN 0 AND 100),
     schedule_mode TEXT NOT NULL DEFAULT 'interval'
         CHECK (schedule_mode IN ('interval', 'calendar')),
     schedule_timezone TEXT NOT NULL DEFAULT 'Pacific/Auckland',
@@ -91,6 +89,45 @@ CREATE TABLE IF NOT EXISTS email_group_channels (
     channel_id INTEGER NOT NULL UNIQUE REFERENCES channels(id) ON DELETE CASCADE,
     PRIMARY KEY (email_group_id, channel_id)
 );
+
+-- An Email Group is a delivery arrangement (recipient, subject, schedule, member Channels) and
+-- has no content fields of its own. A rule that only makes sense for one Channel kind lives in
+-- that kind's policy table and applies only to the group's members of that kind. A row exists
+-- only while the policy is in effect: a group without Monitor members, or without a threshold,
+-- has none. The triggers below hold that for every writer (group edits, channel moves and
+-- deletes, undo), not just the admin form.
+CREATE TABLE IF NOT EXISTS email_group_monitor_policies (
+    email_group_id INTEGER PRIMARY KEY REFERENCES email_groups(id) ON DELETE CASCADE,
+    -- Minimum percent off the merchant's reference price. Listings below it, or without valid
+    -- current and reference prices, stay out of this group's email.
+    minimum_discount_percent INTEGER NOT NULL
+        CHECK (minimum_discount_percent BETWEEN 1 AND 100)
+);
+
+CREATE TRIGGER IF NOT EXISTS email_group_monitor_policies_require_monitor
+BEFORE INSERT ON email_group_monitor_policies
+WHEN NOT EXISTS (
+    SELECT 1 FROM email_group_channels
+    JOIN channels ON channels.id = email_group_channels.channel_id
+    WHERE email_group_channels.email_group_id = NEW.email_group_id
+      AND channels.kind = 'monitor'
+)
+BEGIN
+    SELECT RAISE(ABORT, 'monitor email policy requires a Monitor channel in the group');
+END;
+
+CREATE TRIGGER IF NOT EXISTS email_group_channels_drop_orphan_monitor_policy
+AFTER DELETE ON email_group_channels
+BEGIN
+    DELETE FROM email_group_monitor_policies
+    WHERE email_group_id = OLD.email_group_id
+      AND NOT EXISTS (
+          SELECT 1 FROM email_group_channels
+          JOIN channels ON channels.id = email_group_channels.channel_id
+          WHERE email_group_channels.email_group_id = OLD.email_group_id
+            AND channels.kind = 'monitor'
+      );
+END;
 
 -- name is an optional Owner-supplied display label; when blank the admin UI derives one from the
 -- config (see web/admin.py::_admin_source_label). paused_at, when set, takes the Source out of

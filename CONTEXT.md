@@ -24,6 +24,10 @@ _Avoid_: Shopping list, Tracker
 A recurring mutable set of time- or condition-bound listings. It sends regular email for new matches and lets the Owner select individual items for adapter-defined follow-up reminders.
 _Avoid_: Auction Channel, Monitor
 
+**Email Group**:
+A recurring email arrangement that combines selected Channels under one recipient, subject and delivery schedule. It can contain different Channel kinds without changing their workflows.
+_Avoid_: Channel type, content category, mailing list
+
 **Research Source**:
 A connector and its source-specific input chosen by the Owner or added automatically by the Research Plan for one Research Session.
 _Avoid_: Source, provider

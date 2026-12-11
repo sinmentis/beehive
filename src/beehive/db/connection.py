@@ -25,8 +25,10 @@ _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Raise COMPATIBLE_SCHEMA_VERSION to the new version only when older code cannot safely use the
 # new shape (a dropped or renamed column, a changed meaning). Additive changes leave it alone, so
 # rolling back to an older image keeps working.
-SCHEMA_VERSION = 9
-COMPATIBLE_SCHEMA_VERSION = 1
+SCHEMA_VERSION = 10
+# Schema 10 moved the Monitor discount threshold out of email_groups. Code at schema 9 reads and
+# writes that column, so it must refuse the new shape instead of silently dropping the threshold.
+COMPATIBLE_SCHEMA_VERSION = 10
 _COMPATIBLE_VERSION_KEY = "schema_compatible_version"
 
 
@@ -143,11 +145,6 @@ _COLUMNS_TO_ENSURE = [
     ("email_groups", "last_error", "TEXT"),
     ("email_groups", "last_error_at", "TEXT"),
     ("email_groups", "send_attempts", "INTEGER NOT NULL DEFAULT 0"),
-    (
-        "email_groups",
-        "minimum_discount_percent",
-        "INTEGER NOT NULL DEFAULT 0 CHECK (minimum_discount_percent BETWEEN 0 AND 100)",
-    ),
     ("research_sessions", "last_viewed_at", "TEXT"),
     (
         "research_sources",
@@ -478,7 +475,13 @@ def _rebuild_channels_with_tracker_check(conn: sqlite3.Connection) -> None:
                 f"INSERT INTO channels_kind_migration ({_CHANNELS_REBUILD_COLUMNS}) "
                 f"SELECT {_CHANNELS_REBUILD_SELECT} FROM channels")
             conn.execute("DROP TABLE channels")
-            conn.execute("ALTER TABLE channels_kind_migration RENAME TO channels")
+            # Triggers name `channels` and would fail RENAME's schema re-check while the table is
+            # briefly missing; the legacy rename skips that check and the name is right after it.
+            conn.execute("PRAGMA legacy_alter_table=ON")
+            try:
+                conn.execute("ALTER TABLE channels_kind_migration RENAME TO channels")
+            finally:
+                conn.execute("PRAGMA legacy_alter_table=OFF")
             violations = conn.execute("PRAGMA foreign_key_check").fetchall()
             if violations:
                 raise RuntimeError(
@@ -806,6 +809,26 @@ def _migrate_stable_shopping_external_ids(conn: sqlite3.Connection) -> None:
         (_STABLE_SHOPPING_ID_MIGRATION_KEY,))
 
 
+def _migrate_email_group_monitor_policies(conn: sqlite3.Connection) -> None:
+    """Schema 9 kept the Monitor discount threshold on email_groups, where every group (even a
+    news-only one) carried it. Move each threshold that still applies (above 0, with a Monitor
+    member) into email_group_monitor_policies, then drop the column."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(email_groups)")}
+    if "minimum_discount_percent" not in columns:
+        return
+    conn.execute(
+        "INSERT OR IGNORE INTO email_group_monitor_policies "
+        "(email_group_id, minimum_discount_percent) "
+        "SELECT email_groups.id, email_groups.minimum_discount_percent FROM email_groups "
+        "WHERE email_groups.minimum_discount_percent > 0 AND EXISTS ("
+        "SELECT 1 FROM email_group_channels "
+        "JOIN channels ON channels.id = email_group_channels.channel_id "
+        "WHERE email_group_channels.email_group_id = email_groups.id "
+        "AND channels.kind = 'monitor')"
+    )
+    conn.execute("ALTER TABLE email_groups DROP COLUMN minimum_discount_percent")
+
+
 def _reconcile_schema(conn: sqlite3.Connection) -> None:
     """Idempotently bring any database, fresh or legacy, to the current shape. Only ever run
     through init_schema(), which skips it once the file is already at SCHEMA_VERSION."""
@@ -824,6 +847,7 @@ def _reconcile_schema(conn: sqlite3.Connection) -> None:
     _migrate_default_email_group(conn)
     _migrate_research_completion_notification_baseline(conn)
     _migrate_stable_shopping_external_ids(conn)
+    _migrate_email_group_monitor_policies(conn)
     conn.execute(
         "UPDATE deep_reads SET result_completed_at = completed_at "
         "WHERE status = 'ready' AND result_json IS NOT NULL AND result_completed_at IS NULL"

@@ -78,6 +78,15 @@ def _channel_snapshot(conn: sqlite3.Connection, channel_id: int) -> dict[str, An
             "channel_id = ?",
             (channel_id,),
         ),
+        # Removing a group's last Monitor channel drops that group's Monitor policy (see the
+        # schema trigger), so undo needs the policy back along with the membership.
+        "email_group_monitor_policies": _rows(
+            conn,
+            "email_group_monitor_policies",
+            "email_group_id IN (SELECT email_group_id FROM email_group_channels "
+            "WHERE channel_id = ?)",
+            (channel_id,),
+        ),
         **_item_snapshot(conn, source_ids),
     }
 
@@ -231,7 +240,7 @@ def clear_channel_with_undo(
     payload = {
         key: value
         for key, value in snapshot.items()
-        if key not in {"channels", "email_group_channels"}
+        if key not in {"channels", "email_group_channels", "email_group_monitor_policies"}
     }
     item_count = len(payload["items"])
     action_id = _record_action(
@@ -278,6 +287,12 @@ def delete_email_group_with_undo(
         "email_group_id = ?",
         (group_id,),
     )
+    policies = _rows(
+        conn,
+        "email_group_monitor_policies",
+        "email_group_id = ?",
+        (group_id,),
+    )
     action_id = _record_action(
         conn,
         action_type="email_group_deleted",
@@ -288,6 +303,7 @@ def delete_email_group_with_undo(
         undo_payload={
             "email_groups": groups,
             "email_group_channels": memberships,
+            "email_group_monitor_policies": policies,
         },
     )
     conn.execute("DELETE FROM email_groups WHERE id = ?", (group_id,))
@@ -333,8 +349,11 @@ def _insert_rows(
     table: str,
     rows: list[dict[str, Any]],
 ) -> None:
+    # A payload recorded by an older release may name a column a later schema dropped (schema 10
+    # moved email_groups.minimum_discount_percent into its own table); restore what still exists.
+    existing = {info[1] for info in conn.execute(f"PRAGMA table_info({table})")}
     for row in rows:
-        columns = list(row)
+        columns = [column for column in row if column in existing]
         placeholders = ", ".join("?" for _ in columns)
         conn.execute(
             f"INSERT INTO {table} ({', '.join(columns)}) VALUES ({placeholders})",
@@ -402,6 +421,13 @@ def undo_admin_action(conn: sqlite3.Connection, action_id: int) -> dict[str, Any
                 "email_group_channels",
                 payload.get("email_group_channels", []),
             )
+            # A policy still in place (another Monitor channel kept it) is left as it is.
+            for policy in payload.get("email_group_monitor_policies", []):
+                conn.execute(
+                    "INSERT OR IGNORE INTO email_group_monitor_policies "
+                    "(email_group_id, minimum_discount_percent) VALUES (?, ?)",
+                    (policy["email_group_id"], policy["minimum_discount_percent"]),
+                )
 
         undone_at = _utc_now().isoformat()
         conn.execute(

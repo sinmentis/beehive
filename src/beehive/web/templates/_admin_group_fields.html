@@ -39,12 +39,6 @@
   {% call ui.param(t('web.admin.email_group.recipient_label'), for_id="group-email", note=recipient_note) %}
   {{ ui.line_field("group-email", "recipient_email", recipient_email, placeholder=(effective_email or 'owner@example.com'), inputmode="email", autocomplete="email", literal=True, invalid=error) }}
   {% endcall %}
-  {% call ui.param(t('web.admin.task.minimum_discount_label'), for_id="group-minimum-discount", note=t('web.admin.task.minimum_discount_hint')) %}
-  <div class="row">
-    <input class="inp inp-num" id="group-minimum-discount" type="number" name="minimum_discount_percent" value="{{ minimum_discount_percent }}" min="0" max="100" step="1" required aria-describedby="group-minimum-discount-unit">
-    <span id="group-minimum-discount-unit">%</span>
-  </div>
-  {% endcall %}
 </div>
 
 <div data-param-group>
@@ -55,13 +49,25 @@
   <legend class="sr-only">{{ t('web.admin.email_group.channels_heading') }}</legend>
   <div class="pick">
     {% for row in channel_rows %}
-    <label class="pick-row"><input type="checkbox" name="channel_ids" value="{{ row.id }}"{{ " checked" if row.is_member }}>
+    <label class="pick-row"><input type="checkbox" name="channel_ids" data-kind="{{ row.kind }}" value="{{ row.id }}"{{ " checked" if row.is_member }}>
       <span class="pick-name">{{ row.name }}</span>
       <span class="pick-desc">{% if row.other_group_name %}{{ t('web.admin.email_group.other_group_move', group=row.other_group_name) }}{% elif row.is_member %}{{ t('web.admin.email_group.in_this_group') }}{% else %}{{ t('web.admin.email_group.in_no_group') }}{% endif %}</span>
       <span class="pick-side">{{ row.kind_label }}</span></label>
     {% endfor %}
   </div>
 </fieldset>
+{#- Monitor-only rules. They apply to the Monitor channels above and nowhere else, so the block
+    exists only while one is selected; a disabled input is not submitted. -#}
+{% set monitor_policy_on = policy_error or (channel_rows | selectattr("is_member") | selectattr("kind", "equalto", "monitor") | list) %}
+<div class="params" data-monitor-policy{{ " hidden" if not monitor_policy_on }}>
+  {% set discount_note %}<p>{{ t('web.admin.task.minimum_discount_hint') }}</p>{% if policy_error %}<p class="field-error" role="alert">{{ policy_error }}</p>{% endif %}{% endset %}
+  {% call ui.param(t('web.admin.task.minimum_discount_label'), for_id="group-minimum-discount", note=discount_note) %}
+  <div class="row">
+    <input class="inp inp-num" id="group-minimum-discount" type="number" name="minimum_discount_percent" value="{{ minimum_discount_percent }}" min="0" max="100" step="1" required aria-describedby="group-minimum-discount-unit"{{ " disabled" if not monitor_policy_on }}{{ ' aria-invalid="true"' | safe if policy_error }}>
+    <span id="group-minimum-discount-unit">%</span>
+  </div>
+  {% endcall %}
+</div>
 {% else %}
 <div class="empty">{{ t('web.admin.email_group.no_channels_yet') }}</div>
 {% endif %}

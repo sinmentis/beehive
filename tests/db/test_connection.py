@@ -640,6 +640,11 @@ def test_channels_kind_rebuild_preserves_channel_ids_and_settings(tmp_path):
     assert shop["minimum_score"] == 40
     assert shop["digest_email"] == "x@example.com"
     assert shop["profile"] == "shopping"
+    # Triggers that name `channels` survive the swap and still resolve the new table.
+    group_id = conn.execute("SELECT id FROM email_groups LIMIT 1").fetchone()[0]
+    with pytest.raises(sqlite3.IntegrityError, match="Monitor channel"):
+        conn.execute(
+            "INSERT INTO email_group_monitor_policies VALUES (?, 30)", (group_id,))
 
 
 def test_channels_kind_migration_is_idempotent(tmp_path):
