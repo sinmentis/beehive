@@ -189,6 +189,14 @@ URL. This adds site, channel and saved-brief entry points to both email formats 
 Leaving it blank omits those links; no hostname is guessed. Preview links open in a separate
 window without enabling scripts or same-origin privileges inside the preview.
 
+In a group's settings, set **Minimum product discount** to filter its Monitor updates by the
+current price against the merchant's original price. For example, `30` includes products at least
+30% off, including exactly 30%, and excludes products without valid current and original prices.
+This is not the drop since the last collection. The filter applies before each channel's email
+cap, to previews, test emails and scheduled sends alike. News, auctions, source warnings and
+website lists are unchanged. The default, `0`, disables the filter. Excluded updates remain
+pending until they qualify or expire; a group with no eligible updates or warnings sends nothing.
+
 Digests keep the configured content caps, including a 50-item channel. Channel grouping and
 return links help navigate long emails without cutting their contents. Auction deadlines use
 readable absolute dates in the email group's time zone, including the zone abbreviation.

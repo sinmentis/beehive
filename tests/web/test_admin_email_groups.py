@@ -20,7 +20,7 @@ from beehive.db.email_groups import (
 from beehive.db.item_events import mark_item_events_ready, record_or_coalesce_event
 from beehive.db.items import insert_new_returning_id, update_ai_ranking_by_id
 from beehive.db.sessions import create_session
-from beehive.db.sources import create_source
+from beehive.db.sources import create_source, record_fetch_success
 from beehive.web.app import create_app
 from beehive.web.deps import SESSION_COOKIE_NAME
 from scripts.set_admin_password import set_admin_password
@@ -119,6 +119,7 @@ def test_create_email_group_succeeds_and_redirects_to_edit_page(authed_client, d
         "subject_template": "Weekly \u00b7 {date}",
         "recipient_email": "owner@example.com",
         "send_interval_hours": "168",
+        "minimum_discount_percent": "30",
         "csrf_token": "csrf1",
     })
     assert resp.status_code == 303
@@ -130,6 +131,7 @@ def test_create_email_group_succeeds_and_redirects_to_edit_page(authed_client, d
     assert new_group["subject_template"] == "Weekly \u00b7 {date}"
     assert new_group["recipient_email"] == "owner@example.com"
     assert new_group["send_interval_hours"] == 168
+    assert new_group["minimum_discount_percent"] == 30
     assert resp.headers["location"] == (
         f"/admin/email-groups/{new_group['id']}/edit?created=1"
     )
@@ -303,6 +305,7 @@ def test_update_email_group_saves_changes_and_redirects(authed_client, db_path):
         "subject_template": "New subject \u00b7 {date}",
         "recipient_email": "owner@example.com",
         "send_interval_hours": "48",
+        "minimum_discount_percent": "40",
         "csrf_token": "csrf1",
     })
     assert resp.status_code == 303
@@ -314,6 +317,47 @@ def test_update_email_group_saves_changes_and_redirects(authed_client, db_path):
     assert group["subject_template"] == "New subject \u00b7 {date}"
     assert group["recipient_email"] == "owner@example.com"
     assert group["send_interval_hours"] == 48
+    assert group["minimum_discount_percent"] == 40
+    page = fromstring(authed_client.get(f"/admin/email-groups/{group_id}/edit").text)
+    assert page.xpath('string(//input[@name="minimum_discount_percent"]/@value)') == "40"
+
+
+@pytest.mark.parametrize("editing", [False, True])
+@pytest.mark.parametrize("value", ["-1", "101", "30.5", "invalid"])
+def test_group_form_rejects_invalid_discount(authed_client, db_path, editing, value):
+    conn = connect(db_path)
+    group_id = create_email_group(conn, "Deals", minimum_discount_percent=30)
+    url = f"/admin/email-groups/{group_id}/edit" if editing else "/admin/email-groups/new"
+    response = authed_client.post(url, data={
+        "name": "Changed", "subject_template": "Deals", "send_interval_hours": "24",
+        "minimum_discount_percent": value, "csrf_token": "csrf1",
+    })
+    assert response.status_code == 422
+    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 30
+    assert all(group["name"] != "Changed" for group in list_email_groups(conn))
+    conn.close()
+
+
+@pytest.mark.parametrize("editing", [False, True])
+@pytest.mark.parametrize("invalid", [
+    {"recipient_email": "invalid"},
+    {"schedule_mode": "calendar", "schedule_timezone": "Mars/Olympus"},
+])
+def test_group_form_preserves_discount_after_other_errors(
+    authed_client, db_path, editing, invalid,
+):
+    conn = connect(db_path)
+    group_id = create_email_group(conn, "Deals", minimum_discount_percent=40)
+    url = f"/admin/email-groups/{group_id}/edit" if editing else "/admin/email-groups/new"
+    response = authed_client.post(url, data={
+        "name": "Deals", "subject_template": "Deals", "send_interval_hours": "24",
+        "minimum_discount_percent": "30", "csrf_token": "csrf1", **invalid,
+    })
+    assert response.status_code == 400
+    page = fromstring(response.text)
+    assert page.xpath('string(//input[@name="minimum_discount_percent"]/@value)') == "30"
+    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 40
+    conn.close()
 
 
 def test_update_email_group_rejects_wrong_csrf(authed_client, db_path):
@@ -504,18 +548,21 @@ def test_group_frequency_label_distinguishes_24_from_other_multiples(authed_clie
     assert "Once a day" in resp.text
 
 
+@pytest.mark.parametrize("kind", ["editorial", "monitor"])
 def test_preview_and_test_send_do_not_consume_pending_events(
     authed_client,
     db_path,
     monkeypatch,
+    kind,
 ):
     conn = connect(db_path)
-    channel_id = create_channel(conn, "NZ Finance", "economic news")
+    channel_id = create_channel(conn, "NZ Finance", "economic news", kind=kind)
     source_id = create_source(
         conn,
         channel_id,
-        "reddit_subreddit",
-        {"subreddit": "PersonalFinanceNZ"},
+        "shopify_collection" if kind == "monitor" else "reddit_subreddit",
+        {"collection_url": "https://shop.example/collections/sale"} if kind == "monitor"
+        else {"subreddit": "PersonalFinanceNZ"},
     )
     item_id = insert_new_returning_id(
         conn,
@@ -524,6 +571,7 @@ def test_preview_and_test_send_do_not_consume_pending_events(
             external_id="post-1",
             title="Rates held",
             url="https://example.com/rates",
+            raw_metadata={"price": 70, "compare_at_price": 100},
         ),
     )
     update_ai_ranking_by_id(
@@ -544,11 +592,25 @@ def test_preview_and_test_send_do_not_consume_pending_events(
         observed_at.isoformat(),
     )
     mark_item_events_ready(conn, item_id, (observed_at + timedelta(minutes=1)).isoformat())
+    record_fetch_success(conn, source_id, observed_at.isoformat())
+    excluded_event = None
+    if kind == "monitor":
+        excluded_item = insert_new_returning_id(
+            conn, source_id,
+            RawItem(external_id="too-small", title="Small discount", url="https://example.com/small",
+                    raw_metadata={"price": 80, "compare_at_price": 100}),
+        )
+        update_ai_ranking_by_id(conn, excluded_item, 99, "Excluded small discount", "r")
+        excluded_event = record_or_coalesce_event(
+            conn, excluded_item, "discovered", {}, observed_at.isoformat(),
+        )
+        mark_item_events_ready(conn, excluded_item, observed_at.isoformat())
     group_id = create_email_group(
         conn,
         "Daily",
         "Digest · {date}",
         recipient_email="owner@example.com",
+        minimum_discount_percent=30,
     )
     assign_channel(conn, group_id, channel_id)
     conn.close()
@@ -556,6 +618,9 @@ def test_preview_and_test_send_do_not_consume_pending_events(
     preview = authed_client.get(f"/admin/email-groups/{group_id}/preview")
     assert preview.status_code == 200
     assert "The central bank held rates." in preview.text
+    assert "Excluded small discount" not in preview.text
+    if kind == "monitor":
+        assert "Below the discount cutoff or unknown" in preview.text
     assert "Website links are off." in preview.text
     assert 'href="/admin/?tab=groups#site-address"' in preview.text
     assert 'sandbox="allow-popups allow-popups-to-escape-sandbox"' in preview.text
@@ -581,9 +646,16 @@ def test_preview_and_test_send_do_not_consume_pending_events(
         f"/admin/email-groups/{group_id}/edit?test_sent=1"
     )
     notifier.send.assert_called_once()
+    assert "The central bank held rates." in notifier.send.call_args.args[1]
+    assert "Excluded small discount" not in notifier.send.call_args.args[1]
     conn = connect(db_path)
     assert conn.execute(
         "SELECT delivered_at FROM item_events WHERE id = ?",
         (event_id,),
     ).fetchone()["delivered_at"] is None
     assert get_email_group(conn, group_id)["last_sent_at"] is None
+    if excluded_event is not None:
+        assert conn.execute(
+            "SELECT delivered_at, suppressed_at FROM item_events WHERE id = ?",
+            (excluded_event,),
+        ).fetchone()[:] == (None, None)

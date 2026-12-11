@@ -13,6 +13,8 @@ database.
    are out of date. They go out once the Source recovers, or expire.
 3. Current cutoff: an already-ready event below the Channel's current minimum_score stays open
    but is not delivered or counted as "more". This does not re-rank items or reopen closed events.
+   Monitor events must also meet the Email Group's minimum merchant-reference discount, when
+   enabled. Missing or invalid prices fail that gate; other Channel kinds are unchanged.
 4. Duplicates: an editorial headline already delivered, or already picked for this email, is
    closed unsent.
 5. Ranked by AI score, newest first on ties. The first highlight_count are delivered; the rest
@@ -22,6 +24,7 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from beehive.channels.definitions import get_definition, require_channel_kind
 from beehive.domain.channels import EmailEventType, PersistenceMode
@@ -43,6 +46,23 @@ class ChannelSelection:
     held_count: int
     fingerprints: frozenset[Fingerprint]
     below_cutoff_count: int = 0
+    below_discount_count: int = 0
+
+
+def _meets_minimum_discount(event: dict, minimum: int) -> bool:
+    metadata = event.get("item_raw_metadata")
+    if not isinstance(metadata, dict):
+        return False
+    price = metadata.get("price")
+    reference = metadata.get("compare_at_price")
+    if any(isinstance(value, bool) or not isinstance(value, (int, float))
+           for value in (price, reference)):
+        return False
+    price, reference = Decimal(str(price)), Decimal(str(reference))
+    if not price.is_finite() or not reference.is_finite() or price < 0 or reference <= 0:
+        return False
+    # Compare unrounded prices, so 29.9% never qualifies for a 30% threshold.
+    return price * 100 <= reference * (100 - minimum)
 
 
 def _fingerprint_part(value: object) -> str | None:
@@ -96,6 +116,7 @@ def select_channel_events(
     now: datetime,
     seen_fingerprints: frozenset[Fingerprint],
     delivery_period: timedelta,
+    minimum_discount_percent: int = 0,
 ) -> ChannelSelection:
     """Apply the policy above to one Channel's ready events. seen_fingerprints holds editorial
     headlines already delivered or already picked earlier in this email; the headlines picked here
@@ -113,6 +134,7 @@ def select_channel_events(
     eligible: list[dict] = []
     held_count = 0
     below_cutoff_count = 0
+    below_discount_count = 0
     minimum_score = channel.get("minimum_score", 0) or 0
     minimum_max_age = delivery_period + DELIVERY_SLACK
     for event in events:
@@ -127,6 +149,12 @@ def select_channel_events(
             held_count += 1
         elif minimum_score > 0 and (event.get("item_ai_score") or 0) < minimum_score:
             below_cutoff_count += 1
+        elif (
+            channel["kind"] == "monitor"
+            and minimum_discount_percent > 0
+            and not _meets_minimum_discount(event, minimum_discount_percent)
+        ):
+            below_discount_count += 1
         else:
             eligible.append(event)
 
@@ -160,4 +188,5 @@ def select_channel_events(
         held_count=held_count,
         fingerprints=frozenset(picked),
         below_cutoff_count=below_cutoff_count,
+        below_discount_count=below_discount_count,
     )

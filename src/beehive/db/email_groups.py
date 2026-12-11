@@ -11,20 +11,28 @@ import sqlite3
 from beehive.db.connection import commit_unless_nested
 
 
+def _validate_minimum_discount(value: int) -> None:
+    if type(value) is not int or not 0 <= value <= 100:
+        raise ValueError("minimum_discount_percent must be an integer between 0 and 100")
+
+
 def create_email_group(conn: sqlite3.Connection, name: str, subject_template: str = "",
                         recipient_email: str | None = None,
                         send_interval_hours: int = 24, *,
                         schedule_mode: str = "interval",
                         schedule_timezone: str = "Pacific/Auckland",
                         schedule_time: str = "09:00",
-                        schedule_weekdays: str = "0,1,2,3,4,5,6") -> int:
+                        schedule_weekdays: str = "0,1,2,3,4,5,6",
+                        minimum_discount_percent: int = 0) -> int:
+    _validate_minimum_discount(minimum_discount_percent)
     cur = conn.execute(
         """
         INSERT INTO email_groups (
             name, subject_template, recipient_email, send_interval_hours,
-            schedule_mode, schedule_timezone, schedule_time, schedule_weekdays
+            schedule_mode, schedule_timezone, schedule_time, schedule_weekdays,
+            minimum_discount_percent
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             name,
@@ -35,6 +43,7 @@ def create_email_group(conn: sqlite3.Connection, name: str, subject_template: st
             schedule_timezone,
             schedule_time,
             schedule_weekdays,
+            minimum_discount_percent,
         ),
     )
     commit_unless_nested(conn)
@@ -57,7 +66,10 @@ def update_email_group(conn: sqlite3.Connection, group_id: int, name: str,
                         schedule_mode: str = "interval",
                         schedule_timezone: str = "Pacific/Auckland",
                         schedule_time: str = "09:00",
-                        schedule_weekdays: str = "0,1,2,3,4,5,6") -> None:
+                        schedule_weekdays: str = "0,1,2,3,4,5,6",
+                        minimum_discount_percent: int | None = None) -> None:
+    if minimum_discount_percent is not None:
+        _validate_minimum_discount(minimum_discount_percent)
     conn.execute(
         """
         UPDATE email_groups
@@ -68,7 +80,8 @@ def update_email_group(conn: sqlite3.Connection, group_id: int, name: str,
             schedule_mode = ?,
             schedule_timezone = ?,
             schedule_time = ?,
-            schedule_weekdays = ?
+            schedule_weekdays = ?,
+            minimum_discount_percent = COALESCE(?, minimum_discount_percent)
         WHERE id = ?
         """,
         (
@@ -80,6 +93,7 @@ def update_email_group(conn: sqlite3.Connection, group_id: int, name: str,
             schedule_timezone,
             schedule_time,
             schedule_weekdays,
+            minimum_discount_percent,
             group_id,
         ),
     )

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from beehive.digest.selection import select_channel_events
 
 NOW = datetime(2026, 9, 28, 3, 0, tzinfo=timezone.utc)
@@ -38,10 +40,11 @@ def _event(event_id, *, age_hours=1, event_type="discovered", kind="editorial", 
     }
 
 
-def _select(events, channel, sources=None, seen=frozenset(), period=timedelta(days=1)):
+def _select(events, channel, sources=None, seen=frozenset(), period=timedelta(days=1),
+            minimum_discount_percent=0):
     return select_channel_events(
         events, channel, sources or _sources(), now=NOW, seen_fingerprints=seen,
-        delivery_period=period)
+        delivery_period=period, minimum_discount_percent=minimum_discount_percent)
 
 
 def test_news_older_than_three_days_expires_instead_of_lingering():
@@ -179,3 +182,76 @@ def test_zero_cutoff_preserves_ready_unscored_event_behavior():
 
     assert [event["id"] for event in selection.delivered] == [1]
     assert selection.below_cutoff_count == 0
+
+
+@pytest.mark.parametrize("event_type", ["discovered", "price_drop", "back_in_stock"])
+def test_discount_gate_uses_current_reference_prices_before_the_cap(event_type):
+    below = {
+        **_event(1, kind="monitor", event_type=event_type, score=99),
+        "item_raw_metadata": {"price": 70.01, "compare_at_price": 100, "discount_percent": 90},
+        "payload": {"old_price": 150, "new_price": 70.01},
+    }
+    boundary = {
+        **_event(2, kind="monitor", event_type=event_type, score=80),
+        "item_raw_metadata": {"price": 0.07, "compare_at_price": 0.10},
+        "payload": {"old_price": 0.08, "new_price": 0.07},
+    }
+    above = {
+        **_event(3, kind="monitor", event_type=event_type, score=70),
+        "item_raw_metadata": {"price": 60, "compare_at_price": 100},
+    }
+
+    selection = _select(
+        [below, boundary, above], _channel("monitor", highlight_count=1),
+        minimum_discount_percent=30,
+    )
+
+    assert [event["id"] for event in selection.delivered] == [2]
+    assert selection.remaining_count == 1
+    assert selection.below_discount_count == 1
+    assert selection.expired_ids == selection.duplicate_ids == []
+
+
+@pytest.mark.parametrize("metadata", [
+    {}, None, {"discount_percent": 90}, {"price": 70},
+    {"price": 70, "compare_at_price": 0},
+    {"price": -1, "compare_at_price": 100},
+    {"price": 70, "compare_at_price": -100},
+    {"price": 100, "compare_at_price": 100},
+    {"price": 110, "compare_at_price": 100},
+    {"price": "70", "compare_at_price": 100},
+    {"price": True, "compare_at_price": 100},
+    {"price": 0, "compare_at_price": True},
+    {"price": float("nan"), "compare_at_price": 100},
+    {"price": 70, "compare_at_price": float("inf")},
+])
+def test_enabled_discount_gate_excludes_unknown_or_invalid_prices(metadata):
+    event = {**_event(1, kind="monitor"), "item_raw_metadata": metadata}
+    selection = _select([event], _channel("monitor"), minimum_discount_percent=30)
+    assert selection.delivered == []
+    assert selection.below_discount_count == 1
+    assert selection.remaining_count == 0
+    assert selection.expired_ids == []
+
+
+@pytest.mark.parametrize("kind,minimum", [
+    ("monitor", 0), ("editorial", 30), ("tracker", 30),
+])
+def test_discount_gate_does_not_change_other_kinds_or_disabled_behavior(kind, minimum):
+    selection = _select(
+        [_event(1, kind=kind)], _channel(kind), minimum_discount_percent=minimum,
+    )
+    assert [event["id"] for event in selection.delivered] == [1]
+    assert selection.below_discount_count == 0
+
+
+def test_full_discount_qualifies_and_expiry_still_closes_filtered_updates():
+    free = {**_event(1, kind="monitor"),
+            "item_raw_metadata": {"price": 0, "compare_at_price": 100}}
+    expired = _event(2, kind="monitor", age_hours=9 * 24)
+
+    selection = _select([free, expired], _channel("monitor"), minimum_discount_percent=100)
+
+    assert [event["id"] for event in selection.delivered] == [1]
+    assert selection.expired_ids == [2]
+    assert selection.below_discount_count == 0

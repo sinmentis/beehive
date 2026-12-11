@@ -13,7 +13,9 @@ from beehive.connectors.base import RawItem
 from beehive.db.channels import create_channel
 from beehive.db.connection import connect, init_schema
 from beehive.db.deep_reads import claim_deep_read, complete_deep_read_success, request_deep_read
-from beehive.db.email_groups import assign_channel, create_email_group, get_email_group, mark_sent
+from beehive.db.email_groups import (
+    assign_channel, create_email_group, get_email_group, mark_sent, update_email_group,
+)
 from beehive.db.item_events import (
     mark_events_delivered,
     mark_item_events_ready,
@@ -56,10 +58,11 @@ def conn(tmp_path):
 
 
 def _make_group(conn, *channel_ids, name="Group", subject_template="Digest \u00b7 {date}",
-                recipient_email=None, send_interval_hours=24):
+                recipient_email=None, send_interval_hours=24, minimum_discount_percent=0):
     group_id = create_email_group(
         conn, name, subject_template=subject_template,
-        recipient_email=recipient_email, send_interval_hours=send_interval_hours)
+        recipient_email=recipient_email, send_interval_hours=send_interval_hours,
+        minimum_discount_percent=minimum_discount_percent)
     for channel_id in channel_ids:
         assign_channel(conn, group_id, channel_id)
     return group_id
@@ -121,6 +124,77 @@ def test_a_changed_cutoff_filters_ready_mail_consistently_in_preview_and_deliver
     assert _delivered_at(conn, low) is None
 
 
+def test_group_discount_filters_preview_and_send_without_changing_inventory(conn):
+    monitor = create_channel(conn, "Deals", "profile", kind="monitor", highlight_count=1)
+    news = create_channel(conn, "News", "profile")
+    shop = create_source(conn, monitor, *_SHOPIFY)
+    feed = create_source(conn, news, *_REDDIT)
+    record_fetch_success(conn, shop, _SENT_AT)
+    events = [
+        _stage_event(
+            conn, shop, name, summary=name, score=score,
+            raw_metadata=metadata,
+        )[1]
+        for name, score, metadata in [
+            ("Below threshold", 99, {"price": 70.01, "compare_at_price": 100}),
+            ("Unknown discount", 95, {}),
+            ("Exactly thirty", 90, {"price": 70, "compare_at_price": 100}),
+        ]
+    ]
+    _, news_event = _stage_event(conn, feed, "news", summary="News without prices")
+    group_id = _make_group(conn, monitor, news, minimum_discount_percent=30)
+    group = get_email_group(conn, group_id)
+    inventory_before = [tuple(row) for row in conn.execute("SELECT * FROM items ORDER BY id")]
+    events_before = [tuple(row) for row in conn.execute("SELECT * FROM item_events ORDER BY id")]
+
+    preview = build_email_group_digest_preview(conn, group, _EN, now=RUN_TIME)
+    status = build_email_group_delivery_status(conn, group, now=RUN_TIME)
+
+    assert preview.event_count == 2
+    assert status["below_discount_count"] == 2
+    assert status["capped_count"] == 0
+    assert "Exactly thirty" in preview.plain_text
+    assert "News without prices" in preview.plain_text
+    for excluded in ("Below threshold", "Unknown discount"):
+        assert excluded not in preview.plain_text
+        assert excluded not in preview.html
+    assert [tuple(row) for row in conn.execute("SELECT * FROM item_events ORDER BY id")] == events_before
+    notifier = MagicMock()
+    send_email_group_digests(conn, notifier, DEFAULT_RECIPIENT, _EN, now=RUN_TIME)
+    assert notifier.send.call_args.args[1:] == (preview.plain_text, preview.html)
+    assert [_delivered_at(conn, event_id) for event_id in events] == [None, None, _SENT_AT]
+    assert _delivered_at(conn, news_event) == _SENT_AT
+    assert [tuple(row) for row in conn.execute("SELECT * FROM items ORDER BY id")] == inventory_before
+
+
+def test_all_discount_filtered_updates_stay_pending_and_lowering_gate_releases_them(conn):
+    channel = create_channel(conn, "Deals", "profile", kind="monitor")
+    source = create_source(conn, channel, *_SHOPIFY)
+    record_fetch_success(conn, source, _SENT_AT)
+    _, event = _stage_event(
+        conn, source, "discount", raw_metadata={"price": 80, "compare_at_price": 100},
+    )
+    group_id = _make_group(conn, channel, minimum_discount_percent=30)
+    group = get_email_group(conn, group_id)
+    notifier = MagicMock()
+
+    assert build_email_group_digest_preview(conn, group, _EN, now=RUN_TIME) is None
+    send_email_group_digests(conn, notifier, DEFAULT_RECIPIENT, _EN, now=RUN_TIME)
+
+    notifier.send.assert_not_called()
+    assert _delivered_at(conn, event) is None
+    assert _group_row(conn, group_id)["last_checked_at"] == _SENT_AT
+    assert _group_row(conn, group_id)["last_sent_at"] is None
+    update_email_group(
+        conn, group_id, group["name"], group["subject_template"], None, 24,
+        minimum_discount_percent=20,
+    )
+    preview = build_email_group_digest_preview(
+        conn, get_email_group(conn, group_id), _EN, now=RUN_TIME,
+    )
+    assert preview.event_count == 1
+
+
 def test_configured_links_and_fifty_item_cap_match_preview_and_actual_delivery(conn):
     channel_id = create_channel(conn, "Deals", "deals", highlight_count=50)
     source_id = create_source(conn, channel_id, *_REDDIT)
@@ -167,7 +241,7 @@ def test_all_ready_mail_below_the_current_cutoff_sends_nothing(conn):
 
     assert build_email_group_delivery_status(conn, get_email_group(conn, group_id), RUN_TIME) == {
         "current_item_count": 1, "unranked_count": 0, "eligible_count": 0,
-        "below_cutoff_count": 1, "expired_count": 0, "held_count": 0,
+        "below_cutoff_count": 1, "below_discount_count": 0, "expired_count": 0, "held_count": 0,
         "capped_count": 0, "duplicate_count": 0, "warning_count": 0,
     }
     assert build_email_group_digest_preview(
@@ -197,7 +271,7 @@ def test_delivery_status_without_events_reports_counts_without_inventing_a_basel
 
     assert status == {
         "current_item_count": int(has_history), "unranked_count": 0, "eligible_count": 0,
-        "below_cutoff_count": 0, "expired_count": 0, "held_count": 0,
+        "below_cutoff_count": 0, "below_discount_count": 0, "expired_count": 0, "held_count": 0,
         "capped_count": 0, "duplicate_count": 0, "warning_count": 0,
     }
     assert build_email_group_digest_preview(conn, group, _EN, now=RUN_TIME) is None
@@ -253,7 +327,7 @@ def test_delivery_status_reuses_the_mail_policy_and_is_read_only(conn):
 
     assert status == {
         "current_item_count": 9, "unranked_count": 1, "eligible_count": 1,
-        "below_cutoff_count": 1, "expired_count": 1, "held_count": 1,
+        "below_cutoff_count": 1, "below_discount_count": 0, "expired_count": 1, "held_count": 1,
         "capped_count": 1, "duplicate_count": 1, "warning_count": 1,
     }
     assert preview.event_count == status["eligible_count"]

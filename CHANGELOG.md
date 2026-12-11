@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
+### Added
+
+- Email groups can require a minimum merchant-reference discount for Monitor updates. The
+  email-only filter excludes products below the threshold or without valid prices; news,
+  auctions and website listings are unchanged.
+
 ## [1.2.0] - 2026-11-27
 
 ### Added

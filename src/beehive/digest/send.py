@@ -118,6 +118,7 @@ class _GroupDigestContent:
     included_channel_ids: list[int]
     warning_count: int
     below_cutoff_count: int
+    below_discount_count: int
     held_count: int
     capped_count: int
 
@@ -287,6 +288,7 @@ def _build_group_content(
     included_channel_ids: list[int] = []
     warning_count = 0
     below_cutoff_count = 0
+    below_discount_count = 0
     held_count = 0
     capped_count = 0
     for channel in member_channels:
@@ -298,11 +300,13 @@ def _build_group_content(
             now=now,
             seen_fingerprints=seen_fingerprints,
             delivery_period=delivery_period,
+            minimum_discount_percent=group.get("minimum_discount_percent", 0),
         )
         seen_fingerprints |= selection.fingerprints
         duplicate_event_ids.extend(selection.duplicate_ids)
         expired_event_ids.extend(selection.expired_ids)
         below_cutoff_count += selection.below_cutoff_count
+        below_discount_count += selection.below_discount_count
         held_count += selection.held_count
         capped_count += selection.remaining_count
         warnings = _channel_warnings(channel, sources, localizer, group_timezone, now)
@@ -355,6 +359,7 @@ def _build_group_content(
         included_channel_ids=included_channel_ids,
         warning_count=warning_count,
         below_cutoff_count=below_cutoff_count,
+        below_discount_count=below_discount_count,
         held_count=held_count,
         capped_count=capped_count,
     )
@@ -376,6 +381,7 @@ def build_email_group_delivery_status(
         **count_current_item_state_for_channels(conn, content.member_channel_ids),
         "eligible_count": len(content.delivered_event_ids),
         "below_cutoff_count": content.below_cutoff_count,
+        "below_discount_count": content.below_discount_count,
         "expired_count": len(content.expired_event_ids),
         "held_count": content.held_count,
         "capped_count": content.capped_count,

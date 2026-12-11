@@ -67,6 +67,29 @@ def test_update_email_group_blank_recipient_clears_override(conn):
     assert get_email_group(conn, group_id)["recipient_email"] is None
 
 
+def test_group_discount_survives_other_edits_and_can_be_disabled(conn):
+    group_id = create_email_group(conn, "Deals", minimum_discount_percent=30)
+    update_email_group(conn, group_id, "Renamed", "", None, 24)
+    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 30
+
+    update_email_group(
+        conn, group_id, "Renamed", "", None, 24, minimum_discount_percent=0,
+    )
+    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 0
+
+
+@pytest.mark.parametrize("value", [-1, 101, 30.5, True, "30"])
+def test_group_discount_rejects_invalid_values_on_create_and_update(conn, value):
+    with pytest.raises(ValueError, match="minimum_discount_percent"):
+        create_email_group(conn, "Invalid", minimum_discount_percent=value)
+    group_id = create_email_group(conn, "Valid", minimum_discount_percent=30)
+    with pytest.raises(ValueError, match="minimum_discount_percent"):
+        update_email_group(
+            conn, group_id, "Valid", "", None, 24, minimum_discount_percent=value,
+        )
+    assert get_email_group(conn, group_id)["minimum_discount_percent"] == 30
+
+
 def test_delete_email_group_removes_it(conn):
     group_id = create_email_group(conn, "Weekly roundup")
     delete_email_group(conn, group_id)

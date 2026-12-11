@@ -227,6 +227,7 @@ def _render_new_email_group_page(
     subject_template: str = "",
     recipient_email: str = "",
     send_interval_hours: int = 24,
+    minimum_discount_percent: int = 0,
     schedule_mode: str = "interval",
     schedule_timezone: str = "Pacific/Auckland",
     schedule_time: str = "09:00",
@@ -247,6 +248,7 @@ def _render_new_email_group_page(
             "subject_template": subject_template,
             "recipient_email": recipient_email,
             "send_interval_hours": send_interval_hours,
+            "minimum_discount_percent": minimum_discount_percent,
             "schedule_mode": schedule_mode,
             "schedule_timezone": schedule_timezone,
             "schedule_time": schedule_time,
@@ -291,6 +293,7 @@ def new_email_group_submit(
     subject_template: str = Form(...),
     recipient_email: str = Form(""),
     send_interval_hours: int = Form(24, ge=1),
+    minimum_discount_percent: int = Form(0, ge=0, le=100),
     schedule_mode: str = Form("interval"),
     schedule_timezone: str = Form("Pacific/Auckland"),
     schedule_time: str = Form("09:00"),
@@ -315,6 +318,7 @@ def new_email_group_submit(
             subject_template=subject_template,
             recipient_email=recipient_email,
             send_interval_hours=send_interval_hours,
+            minimum_discount_percent=minimum_discount_percent,
             schedule_mode=schedule_mode,
             schedule_timezone=schedule_timezone,
             schedule_time=schedule_time,
@@ -340,6 +344,7 @@ def new_email_group_submit(
             subject_template=subject_template,
             recipient_email=recipient_email,
             send_interval_hours=send_interval_hours,
+            minimum_discount_percent=minimum_discount_percent,
             schedule_mode=schedule_mode,
             schedule_timezone=schedule_timezone,
             schedule_time=schedule_time,
@@ -358,6 +363,7 @@ def new_email_group_submit(
         schedule_timezone=normalized_schedule[1],
         schedule_time=normalized_schedule[2],
         schedule_weekdays=normalized_schedule[3],
+        minimum_discount_percent=minimum_discount_percent,
     )
     for channel_id in dict.fromkeys(channel_ids or []):
         assign_channel(conn, group_id, channel_id)
@@ -386,6 +392,7 @@ def _render_edit_email_group_page(
     subject_template: str | None = None,
     recipient_email: str | None = None,
     send_interval_hours: int | None = None,
+    minimum_discount_percent: int | None = None,
     schedule_mode: str | None = None,
     schedule_timezone: str | None = None,
     schedule_time: str | None = None,
@@ -424,6 +431,11 @@ def _render_edit_email_group_page(
                 group["send_interval_hours"]
                 if send_interval_hours is None
                 else send_interval_hours
+            ),
+            "minimum_discount_percent": (
+                group["minimum_discount_percent"]
+                if minimum_discount_percent is None
+                else minimum_discount_percent
             ),
             "schedule_mode": (
                 group["schedule_mode"] if schedule_mode is None else schedule_mode
@@ -513,6 +525,7 @@ def edit_email_group_submit(
     subject_template: str = Form(...),
     recipient_email: str = Form(""),
     send_interval_hours: int = Form(..., ge=1),
+    minimum_discount_percent: int = Form(0, ge=0, le=100),
     schedule_mode: str = Form("interval"),
     schedule_timezone: str = Form("Pacific/Auckland"),
     schedule_time: str = Form("09:00"),
@@ -541,6 +554,7 @@ def edit_email_group_submit(
             subject_template=subject_template,
             recipient_email=recipient_email,
             send_interval_hours=send_interval_hours,
+            minimum_discount_percent=minimum_discount_percent,
             schedule_mode=schedule_mode,
             schedule_timezone=schedule_timezone,
             schedule_time=schedule_time,
@@ -567,6 +581,7 @@ def edit_email_group_submit(
             subject_template=subject_template,
             recipient_email=recipient_email,
             send_interval_hours=send_interval_hours,
+            minimum_discount_percent=minimum_discount_percent,
             schedule_mode=schedule_mode,
             schedule_timezone=schedule_timezone,
             schedule_time=schedule_time,
@@ -586,6 +601,7 @@ def edit_email_group_submit(
         schedule_timezone=normalized_schedule[1],
         schedule_time=normalized_schedule[2],
         schedule_weekdays=normalized_schedule[3],
+        minimum_discount_percent=minimum_discount_percent,
     )
     selected_ids = set(dict.fromkeys(channel_ids or []))
     current_member_ids = {c["id"] for c in list_member_channels(conn, group_id)}

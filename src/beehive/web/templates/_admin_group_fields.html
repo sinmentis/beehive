@@ -39,6 +39,12 @@
   {% call ui.param(t('web.admin.email_group.recipient_label'), for_id="group-email", note=recipient_note) %}
   {{ ui.line_field("group-email", "recipient_email", recipient_email, placeholder=(effective_email or 'owner@example.com'), inputmode="email", autocomplete="email", literal=True, invalid=error) }}
   {% endcall %}
+  {% call ui.param(t('web.admin.task.minimum_discount_label'), for_id="group-minimum-discount", note=t('web.admin.task.minimum_discount_hint')) %}
+  <div class="row">
+    <input class="inp inp-num" id="group-minimum-discount" type="number" name="minimum_discount_percent" value="{{ minimum_discount_percent }}" min="0" max="100" step="1" required aria-describedby="group-minimum-discount-unit">
+    <span id="group-minimum-discount-unit">%</span>
+  </div>
+  {% endcall %}
 </div>
 
 <div data-param-group>

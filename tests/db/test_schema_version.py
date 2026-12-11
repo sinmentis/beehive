@@ -31,6 +31,7 @@ _FINGERPRINTS = {
     6: "05f544b1e62d427055a97ead3759cc35cb54037483392a39c30bb1d18519290c",
     7: "e3b8fbd4fed14bcb06e6bfb201fc0c9dcdf016a479d9c94d2ad4f94fd52c10de",
     8: "b580791410dfe47a1c26b6b04777d4b1f984662efd02bf0eb39031b4e74a273f",
+    9: "7ec8f3b2f484860a4a3f45c3049ba549a657a97088591d592da11d5a7c5522b8",
 }
 
 
@@ -100,6 +101,27 @@ def test_current_database_skips_the_reconcile(conn):
     assert conn.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'votes'"
     ).fetchone() is None
+
+
+def test_upgrade_adds_disabled_discount_filter_without_changing_existing_groups(conn):
+    init_schema(conn)
+    conn.execute(
+        "UPDATE email_groups SET subject_template = 'Saved subject', "
+        "send_interval_hours = 48 WHERE name = 'Default'"
+    )
+    conn.execute("ALTER TABLE email_groups DROP COLUMN minimum_discount_percent")
+    conn.execute("PRAGMA user_version = 8")
+    conn.commit()
+
+    init_schema(conn)
+
+    group = dict(conn.execute("SELECT * FROM email_groups WHERE name = 'Default'").fetchone())
+    assert group["minimum_discount_percent"] == 0
+    assert group["subject_template"] == "Saved subject"
+    assert group["send_interval_hours"] == 48
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE email_groups SET minimum_discount_percent = 101")
+    conn.rollback()
 
 
 @pytest.mark.parametrize("old_version", [0, 5])

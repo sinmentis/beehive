@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS email_groups (
     subject_template TEXT NOT NULL DEFAULT '',
     recipient_email TEXT,
     send_interval_hours INTEGER NOT NULL DEFAULT 24,
+    minimum_discount_percent INTEGER NOT NULL DEFAULT 0
+        CHECK (minimum_discount_percent BETWEEN 0 AND 100),
     schedule_mode TEXT NOT NULL DEFAULT 'interval'
         CHECK (schedule_mode IN ('interval', 'calendar')),
     schedule_timezone TEXT NOT NULL DEFAULT 'Pacific/Auckland',
