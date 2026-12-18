@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-18
+
+### Fixed
+
+- All About Auctions collects lots again. The site's `/ajax/lots/` endpoint started answering
+  HTTP 400 to every request in early December, so the source failed on every run. Lots are now
+  read from the JSON each auction page embeds, at the slugged page URL so the page size and offset
+  are kept.
+
 ## [1.4.0] - 2026-12-11
 
 ### Changed
