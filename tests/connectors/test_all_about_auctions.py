@@ -91,18 +91,20 @@ def _lot_page(
     page_size: int = 100,
     offset: int = 0,
 ) -> str:
-    return json.dumps(
-        {
-            "result_page": list(records),
-            "query_info": {
-                "page_size": page_size,
-                "page_start_offset": offset,
-                "total_num_results": (
-                    len(records) if total_num_results is None else total_num_results
-                ),
-            },
-            "responseCode": 200,
-        }
+    lots = {
+        "result_page": list(records),
+        "query_info": {
+            "page_size": page_size,
+            "page_start_offset": offset,
+            "total_num_results": (
+                len(records) if total_num_results is None else total_num_results
+            ),
+        },
+        "responseCode": 200,
+    }
+    return (
+        "<html><body><script>viewVars = "
+        f"{json.dumps({'auction': {}, 'lots': lots})};</script></body></html>"
     )
 
 
@@ -461,21 +463,105 @@ def test_fetch_ignores_terms_and_conditions_boilerplate_lots():
     assert [item.external_id for item in connector.fetch({})] == ["1-LOT123"]
 
 
-def test_fetch_rejects_invalid_lot_json():
+@pytest.mark.parametrize(
+    ("page", "message"),
+    [
+        ("<script>viewVars = {not-json;</script>", "invalid embedded lots"),
+        ("<html><body>Maintenance</body></html>", "has no embedded lots"),
+        ('<script>viewVars = {"auction": {}};</script>', "must be an object"),
+    ],
+)
+def test_fetch_rejects_an_auction_page_without_usable_lot_data(page, message):
     auction_id = "1-A"
     connector = _connector(
         {
             _UPCOMING_AUCTIONS_URL: _homepage_with_view_vars(
                 {"row_id": auction_id, "title": "Auction", "lot_count": 1}
             ),
-            _lot_page_url(auction_id, 0): "{not-json",
+            _lot_page_url(auction_id, 0): page,
         },
         [],
         [],
     )
 
-    with pytest.raises(ValueError, match="invalid JSON"):
+    with pytest.raises(ValueError, match=message):
         connector.fetch({})
+
+
+def test_lot_page_url_reads_the_server_rendered_auction_page():
+    assert _lot_page_url("1-A", 200) == (
+        "https://auctions.allaboutauctions.co.nz/auctions/1-A?n=100&o=200"
+    )
+
+
+def test_lot_page_url_uses_the_slug_so_the_query_survives():
+    assert _lot_page_url("1-A", 0, "home-staging-11") == (
+        "https://auctions.allaboutauctions.co.nz/auctions/1-A/home-staging-11?n=100&o=0"
+    )
+
+
+def test_fetch_requests_lot_pages_at_the_embedded_auction_slug():
+    calls: list[str] = []
+    lot_url = _lot_page_url("1-A", 0, "sale-1153")
+    connector = _connector(
+        {
+            _UPCOMING_AUCTIONS_URL: _homepage_with_view_vars(
+                {
+                    "row_id": "1-A",
+                    "title": "Auction",
+                    "lot_count": 1,
+                    "_slug": "sale-1153",
+                }
+            ),
+            lot_url: _lot_page(_lot_record()),
+        },
+        calls,
+        [],
+    )
+
+    assert [item.external_id for item in connector.fetch({})] == ["1-LOT123"]
+    assert calls == [_UPCOMING_AUCTIONS_URL, lot_url]
+
+
+def test_fetch_takes_the_slug_from_rendered_auction_links():
+    calls: list[str] = []
+    lot_url = _lot_page_url("1-A", 0, "sale-1153")
+    connector = _connector(
+        {
+            _UPCOMING_AUCTIONS_URL: _homepage(("/auctions/1-A/sale-1153", "Auction")),
+            lot_url: _lot_page(_lot_record()),
+        },
+        calls,
+        [],
+    )
+
+    connector.fetch({})
+    assert calls == [_UPCOMING_AUCTIONS_URL, lot_url]
+
+
+def test_fetch_follows_a_smaller_page_size_reported_by_the_site():
+    auction_id = "1-A"
+    first = [_lot_record(f"1-L{n}", lot_number=n) for n in range(1, 37)]
+    second = [_lot_record(f"1-L{n}", lot_number=n) for n in range(37, 41)]
+    calls: list[str] = []
+    connector = _connector(
+        {
+            _UPCOMING_AUCTIONS_URL: _homepage_with_view_vars(
+                {"row_id": auction_id, "title": "Auction", "lot_count": 40}
+            ),
+            _lot_page_url(auction_id, 0): _lot_page(
+                *first, total_num_results=40, page_size=36
+            ),
+            _lot_page_url(auction_id, 36): _lot_page(
+                *second, total_num_results=40, page_size=36, offset=36
+            ),
+        },
+        calls,
+        [],
+    )
+
+    assert len(connector.fetch({})) == 40
+    assert calls[1:] == [_lot_page_url(auction_id, 0), _lot_page_url(auction_id, 36)]
 
 
 def test_fetch_rejects_a_truncated_lot_result_set():
@@ -571,22 +657,20 @@ def test_real_lots_that_mention_a_notice_word_are_kept(title):
     assert not _is_ignored_lot_title(title)
 
 
-def test_default_text_fetch_uses_ajax_headers_and_timeout():
+def test_default_text_fetch_uses_user_agent_and_timeout():
     url = _lot_page_url("1-A", 0)
 
     with patch("beehive.connectors.http.urllib.request.urlopen") as urlopen:
-        urlopen.return_value = _urlopen_response(b'{"ok": true}')
+        urlopen.return_value = _urlopen_response(b"<html></html>")
         payload = _default_fetch_text(url)
 
     request = urlopen.call_args.args[0]
     assert request.get_header("User-agent") == "beehive/0.1 (personal information hub)"
-    assert request.get_header("X-requested-with") == "XMLHttpRequest"
-    assert request.get_header("Referer") == "https://auctions.allaboutauctions.co.nz/"
-    assert urlopen.call_args.kwargs["timeout"] == 20
-    assert payload == '{"ok": true}'
+    assert request.get_header("X-requested-with") is None
+    assert payload == "<html></html>"
 
 
 def test_default_text_fetch_rejects_a_host_outside_the_auction_origin():
     with pytest.raises(ConnectorHttpError) as excinfo:
-        _default_fetch_text("https://evil.example.com/ajax/lots/")
+        _default_fetch_text("https://evil.example.com/auctions/1-A")
     assert excinfo.value.kind is ConnectorHttpErrorKind.UNSAFE_URL

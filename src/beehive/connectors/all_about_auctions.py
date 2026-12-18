@@ -1,8 +1,11 @@
 """Monitor upcoming lots from All About Auctions without fetching every lot page.
 
-The public homepage embeds the complete upcoming-auction result set. The site's same-origin
-``/ajax/lots/`` endpoint then returns up to 100 public lot summaries per request, including the
-description, current bid, estimates, image, and stable lot URL. Descriptions often contain a
+The public homepage embeds the complete upcoming-auction result set. Each auction's public page
+embeds one page of lot summaries in the same ``viewVars`` object, including the description,
+current bid, estimates, image, and stable lot URL, and honours ``n`` and ``o`` query parameters so
+up to 100 lots come back per request. The site's own ``/ajax/lots/`` endpoint used to serve the
+same JSON, but since December 2026 it answers HTTP 400 to every caller, the site's own pages
+included, so the connector reads the server-rendered page instead. Descriptions often contain a
 seller-stated RRP, which is extracted as a reference value while preserving whether it excludes
 GST. This keeps request volume bounded and avoids both a headless browser and the authenticated
 Auction Mobility API behind the site.
@@ -31,7 +34,6 @@ from beehive.domain.channels import ChannelKind
 
 _ORIGIN = "https://auctions.allaboutauctions.co.nz"
 _UPCOMING_AUCTIONS_URL = f"{_ORIGIN}/"
-_AJAX_LOTS_URL = f"{_ORIGIN}/ajax/lots/"
 _USER_AGENT = "beehive/0.1 (personal information hub)"
 _REQUEST_TIMEOUT_SECONDS = 20
 _ALLOWED_HOSTS = frozenset({"auctions.allaboutauctions.co.nz"})
@@ -40,11 +42,13 @@ _MAX_UPCOMING_AUCTIONS = 30
 _LOT_PAGE_SIZE = 100
 _MAX_LOTS_PER_AUCTION = 1000
 _BUYER_PREMIUM_RATE = 0.17
-_LOT_FIELDSET = "timed-auction absentee-bid highest-live-bid summary"
 
 _VIEW_VARS_ASSIGNMENT_RE = re.compile(r"\bviewVars\s*=\s*")
 _AUCTION_ID_RE = re.compile(r"^1-[A-Za-z0-9]+$")
-_AUCTION_PATH_RE = re.compile(r"^/auctions/(?P<auction_id>1-[A-Za-z0-9]+)(?:/|$)")
+_AUCTION_PATH_RE = re.compile(
+    r"^/auctions/(?P<auction_id>1-[A-Za-z0-9]+)(?:/(?P<slug>[A-Za-z0-9-]+))?(?:/|$)"
+)
+_AUCTION_SLUG_RE = re.compile(r"^[A-Za-z0-9-]+$")
 _LOT_PATH_RE = re.compile(r"^/lots/view/(?P<lot_id>1-[A-Za-z0-9]+)(?:/|$)")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _RRP_RE = re.compile(
@@ -68,22 +72,14 @@ class _AuctionRef:
     title: str
     closing_at: str | None = None
     lot_count: int | None = None
+    slug: str | None = None
 
 
 def _default_fetch_text(url: str) -> str:
-    headers = {"User-Agent": _USER_AGENT}
-    if urlparse(url).path == urlparse(_AJAX_LOTS_URL).path:
-        headers.update(
-            {
-                "Referer": _UPCOMING_AUCTIONS_URL,
-                "X-Requested-With": "XMLHttpRequest",
-            }
-        )
     return fetch_text(
         url,
         allowed_hosts=_ALLOWED_HOSTS,
         user_agent=_USER_AGENT,
-        extra_headers=headers,
         timeout=_REQUEST_TIMEOUT_SECONDS,
     )
 
@@ -127,20 +123,12 @@ def _extract_rrp(description: str) -> tuple[float | None, bool]:
     return amount, _RRP_EXCLUDES_GST_RE.search(suffix) is not None
 
 
-def _lot_page_url(auction_id: str, offset: int) -> str:
-    params = urlencode(
-        {
-            "n": _LOT_PAGE_SIZE,
-            "order_by": "auction_date lot_number",
-            "order": "desc asc",
-            "fieldset": _LOT_FIELDSET,
-            "auctionId": auction_id,
-            "lotsRange": "null",
-            "paramsType": "server",
-            "o": offset,
-        }
-    )
-    return f"{_AJAX_LOTS_URL}?{params}"
+def _lot_page_url(auction_id: str, offset: int, slug: str | None = None) -> str:
+    # Use the slugged path when known: /auctions/<id> on its own 302s to it and the redirect
+    # drops the query string, which would silently fall back to the site's 36-lot first page.
+    path = f"/auctions/{auction_id}/{slug}" if slug else f"/auctions/{auction_id}"
+    params = urlencode({"n": _LOT_PAGE_SIZE, "o": offset})
+    return f"{_ORIGIN}{path}?{params}"
 
 
 class _UpcomingAuctionParser(HTMLParser):
@@ -149,6 +137,7 @@ class _UpcomingAuctionParser(HTMLParser):
         self._active_auction_id: str | None = None
         self._active_text: list[str] = []
         self._titles_by_id: dict[str, str] = {}
+        self._slugs_by_id: dict[str, str] = {}
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag != "a":
@@ -163,6 +152,8 @@ class _UpcomingAuctionParser(HTMLParser):
         if match is None:
             return
         self._active_auction_id = match.group("auction_id")
+        if match.group("slug"):
+            self._slugs_by_id.setdefault(self._active_auction_id, match.group("slug"))
         self._active_text = []
         self._titles_by_id.setdefault(self._active_auction_id, "")
 
@@ -185,24 +176,31 @@ class _UpcomingAuctionParser(HTMLParser):
             _AuctionRef(
                 auction_id=auction_id,
                 title=title or f"All About Auctions {auction_id}",
+                slug=self._slugs_by_id.get(auction_id),
             )
             for auction_id, title in self._titles_by_id.items()
         ]
 
 
-def _parse_embedded_upcoming_auctions(html_text: str) -> list[_AuctionRef] | None:
+def _parse_view_vars(html_text: str, what: str) -> dict[str, Any] | None:
     assignment = _VIEW_VARS_ASSIGNMENT_RE.search(html_text)
     if assignment is None:
         return None
-
     try:
         view_vars, _ = json.JSONDecoder().raw_decode(html_text, assignment.end())
     except json.JSONDecodeError as exc:
         raise ValueError(
-            "All About Auctions returned invalid embedded auction data"
+            f"All About Auctions returned invalid embedded {what}"
         ) from exc
     if not isinstance(view_vars, dict):
-        raise ValueError("All About Auctions embedded auction data must be an object")
+        raise ValueError(f"All About Auctions embedded {what} must be an object")
+    return view_vars
+
+
+def _parse_embedded_upcoming_auctions(html_text: str) -> list[_AuctionRef] | None:
+    view_vars = _parse_view_vars(html_text, "auction data")
+    if view_vars is None:
+        return None
 
     auction_data = view_vars.get("auctions")
     if not isinstance(auction_data, dict):
@@ -251,6 +249,9 @@ def _parse_embedded_upcoming_auctions(html_text: str) -> list[_AuctionRef] | Non
         title = record.get("title")
         if title is not None and not isinstance(title, str):
             raise ValueError("All About Auctions embedded auction title must be text")
+        slug = record.get("_slug")
+        if not isinstance(slug, str) or _AUCTION_SLUG_RE.fullmatch(slug) is None:
+            slug = None
         closing_at = record.get("effective_end_time")
         if closing_at is not None and not isinstance(closing_at, str):
             raise ValueError(
@@ -275,6 +276,7 @@ def _parse_embedded_upcoming_auctions(html_text: str) -> list[_AuctionRef] | Non
                 title=_normalize_text(title or "")
                 or f"All About Auctions {auction_id}",
                 closing_at=closing_at,
+                slug=slug,
                 lot_count=lot_count,
             )
         )
@@ -456,13 +458,13 @@ def _parse_lot_page(
     payload_text: str,
     auction: _AuctionRef,
     offset: int,
-) -> tuple[list[dict[str, Any]], int]:
-    try:
-        payload = json.loads(payload_text)
-    except json.JSONDecodeError as exc:
+) -> tuple[list[dict[str, Any]], int, int]:
+    view_vars = _parse_view_vars(payload_text, f"lots for {auction.auction_id}")
+    if view_vars is None:
         raise ValueError(
-            f"All About Auctions lots for {auction.auction_id} returned invalid JSON"
-        ) from exc
+            f"All About Auctions page for {auction.auction_id} has no embedded lots"
+        )
+    payload = view_vars.get("lots")
     if not isinstance(payload, dict):
         raise ValueError(
             f"All About Auctions lots for {auction.auction_id} must be an object"
@@ -489,7 +491,10 @@ def _parse_lot_page(
         raise ValueError(
             f"All About Auctions lots for {auction.auction_id} returned the wrong offset"
         )
-    return records, total
+    page_size = query_info.get("page_size")
+    if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size < 1:
+        page_size = len(records)
+    return records, total, page_size
 
 
 class AllAboutAuctionsConnector:
@@ -529,8 +534,10 @@ class AllAboutAuctionsConnector:
         expected_total: int | None = None
         pages_fetched = 0
         while True:
-            records, total = _parse_lot_page(
-                self._fetch_with_delay(_lot_page_url(auction.auction_id, offset)),
+            records, total, page_size = _parse_lot_page(
+                self._fetch_with_delay(
+                    _lot_page_url(auction.auction_id, offset, auction.slug)
+                ),
                 auction,
                 offset,
             )
@@ -560,12 +567,12 @@ class AllAboutAuctionsConnector:
                 break
             if page_limit is not None and pages_fetched >= page_limit:
                 break
-            if not records or len(records) < _LOT_PAGE_SIZE:
+            if not records or len(records) < page_size:
                 raise RuntimeError(
                     f"All About Auctions {auction.auction_id} ended before all lots "
                     "were returned"
                 )
-            offset += _LOT_PAGE_SIZE
+            offset += len(records)
         return items
 
     def fetch(self, config: dict) -> list[RawItem]:
