@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-25
+
 The website has a new design. What was wrong and what changed:
 [design audit](docs/DESIGN_AUDIT.md). The system itself: [DESIGN.md](DESIGN.md).
+
+### Upgrade notes
+
+- The database schema does not change, so a 1.5.0 image can still open an upgraded database.
+- A device set to light mode now shows the light theme. The switch is at the foot of the sidebar.
+- Browsers from before about mid-2024 are not supported.
 
 ### Added
 
