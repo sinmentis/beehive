@@ -64,7 +64,6 @@ b,strong{font-weight:600}
 .badge-info{background:var(--link);color:light-dark(#fff,#14161a)}
 .sidebar-foot{display:grid;gap:1px;margin-top:auto}
 .sidebar-foot form{margin:0}
-.clock{margin-top:var(--s2);padding:var(--s3) var(--s2) 0;border-top:1px solid var(--rule);color:var(--ink-3);font-size:var(--t-xs);font-variant-numeric:tabular-nums}
 [data-theme-toggle] .icon{display:none}
 :root:not([data-theme]) .when-auto,:root[data-theme=light] .when-light,:root[data-theme=dark] .when-dark{display:block!important}
 
@@ -220,7 +219,6 @@ input:is([type=checkbox],[type=radio]){flex:none;width:1.0625rem;height:1.0625re
 .savebar{position:sticky;bottom:var(--tabbar);z-index:var(--z-sticky);display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);max-width:58rem;margin-top:var(--s4);
  padding:var(--s3) 0;border-top:1px solid var(--rule);background:var(--bg)}
 .dirty{color:var(--link);font-size:var(--t-sm);font-weight:550}
-.savebar-schedule{color:var(--ink-2);font-size:var(--t-sm)}
 .draft-notice{max-width:58rem;margin:0 0 var(--s4);padding:var(--s3) var(--s4);border-radius:var(--r);background:var(--link-soft);font-size:var(--t-md)}
 .draft-notice .btn{margin:var(--s2) var(--s2) 0 0}
 
@@ -241,10 +239,10 @@ input:is([type=checkbox],[type=radio]){flex:none;width:1.0625rem;height:1.0625re
 
 /* ---------- Disclosure ---------- */
 /* One chevron for everything that folds, turned when open. */
-:is(.disclosure,.more,.filter-more,.raw-error,.plan-more,.plan-sources,.reprocess-action,.requested-rules)>summary{list-style:none;display:flex;align-items:center;gap:.4375rem}
-:is(.disclosure,.more,.filter-more,.raw-error,.plan-more,.plan-sources,.reprocess-action,.requested-rules)>summary::-webkit-details-marker{display:none}
-:is(.disclosure,.more,.filter-more,.raw-error,.plan-more,.plan-sources,.reprocess-action,.requested-rules)>summary::before{content:"";flex:none;width:.375rem;height:.375rem;margin-right:.0625rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform var(--fast)}
-:is(.disclosure,.more,.filter-more,.raw-error,.plan-more,.plan-sources,.reprocess-action,.requested-rules)[open]>summary::before{transform:rotate(45deg) translate(-1px,-1px)}
+:is(.more,.filter-more,.raw-error,.plan-more,.plan-sources,.reprocess-action,.requested-rules)>summary{list-style:none;display:flex;align-items:center;gap:.4375rem}
+:is(.more,.filter-more,.raw-error,.plan-more,.plan-sources,.reprocess-action,.requested-rules)>summary::-webkit-details-marker{display:none}
+:is(.more,.filter-more,.raw-error,.plan-more,.plan-sources,.reprocess-action,.requested-rules)>summary::before{content:"";flex:none;width:.375rem;height:.375rem;margin-right:.0625rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform var(--fast)}
+:is(.more,.filter-more,.raw-error,.plan-more,.plan-sources,.reprocess-action,.requested-rules)[open]>summary::before{transform:rotate(45deg) translate(-1px,-1px)}
 
 /* ---------- Status ---------- */
 /* A state is always a word; the dot only makes it quicker to find. */
@@ -306,8 +304,6 @@ details.note[open]>summary{background:var(--danger-soft)}
 .empty>b{display:block;margin-bottom:var(--s1);color:var(--ink);font-size:var(--t-base)}
 .empty>div{margin-top:var(--s4)}
 .fn{display:grid;gap:var(--s1);max-width:72ch;margin-top:var(--s3);color:var(--ink-3);font-size:var(--t-sm)}
-.legend{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s4)}
-.fn-ref{color:var(--ink-3);font-size:var(--t-xs)}
 .err-line,.note-line{display:block;margin-top:2px;font-size:var(--t-sm)}
 .err-line{color:var(--danger)}
 .note-line{color:var(--ink-2)}
@@ -401,7 +397,6 @@ details.note[open]>summary{background:var(--danger-soft)}
 .solo-card :is(.param-ctl,.param-note){grid-column:1}
 .solo-card .param-label{padding:0}
 .solo-card>.note{margin:var(--s4) 0 0}
-.solo-card .fn{margin-top:var(--s5)}
 .err-page .solo-card{width:min(32rem,100%)}
 .err-code{color:var(--ink-3);font-size:var(--t-md);font-variant-numeric:tabular-nums}
 .err-act{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3) var(--s4);margin-top:var(--s5)}
@@ -418,4 +413,4 @@ html:not(.is-ready) *{transition:none!important}
 @media (prefers-reduced-motion:reduce){
  *,::before,::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
-@media print{.sidebar,.topbar,.tabbar,.page-actions,.kbd-hint,.reading-action-slot{display:none!important}.shell{display:block}.main{padding:0}}
+@media print{.sidebar,.topbar,.tabbar,.page-actions,.reading-action-slot{display:none!important}.shell{display:block}.main{padding:0}}

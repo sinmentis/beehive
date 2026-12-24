@@ -364,7 +364,7 @@ def test_new_channel_name_conflict_keeps_the_chosen_workflow(workspace):
     assert conn.execute("SELECT COUNT(*) FROM channels WHERE name = 'Existing'").fetchone()[0] == 1
 
 
-def test_schedule_preview_is_read_only_and_explains_first_interval_send(workspace):
+def test_schedule_preview_is_read_only(workspace):
     conn, client = workspace
     before = [dict(row) for row in conn.execute("SELECT * FROM email_groups")]
     response = client.get("/admin/email-schedule-preview", params={
@@ -373,7 +373,6 @@ def test_schedule_preview_is_read_only_and_explains_first_interval_send(workspac
     })
     assert response.status_code == 200
     assert "First email:" in response.json()["label"]
-    assert "next worker check" in response.json()["label"]
     assert [dict(row) for row in conn.execute("SELECT * FROM email_groups")] == before
     invalid = client.get("/admin/email-schedule-preview", params={
         "schedule_mode": "calendar", "schedule_weekdays": "",

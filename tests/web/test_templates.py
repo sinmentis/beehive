@@ -125,7 +125,7 @@ def test_home_is_the_channel_desk_in_the_reading_shell():
     assert 'class="desk-sec desk-{{ section.kind }}' in template
     assert '<ol class="feed">' in template and '<ul class="tiles"' in template
     assert "data-kb-search" in template
-    assert "rd.kbd_hint(" in template
+    assert "rd.kb_status()" in template
     macros = (_TEMPLATES_DIR / "_reading_macros.html").read_text()
     assert 'id="kb-status"' in macros and 'aria-live="polite"' in macros
     for rule in (".desk{", ".desk-sec.is-wide{", ".rd{", ".desk-state{", ".story{", ".tile{"):
@@ -190,14 +190,12 @@ def test_reading_site_typography_is_readable_at_default_zoom():
 def test_editorial_channel_keeps_compact_readability_contract():
     css = _css("reading")
     template = (_TEMPLATES_DIR / "channel_editorial.html").read_text()
-    macros = (_TEMPLATES_DIR / "_reading_macros.html").read_text()
 
     # The page is a head over sections of the shared story.
     assert '{% extends "reading_base.html" %}' in template
     assert '{% import "_reading_macros.html" as rd with context %}' in template
     assert '<p class="page-meta" id="chan-meta">' in template
     assert "{{ rd.criteria(page, criteria_toggle_url) }}" in template
-    assert '<p class="page-meta chan-sources">' in macros
     # Both sections sit in the region a read toggle re-renders, side by side on a wide screen.
     assert (
         template.index('<div id="chan-stories" data-refocus-slot>')
@@ -455,9 +453,17 @@ def test_a_vote_form_names_its_buttons_as_a_group_without_changing_its_own_role(
         assert not re.search(r"<form[^>]*role=\"group\"", content), name
 
 
-def test_a_channel_page_heading_follows_the_page_title():
-    assert "<h2>{{ t('web.reading.score_explanation') }}</h2>" in (
-        _TEMPLATES_DIR / "_reading_macros.html").read_text()
+def test_pages_carry_no_explanatory_small_print():
+    """A label has to be enough (DESIGN.md, "Words"). What stays is a state, an error, or what an
+    action that cannot be taken back will do."""
+    allowed = {
+        "web.admin.danger.undo_hint",
+        "web.admin.task.reprocess_hint",
+        "web.admin.task.unranked_hint",
+    }
+    for path in _TEMPLATES_DIR.glob("*.html"):
+        keys = set(re.findall(r"'(web\.[\w.]+(?:_hint|\.hint|lede|_help))'", path.read_text()))
+        assert keys <= allowed, path.name
 
 
 def test_the_brand_link_is_named_by_its_visible_text():

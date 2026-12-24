@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>{{ t('web.search.heading') }}</h1>
-    <p class="page-meta" id="search-meta">{% if query %}<span class="nw">{{ t('web.reading.results', count=total, number=total|count(locale)) }}</span> · {% endif %}{{ t('web.search.lede') }}</p>
+    <p class="page-meta" id="search-meta">{% if query %}<span class="nw">{{ t('web.reading.results', count=total, number=total|count(locale)) }}</span>{% endif %}</p>
   </div>
 </div>
 <form class="fields" method="get" action="/search" role="search">
@@ -24,7 +24,7 @@
         <span class="tools"><span class="desk-state nw">{{ t('web.reading.results', count=section.total, number=section.total|count(locale)) }}</span>
           <a class="btn btn-sm" href="{{ section.href }}">{{ t('web.reading.desk.open_channel') }}<span class="sr-only">: {{ section.name }}</span></a>{{ rd.lane_toggle(section.anchor, section.name) }}</span></h2>
       {% if section.kind == 'editorial' %}
-      {% call(story) rd.story_feed(section.rows) %}{{ rd.story_item(story, 'search-list', '#nav-count-featured', section.name, why=true, votes=true) }}{% endcall %}
+      {% call(story) rd.story_feed(section.rows) %}{{ rd.story_item(story, 'search-list', '#nav-count-featured', section.name, votes=true) }}{% endcall %}
       {% elif section.kind == 'monitor' %}
       {{ rd.listing_table(section.rows, section.name) }}
       {% else %}
@@ -36,12 +36,12 @@
   {% elif query and pagination.page > 1 and pagination.total %}
   {{ rd.past_end() }}
   {% elif query %}
-  <div class="empty" tabindex="-1" data-refocus-fallback><b>{{ t('web.search.empty_heading') }}</b>{{ t('web.search.empty_body') }}</div>
+  <div class="empty" tabindex="-1" data-refocus-fallback><b>{{ t('web.search.empty_heading') }}</b></div>
   {% endif %}
   {{ rd.pager(pagination, previous_url, next_url, t('web.reading.pager_aria', name=t('web.search.heading'))) }}
 </div>
 
-{{ rd.kbd_hint(('read', 'relevance', 'watch')) }}
+{{ rd.kb_status() }}
 <p id="feedback-status" class="sr-only" role="status" aria-live="polite"></p>
 {% endblock %}
 {% block scripts %}

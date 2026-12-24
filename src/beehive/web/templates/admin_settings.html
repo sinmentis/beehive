@@ -95,17 +95,15 @@
     </tbody>
   </table></div>
 </form>
-<div class="fn"><div class="legend">{% for state in ("ok", "paused", "error", "never") %}<span class="st st-{{ state }}">{{ t('web.admin.source_state.' ~ state) }}</span>{% endfor %}</div>
-  <p>{{ t('web.admin.task.collection_schedule_hint') }}</p></div>
 {% else %}
 <h2 id="channel-list"><span>{{ t('web.admin.channels.list_heading') }}</span></h2>
-<div class="empty"><b>{{ t('web.admin.settings.empty_channels_heading') }}</b>{{ t('web.admin.settings.empty_channels_body') }}
+<div class="empty"><b>{{ t('web.admin.settings.empty_channels_heading') }}</b>
   <div><a class="btn btn-primary" href="/admin/channels/new">{{ t('web.dashboard.empty_channels_cta') }}</a></div></div>
 {% endif %}
 
 {% elif active_tab == "groups" %}
 <div class="page-head">
-  <div><h1>{{ t('web.admin.chapter.groups') }}</h1><p class="page-meta">{{ t('web.admin.groups.meta') }}</p></div>
+  <div><h1>{{ t('web.admin.chapter.groups') }}</h1></div>
   <div class="page-actions"><a class="btn btn-primary" href="/admin/email-groups/new">{{ t('web.admin.groups.new') }}</a></div>
 </div>
 {% if saved %}{{ ui.flash(t('web.admin.settings.email_saved')) }}{% endif %}
@@ -128,10 +126,7 @@
 <form method="post" action="/admin/">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="params">
-    {% set email_note %}<p>{{ t('web.admin.settings.email_field_hint') }}</p>
-    <p>{{ t('web.admin.settings.currently_effective') }}: <b>{{ effective_email or t('web.admin.settings.not_configured') }}</b> ·
-      {% if effective_source == "database" %}{{ t('web.admin.settings.source_database') }}{% elif effective_source == "environment" %}{{ t('web.admin.settings.source_environment') }}{% else %}{{ t('web.admin.settings.source_none') }}{% endif %}</p>
-    {% if error %}<p class="field-error" role="alert">{{ error }}</p>{% endif %}{% endset %}
+    {% set email_note %}{% if error %}<p class="field-error" role="alert">{{ error }}</p>{% endif %}{% endset %}
     {% call ui.param(t('web.admin.settings.email_heading'), for_id="default-digest-email", note=email_note, track=False) %}
     <div class="row">{{ ui.line_field("default-digest-email", "default_digest_email", submitted_email, placeholder=(environment_email or 'owner@example.com'), inputmode="email", autocomplete="email", literal=True, invalid=error, extra_class="inp-grow") }}
       <button class="btn" type="submit">{{ t('web.admin.settings.email_save') }}</button></div>
@@ -164,18 +159,15 @@
   </tbody>
 </table></div>
 {% else %}
-<div class="empty"><b>{{ t('web.admin.settings.empty_groups_heading') }}</b>{{ t('web.admin.settings.empty_groups_body') }}
+<div class="empty"><b>{{ t('web.admin.settings.empty_groups_heading') }}</b>
   <div><a class="btn btn-primary" href="/admin/email-groups/new">{{ t('web.admin.groups.new') }}</a></div></div>
-{% endif %}
-{% if ungrouped_channels %}
-{% call ui.note('info') %}<div class="note-body">{{ t('web.admin.groups.ungrouped', channels=ungrouped_channels|map(attribute='name')|join(t('web.admin.list_separator'))) }}</div>{% endcall %}
 {% endif %}
 
 <h2 id="site-address"><span>{{ t('web.admin.site_url.heading') }}</span></h2>
 <form method="post" action="/admin/site-url">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="params">
-    {% set site_note %}<p>{{ t('web.admin.site_url.hint') }}</p>{% if site_url_error %}<p class="field-error" role="alert">{{ site_url_error }}</p>{% endif %}{% endset %}
+    {% set site_note %}{% if site_url_error %}<p class="field-error" role="alert">{{ site_url_error }}</p>{% endif %}{% endset %}
     {% call ui.param(t('web.admin.site_url.label'), for_id="site-url", note=site_note, track=False) %}
     <div class="row">{{ ui.line_field("site-url", "site_url", site_url or '', placeholder="https://beehive.example", inputmode="url", literal=True, invalid=site_url_error, extra_class="inp-grow") }}
       <button class="btn" type="submit">{{ t('web.admin.site_url.save') }}</button></div>
@@ -184,7 +176,7 @@
 </form>
 
 {% elif active_tab == "settings" %}
-<div class="page-head"><div><h1>{{ t('web.admin.chapter.settings') }}</h1><p class="page-meta">{{ t('web.admin.global.meta') }}</p></div></div>
+<div class="page-head"><div><h1>{{ t('web.admin.chapter.settings') }}</h1></div></div>
 {% if language_saved %}{{ ui.flash(t('web.admin.language.saved')) }}{% endif %}
 {% if model_saved %}{{ ui.flash(t('web.admin.model.saved')) }}{% endif %}
 {% if model_refreshed and model_list.phase == "done" %}{{ ui.flash(t('web.admin.model.refreshed', count=model_list.count, added=model_list.added, removed=model_list.removed) if model_list.added or model_list.removed else t('web.admin.model.refreshed_unchanged', count=model_list.count)) }}{% endif %}
@@ -195,7 +187,7 @@
 <div class="params">
   <form method="post" action="/admin/language">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    {% set language_note %}<p>{{ t('web.admin.language.hint') }}</p>{% if language_error %}<p class="field-error" role="alert">{{ language_error }}</p>{% endif %}{% endset %}
+    {% set language_note %}{% if language_error %}<p class="field-error" role="alert">{{ language_error }}</p>{% endif %}{% endset %}
     {% call ui.param(t('web.admin.language.heading'), for_id="platform-language", note=language_note, track=False) %}
     <div class="row"><select class="inp inp-mid" id="platform-language" name="language">
       {% for language in languages %}<option value="{{ language.code }}"{{ " selected" if current_language == language.code }}>{{ language.native_name }}</option>{% endfor %}
@@ -206,10 +198,7 @@
   <form method="post" action="/admin/model">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     {% set refresh_poll %} data-refresh-status-url="/admin/model/refresh-status" data-refresh-phase="{{ ml.phase }}" data-refresh-done-url="/admin/?tab=settings&amp;model_refreshed=1"{% endset %}
-    {% set model_note %}<p>{{ t('web.admin.model.hint') }}</p>
-      {% if ml.from_copilot %}<p title="{{ ml.refreshed_exact }}">{{ ui.keep(t('web.admin.model.source_copilot', count=ml.count, time=ml.refreshed), ml.refreshed) }}</p>
-      {% else %}<p>{{ t('web.admin.model.source_builtin') }}</p>{% endif %}
-      {% if ml.phase == "pending" %}<p class="st-line st-busy" role="status"{{ refresh_poll }}>{{ t('web.admin.model.refresh_pending') }}</p>
+    {% set model_note %}{% if ml.phase == "pending" %}<p class="st-line st-busy" role="status"{{ refresh_poll }}>{{ t('web.admin.model.refresh_pending') }}</p>
       {% elif ml.phase == "waiting" %}<p class="st-line st-warn" role="status"{{ refresh_poll }}>{{ ui.keep(t('web.admin.model.refresh_waiting', time=ml.requested), ml.requested) }}</p>
       {% elif ml.phase == "failed" %}<p class="st-line st-error">{{ ui.keep(t('web.admin.model.refresh_failed', time=ml.failed_at, reason=ml.error), ml.failed_at) }}</p>{% if ml.error_detail %}{{ ui.raw_error(ml.error_detail) }}{% endif %}{% endif %}
       {% if ml.unavailable %}<p class="st-line st-warn">{{ t('web.admin.model.unavailable', model=ml.unavailable, default=ml.default_name) }}</p>{% endif %}
@@ -227,7 +216,7 @@
 <div class="params">
   <form method="post" action="/admin/featured-window">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    {% set featured_note %}<p>{{ t('web.admin.featured.hint') }}</p>{% if featured_error %}<p class="field-error" role="alert">{{ featured_error }}</p>{% endif %}{% endset %}
+    {% set featured_note %}{% if featured_error %}<p class="field-error" role="alert">{{ featured_error }}</p>{% endif %}{% endset %}
     {% call ui.param(t('web.admin.featured.heading'), for_id="featured-window-days", note=featured_note, track=False) %}
     <div class="row"><input class="inp inp-num" id="featured-window-days" type="number" name="featured_window_days"
       value="{{ featured_window_days }}" min="1" max="30" required{% if featured_error %} aria-invalid="true"{% endif %}>
@@ -241,8 +230,7 @@
 <div class="params">
   <form method="post" action="/admin/reading-access">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    {% set reading_note %}<p>{{ t('web.admin.reading.hint') }}</p>{% endset %}
-    {% call ui.param(t('web.admin.reading.heading'), for_id="reading-access-choice", note=reading_note, track=False) %}
+    {% call ui.param(t('web.admin.reading.heading'), for_id="reading-access-choice", track=False) %}
     <div class="row"><select class="inp inp-mid" id="reading-access-choice" name="reading_access">
       <option value="public"{{ " selected" if not reading_private }}>{{ t('web.admin.reading.public') }}</option>
       <option value="private"{{ " selected" if reading_private }}>{{ t('web.admin.reading.private') }}</option>
@@ -252,7 +240,7 @@
 </div>
 
 {% else %}
-<div class="page-head"><div><h1>{{ t('web.admin.chapter.system') }}</h1><p class="page-meta">{{ t('web.admin.health.lede') }}</p></div></div>
+<div class="page-head"><div><h1>{{ t('web.admin.chapter.system') }}</h1></div></div>
 {% if action_id %}{{ ui.flash(t('web.admin.activity.recovery_saved')) }}{% endif %}
 {% if undone %}{{ ui.flash(t('web.admin.activity.undo_success')) }}{% endif %}
 {% for left_out in undo_left_out %}{{ ui.flash(left_out, 'caution') }}{% endfor %}
@@ -265,7 +253,7 @@
   <tbody>
   {% for health in system_health %}
   <tr>
-    <td class="c-name">{{ health.heading }}<small>{{ health.summary }}</small></td>
+    <td class="c-name">{{ health.heading }}</td>
     <td class="c-nw" data-label="{{ t('web.admin.health.col_status') }}"><span class="st st-{{ {'ok': 'ok', 'warning': 'warn', 'error': 'error'}[health.status] }}">{{ health.status_label }}</span></td>
     <td class="c-wide" data-label="{{ t('web.admin.health.col_detail') }}">{{ health.detail }}</td>
     <td class="c-ops"><a class="lnk" href="{{ health.href }}">{{ health.action_label }}</a></td>
@@ -277,7 +265,6 @@
 
 <h2 id="activity"><span>{{ t('web.admin.activity.heading') }}</span>
   {% if recent_actions %}<span class="tools">{{ t('web.admin.activity.shown', count=recent_actions|length) }}</span>{% endif %}</h2>
-<p class="lede">{{ t('web.admin.activity.lede') }}</p>
 {% if recent_actions %}
 <div class="tbl-wrap"><table class="tbl tbl-stack">
   <thead><tr><th>{{ t('web.admin.activity.col_time') }}</th><th>{{ t('web.admin.activity.col_action') }}</th>

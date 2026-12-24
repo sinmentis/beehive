@@ -16,7 +16,7 @@
 {% if active_rows %}
 {{ rx.session_table(active_rows) }}
 {% else %}
-<div class="empty research-empty"><b>{{ t('web.research.list.empty_heading') }}</b>{{ t('web.research.list.empty_body') }}<div><a class="btn btn-primary" href="/research/new">{{ t('web.research.list.new_session') }}</a></div></div>
+<div class="empty research-empty"><b>{{ t('web.research.list.empty_heading') }}</b><div><a class="btn btn-primary" href="/research/new">{{ t('web.research.list.new_session') }}</a></div></div>
 {% endif %}
 
 {% if archived_rows %}

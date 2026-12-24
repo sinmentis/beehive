@@ -15,16 +15,22 @@ The website has a new design. What was wrong and what changed:
 - A light theme beside the dark one. Pages follow the system, or the theme picked in the sidebar.
 - One navigation on every page, with the Watch List and Research beside Featured. On a phone it is
   a bar at the bottom and a menu.
-- The home page leads with the best story and why it was picked. Listings and lots show as photos.
+- The home page leads with the best story. Listings and lots show as photos.
 
 ### Changed
 
 - A score is a number in a hexagon, so good matches stand out. Unread is a dot that marks a story
   read when selected.
-- Channel facts and scoring rules are folded away, and filters take one row on a desktop.
+- Filters take one row on a desktop.
 - Admin forms use the page's width, and destructive actions stay folded until opened.
 - Source names on reading pages show the site, not the feed's address.
 - `admin.css` is split into five stylesheets with one set of tokens, 11% smaller in total.
+
+### Removed
+
+- Explanatory small print on every page: introductions, field hints, footnotes, legends, scoring
+  notes and the AI's reasons in lists. Errors and warnings about deletions stay. How things work
+  is in the [user guide](docs/user-guide.md).
 
 ### Fixed
 

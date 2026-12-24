@@ -296,28 +296,6 @@ def _channel_kind_options(t: Localizer) -> tuple[dict, ...]:
     )
 
 
-def _channel_kind_display(kind: ChannelKind, t: Localizer) -> dict:
-    """The static kind label and per-field hints shown on the Edit Channel page, resolved for the
-    Channel's (immutable) kind so the page renders the correct copy for editorial, monitor, and
-    tracker alike. editorial keeps its distinct edit-page profile hint; the other kinds share the
-    New Channel form's per-kind hint keys."""
-    if kind is ChannelKind.EDITORIAL:
-        profile_hint = t.text("web.admin.channel_edit.profile_hint")
-        highlight_hint = t.text("web.admin.channel_new.highlight_count_hint")
-        minimum_hint = t.text("web.admin.channel_new.minimum_score_hint")
-    else:
-        profile_hint = t.text(f"web.admin.channel_new.profile_hint_{kind.value}")
-        highlight_hint = t.text(f"web.admin.channel_new.highlight_count_hint_{kind.value}")
-        minimum_hint = t.text(f"web.admin.channel_new.minimum_score_hint_{kind.value}")
-    return {
-        "label": _channel_kind_label(kind, t),
-        "hint": t.text(f"web.admin.channel_new.kind_{kind.value}_hint"),
-        "profile_hint": profile_hint,
-        "highlight_count_hint": highlight_hint,
-        "minimum_score_hint": minimum_hint,
-    }
-
-
 def _render_new_channel_page(
     request: Request,
     session: dict,
@@ -658,7 +636,7 @@ def _render_edit_channel_page(
         "admin_edit_channel.html",
         {
             "channel": channel,
-            "kind_display": _channel_kind_display(require_channel_kind(channel["kind"]), t),
+            "kind_label": _channel_kind_label(require_channel_kind(channel["kind"]), t),
             "sources": sources,
             "source_state": source_state,
             "source_summary": source_summary,

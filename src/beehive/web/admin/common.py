@@ -516,7 +516,6 @@ def _build_system_health_rows(
         return {
             "key": key,
             "heading": t.text(f"web.admin.health.{key}_heading"),
-            "summary": t.text(f"web.admin.health.{key}_summary"),
             "status": status,
             "status_label": t.text(f"web.admin.health.status_{status}"),
             "detail": detail,

@@ -35,7 +35,7 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label for="research-message-input">{{ t('web.workspace.session.composer_label') }}</label>
     <textarea class="inp" id="research-message-input" name="content" data-param-group required></textarea>
-    <div class="row"><span class="hint">{{ t('web.workspace.session.composer_hint') }}</span><div class="composer-actions">{{ ui.draft_controls(t('web.research.conversation.draft_unsent')) }}<button type="submit" class="btn btn-primary">{{ t('web.research.conversation.submit') }}</button></div></div>
+    <div class="row"><div class="composer-actions">{{ ui.draft_controls(t('web.research.conversation.draft_unsent')) }}<button type="submit" class="btn btn-primary">{{ t('web.research.conversation.submit') }}</button></div></div>
   </form>
   {% elif conversation.disabled_reason %}
   <p class="hint convo-state">{{ conversation.disabled_reason }}</p>

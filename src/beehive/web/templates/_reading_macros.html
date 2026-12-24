@@ -6,7 +6,7 @@
     tinted from 60, plain below, a dash when unranked. -#}
 {% macro score(value) -%}
 {%- if value is none %}<span class="score is-none">—</span>
-{%- else %}<span class="score{{ ' is-high' if value >= 90 else (' is-low' if value < 60 else '') }}" title="{{ t('web.reading.score_help') }}">{{ value }}</span>{% endif -%}
+{%- else %}<span class="score{{ ' is-high' if value >= 90 else (' is-low' if value < 60 else '') }}">{{ value }}</span>{% endif -%}
 {%- endmacro %}
 
 {#- The Owner's relevance toggles for one item, as a real form: htmx swaps `target` from the page
@@ -28,9 +28,8 @@
 {#- One story: its score, the AI's one-line summary as the headline, then where it came from and
     what can be done with it. The dot is unread and is also the read toggle; `region` is the id of
     the block the toggle re-renders in place and `oob` the counts it updates with it.
-    `channel_id` names the Channel, `why` adds the AI's reason, `votes` the Owner's relevance
-    toggles, and `when`/`when_title` replace the age. -#}
-{% macro story_item(story, region, oob, channel_name, channel_id=none, why=false, votes=false, when=none, when_title=none) %}
+    `channel_id` names the Channel, `votes` adds the Owner's relevance toggles, and `when`/`when_title` replace the age. -#}
+{% macro story_item(story, region, oob, channel_name, channel_id=none, votes=false, when=none, when_title=none) %}
 <li class="story kb-row{{ ' is-read' if is_admin and story.is_read }}" id="story-{{ story.id }}" tabindex="-1" data-channel="{{ channel_name }}">
   {% if is_admin %}
   <form class="story-read" method="post" action="/items/{{ story.id }}/read-state">
@@ -49,7 +48,6 @@
   <div class="story-main">
     <a class="story-title" href="{{ story.open_url }}" target="_blank" rel="noopener noreferrer" data-kb-open>{{ story.ai_summary or story.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
     {%- if story.ai_summary %}<p class="story-original">{{ story.title }}</p>{% endif %}
-    {%- if why and story.ai_rationale %}<p class="why">{{ story.ai_rationale }}</p>{% endif %}
     <div class="story-foot">
       <p class="story-meta">
         {%- if channel_id is not none %}<a class="story-channel" href="/channels/{{ channel_id }}">{{ channel_name }}</a>{% endif %}
@@ -105,31 +103,16 @@
 {%- endif %}
 {%- endmacro %}
 
-{% macro criteria(page, toggle_url, disclosure=true) -%}
-{% if disclosure %}
-<details class="disclosure chan-criteria">
-  <summary>{{ t('web.reading.channel_details') }}</summary>
-{% else %}
-<div class="catalog-details">
-{% endif %}
-  <div class="channel-details-body">
-  <div class="channel-facts">
-    <p class="page-meta chan-sources">{{ t('web.channel.sources_label', sources=source_summary) }}</p>
-    {% if fetch_stats %}<p class="page-meta">{{ fetch_stats }}</p>{% endif %}
-  </div>
-  <div class="criteria-content">
-  <h2>{{ t('web.reading.score_explanation') }}</h2>
-  <p class="hint">{{ t('web.reading.score_help') }}</p>
-  {% if is_admin and (page.criteria.minimum_score or page.criteria.showing_below_threshold) %}
-  <p class="hint">{{ t('web.channel.criteria_summary', matched=page.criteria.matched_count|count(locale), total=page.criteria.total_count|count(locale)) }} · {{ t('web.channel.criteria_threshold', score=page.criteria.minimum_score) }}{% if page.criteria.unranked_count %} · {{ t('web.channel.criteria_unranked', count=page.criteria.unranked_count) }}{% endif %}</p>
-  <div class="note-act">
-    {%- if page.criteria.hidden_count %}<a class="btn btn-sm" href="{{ toggle_url }}">{{ t('web.channel.criteria_apply_threshold') if page.criteria.showing_below_threshold else t('web.channel.criteria_show_hidden', count=page.criteria.hidden_count) }}</a>{% endif %}
-    <a class="lnk" href="/admin/channels/{{ page.channel_id }}/edit?section=rules">{{ t('web.channel.criteria_edit') }}</a>
-  </div>
-  {% endif %}
-  </div>
-  </div>
-{% if disclosure %}</details>{% else %}</div>{% endif %}
+{#- The Owner's line about the score threshold: what it hides, one click to show that, and the
+    way to its setting. Nothing for a reader, or when
+    the threshold hides nothing. -#}
+{% macro criteria(page, toggle_url) -%}
+{%- if is_admin and page.criteria.hidden_count %}
+<div class="criteria-line">
+  <a class="btn btn-sm" href="{{ toggle_url }}">{{ t('web.channel.criteria_apply_threshold') if page.criteria.showing_below_threshold else t('web.channel.criteria_show_hidden', count=page.criteria.hidden_count) }}</a>
+  <a class="lnk" href="/admin/channels/{{ page.channel_id }}/edit?section=rules">{{ t('web.channel.criteria_edit') }}</a>
+</div>
+{%- endif %}
 {%- endmacro %}
 
 {#- A lot or listing's photo in a square frame, the whole photo shown, or an empty frame of the
@@ -170,12 +153,12 @@
 
 {% macro reference_price(listing, with_discount=false) -%}
 {%- if listing.discount_percent and listing.compare_at_price_label %}
-<small class="price-reference">{{ t('web.reading.merchant_reference') }} <s class="price-was">{{ listing.compare_at_price_label }}</s>{% if with_discount %} · <span class="price-off">{{ t('web.monitor.discount', percent=listing.discount_percent) }}</span>{% endif %}</small>
+<small class="price-reference"><span class="sr-only">{{ t('web.reading.merchant_reference') }} </span><s class="price-was">{{ listing.compare_at_price_label }}</s>{% if with_discount %} · <span class="price-off">{{ t('web.monitor.discount', percent=listing.discount_percent) }}</span>{% endif %}</small>
 {%- endif %}
 {%- endmacro %}
 
 {% macro reference_discount(percent) -%}
-{%- if percent %}<span class="price-off">{{ t('web.monitor.discount', percent=percent) }}</span><small class="price-baseline">{{ t('web.reading.reference_baseline') }}</small>{% else %}<span class="muted">—</span>{% endif -%}
+{%- if percent %}<span class="price-off">{{ t('web.monitor.discount', percent=percent) }}</span>{% else %}<span class="muted">—</span>{% endif -%}
 {%- endmacro %}
 
 {#- When a lot closes: how long is left and the time, closed, or no deadline. -#}
@@ -207,7 +190,6 @@
     <a class="lot-title" href="{{ listing.open_url }}" target="_blank" rel="noopener noreferrer" data-kb-open>{{ listing.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
     <span class="lot-where">{{ [listing.vendor, listing.product_type, listing.source_label]|select|join(' · ') }}</span>
     {%- if closed %}<span class="lot-state"><span class="st st-never">{{ t('web.monitor.status_out_of_stock') if listing.is_present else t('web.monitor.status_removed') }}</span></span>{% endif %}
-    {%- if listing.ai_rationale %}<small class="why">{{ listing.ai_rationale }}</small>{% endif %}
   </div></td>
   <td class="c-price-now" data-label="{{ t('web.reading.col_price') }}">
     {%- if listing.price_label %}<span class="price-now">{{ listing.price_label }}</span>{% else %}<span class="muted">{{ t('web.monitor.price_unavailable') }}</span>{% endif %}
@@ -289,7 +271,6 @@
     {{ thumb(lot.image_url) }}
     <a class="lot-title" href="{{ lot.open_url }}" target="_blank" rel="noopener noreferrer" data-kb-open>{{ lot.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
     {% if lot.context %}<span class="lot-where">{{ lot.context }}</span>{% endif %}
-    {%- if lot.ai_rationale or lot.ai_summary %}<small class="why">{{ lot.ai_rationale or lot.ai_summary }}</small>{% endif %}
   </div></td>
   <td class="c-when c-words" data-label="{{ t('web.reading.col_closes') }}">{{ lot_when(lot) }}</td>
   <td class="c-price" data-label="{{ t('web.workspace.watch.col_price') }}">{% if lot.pricing_facts %}<div class="kv">{% for fact in lot.pricing_facts %}<span>{{ fact }}</span>{% endfor %}</div>{% else %}<span class="muted">—</span>{% endif %}</td>
@@ -358,13 +339,8 @@
 </nav>
 {%- endmacro %}
 
-{#- The keyboard hint under a reading list and the live region that announces the selected row.
-    `owner_keys` names the Owner's keys this page's rows answer to: read, relevance, watch. -#}
-{% macro kbd_hint(owner_keys=()) -%}
-<p class="hint kbd-hint"><kbd>j</kbd> <kbd>k</kbd> {{ t('web.dashboard.shortcut_move') }} · <kbd>o</kbd> {{ t('web.dashboard.shortcut_open') }}
-  {%- if is_admin and 'read' in owner_keys %} · <kbd>m</kbd> {{ t('web.reading.kbd.read') }}{% endif %}
-  {%- if is_admin and 'relevance' in owner_keys %} · <kbd>+</kbd> <kbd>-</kbd> {{ t('web.reading.kbd.relevance') }}{% endif %}
-  {%- if is_admin and 'watch' in owner_keys %} · <kbd>w</kbd> {{ t('web.reading.kbd.watch') }}{% endif %} · <kbd>/</kbd> {{ t('web.reading.search_submit') }}</p>
+{#- The live region that announces the row selected from the keyboard. -#}
+{% macro kb_status() -%}
 <p id="kb-status" class="sr-only" aria-live="polite" aria-atomic="true" data-selection-template="{{ t('web.dashboard.selection_announcement', channel='__CHANNEL__', score='__SCORE__', summary='__SUMMARY__') }}"></p>
 {%- endmacro %}
 
@@ -373,7 +349,7 @@
 {% macro read_batch_note() -%}
 {%- if is_admin and read_batch %}
 <div class="note note-done read-undo" role="status"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.done') }}</span>
-  <div class="note-body"><b>{{ t('web.reading.read_batch.done', count=read_batch.count, number=read_batch.count|count(locale)) }}</b><small>{{ t('web.reading.read_batch.window') }}</small></div>
+  <div class="note-body"><b>{{ t('web.reading.read_batch.done', count=read_batch.count, number=read_batch.count|count(locale)) }}</b></div>
   <div class="note-act"><form method="post" action="/read-batches/undo">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="token" value="{{ read_batch.token }}">

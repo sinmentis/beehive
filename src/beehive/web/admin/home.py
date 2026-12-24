@@ -77,7 +77,6 @@ from beehive.web.deps import (
     verify_csrf,
 )
 from beehive.web.formatting import (
-    fetch_stats_label,
     format_count,
     freshness_exact_time,
     freshness_label,
@@ -181,7 +180,6 @@ def _build_admin_channel_rows(
                     if raw_counts
                     else None
                 ),
-                "fetch_stats_label": fetch_stats_label(sources, t),
                 "fetch_status_kind": fetch_status_kind,
                 "fetch_status_label": fetch_status_label,
                 "group_id": group["id"] if group else None,

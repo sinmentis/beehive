@@ -7,7 +7,6 @@
 {% if run_status.is_pending %}
   <div class="note note-info"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.info') }}</span><div class="note-body">
     <b>{{ t('web.workspace.status.running', run=run_status.run_id, status=run_status.status_label) }}</b>{% if run_status.phase_label %} {{ run_status.phase_label }}{% endif %}
-    <small>{{ t('web.workspace.status.running_hint') }}</small>
     <div class="skel" aria-hidden="true"><span></span><span></span><span></span></div>
     <p class="sr-only">{{ t('web.research.status.pending_live_region') }}</p>
   </div></div></div>

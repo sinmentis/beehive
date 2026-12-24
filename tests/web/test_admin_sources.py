@@ -475,7 +475,6 @@ def test_add_source_page_lists_three_official_options(authed_client, db_path):
     assert "NZ Government — Announcements" in html
     assert "Federal Reserve — News releases" in html
     assert "🏦" not in html and "🇳🇿" not in html and "🏛️" not in html
-    assert "Official news from the Reserve Bank of New Zealand." in html
 
 
 @pytest.mark.parametrize("source_type", ["rbnz_news", "nz_government_news", "federal_reserve_news"])
@@ -765,7 +764,6 @@ def test_new_source_form_lists_international_clearance_option(
 
     assert 'value="international_clearance"' in html
     assert "International clearance — Designer retailers" in html
-    assert "The official clearance catalogue of THE OUTNET" in html
     assert 'id="international-clearance-retailer"' in html
     assert 'id="international-clearance-minimum-discount"' in html
     assert '<option value="the_outnet">THE OUTNET</option>' in html
@@ -929,7 +927,6 @@ def test_new_source_form_lists_all_about_auctions_option(authed_client, db_path)
     assert 'value="all_about_auctions"' in html
     assert "All About Auctions" in html
     assert 'id="type-all-about-auctions"' in html
-    assert "Auction listings from All About Auctions." in html
 
 
 def test_create_all_about_auctions_source_persists_empty_config(authed_client, db_path):
@@ -1616,7 +1613,7 @@ def test_source_preflight_uses_submitted_values_without_writes(
     assert f'action="{path}"' in response.text
     assert 'value="fresh"' in response.text
     assert ">  Draft label  </textarea>" in response.text
-    assert "Sample items: 10. Nothing was saved." in response.text
+    assert "Sample items: 10" in response.text
     assert 'id="source-preview" tabindex="-1"' in response.text
     assert response.text.index('id="source-preview"') < response.text.index('id="source-name"')
     assert "Save and continue" in response.text
@@ -1665,7 +1662,7 @@ def test_rss_preflight_resolves_the_draft_without_saving_it(
     assert "> trail.example/blog </textarea>" in response.text
     assert ">My draft</textarea>" in response.text
     assert 'href="https://trail.example/boots"' in response.text
-    assert "Nothing was saved." in response.text
+    assert "Sample items: " in response.text
     assert _database_snapshot(db_path) == before
 
 
@@ -1805,7 +1802,6 @@ def test_source_preview_failure_preserves_state_and_offers_recovery(
         assert markup.elements["subreddit"]["aria-invalid"] == "true"
         assert markup.elements["subreddit"]["value"] == "fresh"
         assert "subreddit-error" in markup.elements["subreddit"]["aria-describedby"].split()
-        assert "without saving the source or collecting items" in response.text
     assert _database_snapshot(db_path) == before
 
 

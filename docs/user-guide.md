@@ -93,7 +93,7 @@ does not resend delivered emails or restore deliveries previously excluded.
 
 The home page, **Featured**, gives every channel a section: the top stories of each news channel,
 the best live listings of each store monitor, and the good lots still open in each auction
-tracker. The first news channel's best story leads the page, with the reason it was picked. The
+tracker. The first news channel's best story leads the page. The
 number in the hexagon is the AI score: solid from 90, tinted from 60, grey below. Featured stories and default news-channel lists share a rolling time window, initially
 the last **24 hours**. To change it, set **News time window** in **Global settings**; each day means
 24 elapsed hours, not a calendar day. Publication time is used when supplied, otherwise the first
@@ -132,8 +132,8 @@ An empty Featured section explains whether nothing has been collected, the conte
 the current window, ranking is incomplete, or the selection fails the score/relevance rules.
 Its recovery link opens collection settings or broader channel/history content as appropriate.
 
-**Merchant reference** is the shop's supplied comparison price, not a demonstrated previous
-selling price. **Observed price drop** separately shows a change recorded by Beehive. Relevance
+A struck-through price is the shop's supplied comparison price, not a demonstrated previous
+selling price. **Price drop** separately shows a change recorded by Beehive. Relevance
 scores measure fit to channel rules, not discount size or verification of prices and stock.
 These display changes do not rewrite advertised offer percentages.
 

@@ -73,12 +73,11 @@ def _model_row(page):
     return page[start:page.index("</form>", start)]
 
 
-def test_the_model_row_offers_a_refresh_and_says_the_list_is_built_in(client):
+def test_the_model_row_offers_a_refresh(client):
     row = _model_row(client.get("/admin/?tab=settings").text)
 
     assert ('<button class="btn" type="submit" formaction="/admin/model/refresh">'
             "Refresh list</button>") in row
-    assert "This is the built-in list and may be out of date." in row
     assert "data-refresh-status-url" not in row
 
 
@@ -125,9 +124,6 @@ def test_the_refreshed_list_replaces_the_built_in_one(client, db_path):
 
     assert re.findall(r'<option value="([^"]+)"', row) == ["auto", "brand-new-9", "claude-haiku-4.5"]
     assert '<option value="claude-haiku-4.5" selected>' in row
-    assert re.search(
-        r'3 models from your Copilot account\. Last refresh: <span class="nw">Today \d\d:\d\d</span>\. '
-        r"Refreshes daily\.", row)
     assert client.get("/admin/model/refresh-status").json() == {"phase": "done"}
 
 

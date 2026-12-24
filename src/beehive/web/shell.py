@@ -10,14 +10,13 @@ finished research nobody has opened, and `attention` is something that needs fix
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
 
 from fastapi import Request
 
 from beehive.db.research_sessions import count_unread_completed_research_sessions
 from beehive.db.tracker_watches import count_failed_tracker_reminders
 from beehive.localization import Localizer
-from beehive.web.formatting import format_count, host_local_time_label
+from beehive.web.formatting import format_count
 
 THEME_COOKIE = "beehive_theme"
 THEMES = ("light", "dark")
@@ -122,8 +121,4 @@ def build_shell(
         "in_admin": in_admin,
         "groups": groups,
         "links": {link["key"]: link for group in groups for link in group["links"]},
-        "clock": t.text(
-            "web.admin.shell.clock",
-            time=host_local_time_label(datetime.now(timezone.utc).isoformat()),
-        ),
     }

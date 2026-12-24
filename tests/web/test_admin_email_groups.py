@@ -112,7 +112,7 @@ def test_new_email_group_form_notes_channel_already_in_another_group(authed_clie
     conn.close()
 
     resp = authed_client.get("/admin/email-groups/new")
-    assert "In Weekly now; ticking it moves it here" in resp.text
+    assert "In Weekly now" in resp.text
 
 
 def test_create_email_group_succeeds_and_redirects_to_edit_page(authed_client, db_path):
@@ -676,8 +676,6 @@ def test_preview_and_test_send_do_not_consume_pending_events(
     assert "Excluded small discount" not in preview.text
     if kind == "monitor":
         assert "Below the discount cutoff or unknown" in preview.text
-    assert "Website links are off." in preview.text
-    assert 'href="/admin/?tab=groups#site-address"' in preview.text
     assert 'sandbox="allow-popups allow-popups-to-escape-sandbox"' in preview.text
     email = fromstring(fromstring(preview.text).xpath("string(//iframe/@srcdoc)"))
     block, = email.xpath('//td[@class="entry-block"]')

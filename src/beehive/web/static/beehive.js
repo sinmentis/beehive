@@ -303,11 +303,6 @@
         panel.querySelectorAll("input, select, textarea").forEach((field) => {
           field.disabled = !active;
         });
-        if (mode !== "new") {
-          builder.closest("form")?.querySelectorAll("[data-email-schedule-summary]").forEach(summary => {
-            summary.hidden = true;
-          });
-        }
       });
     };
     radios.forEach((radio) => radio.addEventListener("change", syncDelivery));
@@ -861,11 +856,6 @@
         if (ownRevision === revision) {
           output.textContent = result.label || result.error || "";
           output.classList.toggle("field-error", !response.ok);
-          scope.querySelectorAll("[data-email-schedule-summary]").forEach(summary => {
-            summary.textContent = output.textContent;
-            summary.hidden = !output.textContent;
-            summary.classList.toggle("field-error", !response.ok);
-          });
         }
       } catch (error) {
         if (ownRevision === revision) output.textContent = "";
@@ -1009,7 +999,6 @@
   const citePanel = document.querySelector("[data-cite-panel]");
   const citeSide = citePanel?.closest(".nb-side");
   if (citePanel instanceof HTMLElement && citeSide instanceof HTMLElement) {
-    const citeEmpty = citePanel.querySelector("[data-cite-empty]");
     document.addEventListener("click", (event) => {
       const link = event.target instanceof Element ? event.target.closest("a.cite[data-cite]") : null;
       if (
@@ -1028,9 +1017,7 @@
       citePanel.querySelectorAll("[data-cite-card]").forEach((other) => {
         other.hidden = other !== card;
       });
-      if (citeEmpty instanceof HTMLElement) {
-        citeEmpty.hidden = true;
-      }
+      citePanel.hidden = false;
       document.querySelectorAll("a.cite[aria-current]").forEach((other) => {
         other.removeAttribute("aria-current");
       });

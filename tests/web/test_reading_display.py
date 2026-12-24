@@ -261,15 +261,16 @@ def test_photos_are_asked_for_at_the_size_they_show(conn):
     assert 'width="80" height="80"' in listing
 
 
-def test_score_help_is_public_but_threshold_controls_remain_owner_only(conn):
+def test_threshold_controls_are_owner_only_and_only_while_they_hide_something(conn):
     path, connection = conn
     open_id, _ = _store(connection, "Gear")
     strict_id, _ = _store(connection, "Boots", minimum_score=50)
+    source_id = connection.execute(
+        "SELECT id FROM sources WHERE channel_id = ?", (strict_id,)
+    ).fetchone()[0]
+    _add(connection, source_id, "weak", "Weak match", _listing(90), score=10)
     owner = _client(path, owner=True)
 
-    # Scores, and so their explanation, show only in the list view.
-    assert "not discount size" in owner.get(f"/channels/{open_id}", params={"view": "list"}).text
-    assert "not discount size" not in owner.get(f"/channels/{open_id}", params={"view": "gallery"}).text
     assert f'href="/admin/channels/{open_id}/edit?section=rules"' not in owner.get(f"/channels/{open_id}").text
     rules_url = f"/admin/channels/{strict_id}/edit?section=rules"
     assert f'href="{rules_url}"' in owner.get(f"/channels/{strict_id}").text
@@ -277,7 +278,6 @@ def test_score_help_is_public_but_threshold_controls_remain_owner_only(conn):
     assert destination.status_code == 200
     assert destination.context["section"] == "rules"
     public = _client(path).get(f"/channels/{strict_id}", params={"view": "list"}).text
-    assert "not discount size" in public
     assert f'href="{rules_url}"' not in public
 
 
@@ -406,7 +406,7 @@ def test_unwatch_undo_restores_the_watchlist_and_owner_only_feedback(conn):
     assert "Previous state restored." in result.text
 
 
-def test_a_store_collection_reads_as_its_store_and_an_owner_name_wins(conn):
+def test_a_store_collection_is_filtered_by_its_store(conn):
     path, connection = conn
     channel_id = create_channel(connection, "Gear", "outdoor gear", kind="monitor")
     for url in (
@@ -414,16 +414,16 @@ def test_a_store_collection_reads_as_its_store_and_an_owner_name_wins(conn):
         "https://www.shop.example/collections/outlet",
         "https://other.example/collections/sale",
     ):
-        create_source(connection, channel_id, "shopify_collection", {"collection_url": url})
-    named = create_source(
-        connection, channel_id, "shopify_collection", {"collection_url": "https://x.example/c/y"}
-    )
-    connection.execute("UPDATE sources SET name = 'Named Store' WHERE id = ?", (named,))
+        source_id = create_source(
+            connection, channel_id, "shopify_collection", {"collection_url": url}
+        )
+        _add(connection, source_id, url, url, _listing(100))
     connection.commit()
 
     page = _client(path).get(f"/channels/{channel_id}").text
 
-    assert "Sources: shop.example, other.example, Named Store</span>" in page
+    labels = re.findall(r'name="source" value="[^"]*"[^>]*><span>([^<]*)</span>', page)
+    assert sorted(labels) == ["other.example", "shop.example"]
 
 
 def _news(connection):

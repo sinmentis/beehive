@@ -61,12 +61,12 @@
   {% call(row) rd.story_feed(ranked) %}{{ rd.story_item(row.story, 'home-list', '#home-meta,#home-seg,#nav-count-featured', row.channel_name, row.channel_id, votes=true) }}{% endcall %}
   {{ rd.pager(pagination, previous_url, next_url, t('web.reading.list.pager_aria')) }}
   {% else %}
-  <div class="empty home-empty" tabindex="-1" data-refocus-fallback><b>{{ t('web.dashboard.empty_signals_heading') }}</b>{{ t('web.dashboard.empty_signals_body', days=featured_window_days) }}</div>
+  <div class="empty home-empty" tabindex="-1" data-refocus-fallback><b>{{ t('web.dashboard.empty_signals_heading') }}</b></div>
   {% endif %}
 </div>
 {% else %}
 {% if not has_channels %}
-<div class="empty home-empty"><b>{{ t('web.dashboard.empty_channels_heading') }}</b>{{ t('web.dashboard.empty_channels_body') }}{% if is_admin %}<div><a class="btn btn-primary" href="/admin/channels/new">{{ t('web.dashboard.empty_channels_cta') }}</a></div>{% endif %}</div>
+<div class="empty home-empty"><b>{{ t('web.dashboard.empty_channels_heading') }}</b>{% if is_admin %}<div><a class="btn btn-primary" href="/admin/channels/new">{{ t('web.dashboard.empty_channels_cta') }}</a></div>{% endif %}</div>
 {% endif %}
 <div class="desk">
 {% for section in desk %}
@@ -84,13 +84,12 @@
       {% if section.watched_total is not none %}<span class="nw">{{ t('web.reading.desk.watched', count=section.watched_total, number=section.watched_total|count(locale)) }}</span>{% endif %}
       {% if section.failed_reminder_count %}<a class="lnk st st-error watch-failure" href="/watchlist#attention">{{ t('web.reading.reminder_failed_count', count=section.failed_reminder_count) }}</a>{% endif %}
       {% endif %}
-      <span class="nw"{% if section.freshness_detail %} title="{{ section.freshness_detail }}"{% endif %}>{{ section.freshness }}</span>
     </p>
     <a class="desk-more" href="{{ section.href }}">{{ t('web.reading.desk.open_channel') }}<span class="sr-only">: {{ section.name }}</span></a>
   </header>
   {% if section.stories %}
   <ol class="feed">
-    {% for story in section.stories %}{{ rd.story_item(story, section.anchor, '#home-meta,#nav-count-featured', section.name, why=section.is_wide and loop.first) }}{% endfor %}
+    {% for story in section.stories %}{{ rd.story_item(story, section.anchor, '#home-meta,#nav-count-featured', section.name) }}{% endfor %}
   </ol>
   {% elif section.listings %}
   <ul class="tiles" role="list">{% for listing in section.listings %}{{ rd.listing_tile(listing) }}{% endfor %}</ul>
@@ -104,7 +103,7 @@
 </div>
 {% endif %}
 
-{{ rd.kbd_hint(('read', 'relevance') if list_view else ('read',)) }}
+{{ rd.kb_status() }}
 <p id="feedback-status" class="sr-only" role="status" aria-live="polite"></p>
 {% endblock %}
 {% block scripts %}

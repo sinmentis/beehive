@@ -24,6 +24,11 @@ This file says how to use the parts. The values themselves live in one place,
 4. **One way to do each thing.** One navigation, one button, one field, one status mark, one
    message, one table. A page composes them and adds layout only.
 5. **State is a word.** Icons and dots make a state quicker to find, but never carry it alone.
+6. **No explanatory small print.** A label has to be enough. If a control needs a sentence, fix
+   its label or its placeholder. There is no introduction under a title, no hint under a field, no
+   footnote, no legend, and no AI reasoning in a list. Text beyond labels and data is only an
+   error with its next step, or what an action that cannot be taken back will do. How things work
+   belongs in the user guide.
 
 Do not add gradients, glass, glows, decorative icons, emoji, oversized headings, cards around
 every section, or numbered chapters.
@@ -108,7 +113,7 @@ picks several values. `.pick` is a list of rows to choose from. `.days` picks we
 
 ### Fields
 `.inp` inside `.fld` in filters and `.param` in settings, where the label is on the left and the
-control with its explanation on the right. An error sits under its field, in words, and is linked
+control on the right. An error sits under its field, in words, and is linked
 with `aria-describedby`. A changed setting says "modified" beside its label, and the `.savebar`
 stays in reach.
 
@@ -117,9 +122,9 @@ stays in reach.
 when unranked. Use it for relevance only.
 
 ### Story
-`rd.story_item` is the one story row: unread dot, score, headline, original title, reason, then
+`rd.story_item` is the one story row: unread dot, score, headline, original title, then
 source, time and actions. The dot is the read toggle. The home page's first wide section shows its
-best story larger, with the reason it was picked.
+best story larger.
 
 ### Listings and lots
 A tile on the home page, a plate in the gallery and a row in the list. Photos are square and never
@@ -128,7 +133,7 @@ cropped. The current price is bold, the reference price is struck through.
 ### Status and messages
 `.st` is a dot and a word. `.note` is a message, with `-info`, `-done`, `-caution` and `-danger`. A
 destructive action is a closed `details.note` that opens to its consequences and confirmation.
-`.empty` says what is missing and offers the next step. `.skel` stands in for text being written.
+`.empty` says what is missing in one line and may offer one action. `.skel` stands in for text being written.
 A toast (`.reading-action`) confirms and offers Undo.
 
 ### Tables

@@ -32,8 +32,6 @@
   <div>
     <h1>{{ page.channel_name }}</h1>
     <p class="page-meta"><span class="nw">{{ t('web.channel.monitor_label') }}</span> · <span class="nw">{% if page.search %}{{ t('web.reading.results', count=page.pagination.total + page.history_pagination.total, number=(page.pagination.total + page.history_pagination.total)|count(locale)) }}{% else %}{{ t('web.reading.desk.listings', count=page.pagination.total, number=page.pagination.total|count(locale)) }}{% endif %}</span> · <span class="nw" title="{{ freshness_exact }}">{{ freshness }}</span>
-      {%- if fetch_stats %} · <span>{{ fetch_stats }}</span>{% endif %}
-      {%- if source_summary %} · <span>{{ t('web.channel.sources_label', sources=source_summary) }}</span>{% endif %}
     </p>
   </div>
   <div class="page-actions">{{ rd.view_controls() }}{{ rd.page_size_controls() }}</div>
@@ -70,21 +68,7 @@
     </select></label>
   {% if page.search or active_filter_count or page.sort.value != 'score' or page.criteria.showing_below_threshold %}<div class="fld-act"><a class="lnk" href="/channels/{{ page.channel_id }}">{{ t('web.archive.clear_filters') }}</a></div>{% endif %}
 </form>
-{%- set owner_criteria = is_admin and (page.criteria.minimum_score or page.criteria.showing_below_threshold) %}
-{#- Scores show only in the list, so only the list explains them. -#}
-{% if listing_view != 'gallery' or owner_criteria %}
-<div class="criteria-line">
-  {% if listing_view != 'gallery' %}<p class="hint">{{ t('web.reading.score_help') }}</p>{% endif %}
-  {% if owner_criteria %}
-  <p class="hint">{{ t('web.channel.criteria_summary', matched=page.criteria.matched_count|count(locale), total=page.criteria.total_count|count(locale)) }} · {{ t('web.channel.criteria_threshold', score=page.criteria.minimum_score) }}{% if page.criteria.unranked_count %} · {{ t('web.channel.criteria_unranked', count=page.criteria.unranked_count) }}{% endif %}</p>
-  <div class="note-act">
-    {%- if page.criteria.hidden_count %}<a class="btn btn-sm" href="{{ criteria_toggle_url }}">{{ t('web.channel.criteria_apply_threshold') if page.criteria.showing_below_threshold else t('web.channel.criteria_show_hidden', count=page.criteria.hidden_count) }}</a>{% endif %}
-    <a class="lnk" href="/admin/channels/{{ page.channel_id }}/edit?section=rules">{{ t('web.channel.criteria_edit') }}</a>
-  </div>
-  {% endif %}
-</div>
-{% endif %}
-{% if page.search and page.criteria.showing_below_threshold %}<p class="hint">{{ t('web.reading.search_scope') }}</p>{% endif %}
+{{ rd.criteria(page, criteria_toggle_url) }}
 
 <section class="chan-sec" id="available" aria-labelledby="available-h">
   <h2 id="available-h"><span>{{ t('web.monitor.available_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.reading.desk.listings', count=page.pagination.total, number=page.pagination.total|count(locale)) }}</span></span></h2>
@@ -97,9 +81,9 @@
   {% elif page.search and page.history_pagination.total %}
   <p class="hint">{{ t('web.reading.history_matches') }}</p>
   {% elif page.search or page.sources or page.vendors or page.genders or page.categories or page.on_sale_only or page.min_discount %}
-  <div class="empty"><b>{{ t('web.monitor.empty_filtered_heading') }}</b>{{ t('web.monitor.empty_filtered_body') }}<div><a class="btn" href="/channels/{{ page.channel_id }}">{{ t('web.archive.clear_filters') }}</a></div></div>
+  <div class="empty"><b>{{ t('web.monitor.empty_filtered_heading') }}</b><div><a class="btn" href="/channels/{{ page.channel_id }}">{{ t('web.archive.clear_filters') }}</a></div></div>
   {% else %}
-  <div class="empty"><b>{{ t('web.monitor.empty_heading') }}</b>{{ t('web.monitor.empty_body') }}</div>
+  <div class="empty"><b>{{ t('web.monitor.empty_heading') }}</b></div>
   {% endif %}
 </section>
 
@@ -108,13 +92,12 @@
   <h2 id="history-h"><span>{{ t('web.monitor.unavailable_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.channel.folded_count', count=page.history_pagination.total) }}</span></span></h2>
   <details class="more"{% if page.search or page.history_pagination.page > 1 %} open{% endif %}>
     <summary>{{ t('web.reading.channel.show_history', count=page.history_pagination.total, number=page.history_pagination.total|count(locale)) }}</summary>
-    <p class="hint">{{ t('web.monitor.unavailable_body') }}</p>
     {% if not page.history %}{{ rd.past_end() }}{% elif listing_view == 'gallery' %}{{ rd.listing_plates(page.history, page.channel_name) }}{% else %}{{ rd.listing_table(page.history, page.channel_name) }}{% endif %}
     {{ rd.pager(page.history_pagination, monitor_history_previous_url, monitor_history_next_url, t('web.reading.pager_aria', name=t('web.monitor.unavailable_heading'))) }}
   </details>
 </section>
 {% endif %}
-{{ rd.kbd_hint(() if listing_view == 'gallery' else ('relevance',)) }}
+{{ rd.kb_status() }}
 <p id="feedback-status" class="sr-only" role="status" aria-live="polite"></p>
 {% endblock %}
 {% block scripts %}

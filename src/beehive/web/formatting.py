@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from beehive.localization import Localizer
-from beehive.scheduling import HOST_TZ, ChannelFetchSchedule, next_channel_fetch_at
+from beehive.scheduling import HOST_TZ
 
 
 def _as_aware_utc(iso_str: str) -> datetime:
@@ -81,37 +81,3 @@ def freshness_exact_time(sources: list[dict]) -> str:
     yet, matching how an item view's exact_time handles a missing timestamp."""
     fetch_times = [s["last_fetch_at"] for s in sources if s["last_fetch_at"]]
     return host_local_time_label(max(fetch_times)) if fetch_times else ""
-
-
-def next_fetch_countdown(
-    sources: list[dict],
-    schedule: ChannelFetchSchedule,
-    now: datetime,
-    t: Localizer,
-) -> str:
-    next_fetch_at = next_channel_fetch_at(sources, schedule, now)
-    if next_fetch_at is None:
-        return ""
-    minutes = max(
-        0,
-        int((next_fetch_at - now.astimezone(timezone.utc)).total_seconds() // 60),
-    )
-    if minutes < 60:
-        return t.text("web.countdown.minutes", count=minutes)
-    return t.text("web.countdown.hours", count=minutes // 60)
-
-
-def fetch_stats_label(sources: list[dict], t: Localizer) -> str:
-    raw_counts = [s["last_fetch_raw_count"] for s in sources if s["last_fetch_raw_count"] is not None]
-    new_counts = [s["last_fetch_new_count"] for s in sources if s["last_fetch_new_count"] is not None]
-    if not raw_counts:
-        return ""
-    total_raw = sum(raw_counts)
-    total_new = sum(new_counts)
-    ratio = round(100 * total_new / total_raw) if total_raw else 0
-    return t.text(
-        "web.fetch_stats.summary",
-        total_raw=total_raw,
-        total_new=total_new,
-        ratio=ratio,
-    )
