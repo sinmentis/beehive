@@ -1,8 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from beehive.localization import localizer_for
-from beehive.scheduling import ChannelFetchSchedule
-from beehive.web.formatting import fetch_stats_label, format_count, freshness_exact_time, freshness_label, host_local_time_label, next_fetch_countdown, relative_time, short_time_label
+from beehive.web.formatting import format_count, freshness_exact_time, freshness_label, host_local_time_label, relative_time, short_time_label
 
 EN = localizer_for("en")
 ZH = localizer_for("zh-CN")
@@ -65,59 +64,6 @@ def test_freshness_label_uses_the_selected_locale():
     assert label == "刚刚抓取"
 
 
-def _fetch_source(last_fetch_at=None, **overrides):
-    source = {"last_fetch_at": last_fetch_at, "last_scheduled_slot_at": None}
-    source.update(overrides)
-    return source
-
-
-DAILY = ChannelFetchSchedule.interval(24)
-
-
-def test_next_fetch_countdown_waits_for_the_next_timer_tick():
-    now = datetime(2026, 7, 9, 4, 5, tzinfo=timezone.utc)
-    assert next_fetch_countdown([_fetch_source()], DAILY, now, EN) == "Fetching in 10 minutes"
-
-
-def test_next_fetch_countdown_is_zero_on_a_timer_tick():
-    now = datetime(2026, 7, 9, 3, 45, tzinfo=timezone.utc)
-    assert next_fetch_countdown([_fetch_source()], DAILY, now, EN) == "Fetching in 0 minutes"
-
-
-def test_next_fetch_countdown_never_goes_negative_right_at_a_boundary():
-    now = datetime(2026, 7, 9, 4, 0, 0, 500000, tzinfo=timezone.utc)
-    assert next_fetch_countdown([_fetch_source()], DAILY, now, EN) == "Fetching in 0 minutes"
-
-
-def test_next_fetch_countdown_uses_the_channels_interval():
-    now = datetime(2026, 7, 13, 9, 59, tzinfo=timezone.utc)
-    source = _fetch_source("2026-07-13T07:00:00+00:00")
-    assert next_fetch_countdown([source], DAILY, now, EN) == "Fetching in 21 hours"
-
-
-def test_next_fetch_countdown_uses_a_calendar_schedules_slot():
-    # 05:00 Pacific/Auckland is 17:00 UTC the previous day in July.
-    now = datetime(2026, 7, 13, 15, 0, tzinfo=timezone.utc)
-    source = _fetch_source(
-        "2026-07-12T17:01:00+00:00", last_scheduled_slot_at="2026-07-12T17:00:00+00:00"
-    )
-    schedule = ChannelFetchSchedule.daily(
-        timezone_name="Pacific/Auckland", time_text="05:00"
-    )
-
-    assert next_fetch_countdown([source], schedule, now, EN) == "Fetching in 2 hours"
-
-
-def test_next_fetch_countdown_is_empty_without_sources():
-    now = datetime(2026, 7, 13, 9, 59, tzinfo=timezone.utc)
-    assert next_fetch_countdown([], DAILY, now, EN) == ""
-
-
-def test_next_fetch_countdown_uses_the_selected_locale():
-    now = datetime(2026, 7, 9, 4, 5, tzinfo=timezone.utc)
-    assert next_fetch_countdown([_fetch_source()], DAILY, now, ZH) == "10 分钟后抓取"
-
-
 def test_freshness_exact_time_is_empty_when_never_fetched():
     assert freshness_exact_time([{"last_fetch_at": None}]) == ""
 
@@ -127,21 +73,6 @@ def test_freshness_exact_time_matches_the_most_recent_fetch_across_sources():
     newest_iso = "2026-07-09T03:30:00+00:00"
     label = freshness_exact_time([{"last_fetch_at": old_iso}, {"last_fetch_at": newest_iso}])
     assert label == host_local_time_label(newest_iso)
-
-
-def test_fetch_stats_label_sums_across_a_channels_sources():
-    sources = [
-        {"last_fetch_raw_count": 30, "last_fetch_new_count": 10},
-        {"last_fetch_raw_count": 20, "last_fetch_new_count": 10},
-    ]
-    label = fetch_stats_label(sources, EN)
-    assert "50" in label
-    assert "20" in label
-    assert "40%" in label
-
-
-def test_fetch_stats_label_handles_never_fetched():
-    assert fetch_stats_label([{"last_fetch_raw_count": None, "last_fetch_new_count": None}], EN) == ""
 
 
 def test_format_count_uses_the_locale_thousands_separator():

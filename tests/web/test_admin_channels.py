@@ -1192,7 +1192,6 @@ def test_edit_channel_form_shows_override_and_effective_recipient(
     response = authed_client.get(f"/admin/channels/{channel_id}/edit")
     assert 'name="digest_email"' in response.text
     assert '>channel@example.com</textarea>' in response.text
-    assert "Currently in effect: channel@example.com" in response.text
 
 
 def test_update_channel_saves_recipient_override(
@@ -1303,8 +1302,7 @@ def test_invalid_channel_override_rerender_shows_inherited_effective_default(
     )
     assert response.status_code == 400
     assert '>one@example.com,two@example.com</textarea>' in response.text
-    assert "Currently in effect: fallback@example.com" in response.text
-    assert "Currently in effect: Not configured" not in response.text
+    assert 'placeholder="fallback@example.com"' in response.text
 
 
 def test_edit_channel_shows_page_banner_for_invalid_global_default(

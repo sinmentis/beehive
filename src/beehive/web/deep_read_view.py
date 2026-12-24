@@ -23,18 +23,9 @@ from urllib.parse import urlencode, urlsplit
 
 from beehive.channels.views import EditorialItemView
 from beehive.db.deep_reads import DeepRead
-from beehive.localization import SUPPORTED_LANGUAGES, Localizer
-from beehive.web.formatting import host_local_time_label
+from beehive.localization import Localizer
 
 ALLOWED_ORIGINS = ("dashboard", "channel", "archive")
-
-_LANGUAGE_NATIVE_NAMES = {language.code: language.native_name for language in SUPPORTED_LANGUAGES}
-
-
-def _language_display_name(language_code: str | None) -> str | None:
-    if language_code is None:
-        return None
-    return _LANGUAGE_NATIVE_NAMES.get(language_code, language_code)
 
 _FAILURE_TRANSLATION_KEYS = {
     "fetch": ("web.deep_read.failure_fetch", "web.deep_read.failure_next_retry"),
@@ -271,10 +262,6 @@ def build_brief_context(*, item: EditorialItemView, deep_read: DeepRead | None, 
     if status == "failed" and failure is None and deep_read is not None:
         failure = failure_explanation(t, deep_read.error_code, item.safe_url)
 
-    result_completed_at = (
-        deep_read.completed_at if deep_read is not None and raw_status == "ready"
-        else deep_read.result_completed_at if deep_read is not None else None
-    )
     return {
         "item": item,
         "status": status,
@@ -282,12 +269,6 @@ def build_brief_context(*, item: EditorialItemView, deep_read: DeepRead | None, 
         "warning_text": warning_text,
         "failure": failure,
         "language_code": deep_read.language_code if deep_read is not None else None,
-        "language_display_name": _language_display_name(
-            deep_read.language_code if deep_read is not None else None),
-        "generated_at": (
-            host_local_time_label(result_completed_at)
-            if brief is not None and result_completed_at is not None else None
-        ),
         "is_owner": is_owner,
         "csrf_token": csrf_token,
         "origin": origin,

@@ -69,16 +69,9 @@
 .ms-row:has(.ms-not input:checked)>.opt span{color:var(--ink-3);text-decoration:line-through}
 
 /* What a Channel collects and how it is scored, one click away. */
-.disclosure,.more{margin-bottom:var(--s4)}
-:is(.disclosure,.more)>summary{width:max-content;max-width:100%;padding:var(--s1) 0;color:var(--ink-2);font-size:var(--t-md);transition:color var(--fast)}
-:is(.disclosure,.more)>summary:hover{color:var(--ink)}
-.more>.hint{margin:var(--s2) 0 var(--s4)}
-.channel-details-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:var(--s4) var(--s6);margin-top:var(--s2);padding:var(--s4);border-radius:var(--r);background:var(--band)}
-.channel-details-body :is(.page-meta,.hint){margin-top:0;color:var(--ink-2);font-size:var(--t-sm)}
-.channel-details-body h2{margin:0 0 var(--s1);font-size:var(--t-md)}
-.channel-details-body .note-act{margin-top:var(--s2)}
-.channel-facts,.criteria-content{display:grid;gap:var(--s1);align-content:start}
-.catalog-details{margin-top:var(--s2)}
+.more{margin-bottom:var(--s4)}
+.more>summary{width:max-content;max-width:100%;padding:var(--s1) 0;color:var(--ink-2);font-size:var(--t-md);transition:color var(--fast)}
+.more>summary:hover{color:var(--ink)}
 
 /* ---------- Stories ---------- */
 .story{position:relative;display:grid;grid-template-columns:2.125rem minmax(0,1fr);gap:0 var(--s4);padding:var(--s4) 0;border-bottom:1px solid var(--rule)}
@@ -89,7 +82,6 @@
 .story-title:hover{color:var(--link)}
 .is-read .story-title{color:var(--ink-2);font-weight:450}
 .story-original{max-width:90ch;margin-top:2px;color:var(--ink-3);font-size:var(--t-sm);line-height:1.5;overflow-wrap:anywhere}
-.why{display:block;max-width:80ch;margin-top:var(--s1);color:var(--ink-2);font-size:var(--t-md);line-height:1.55;overflow-wrap:anywhere}
 .story-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 var(--s4);min-height:1.75rem;margin-top:var(--s1)}
 .story-meta{flex:1 1 11rem;display:flex;flex-wrap:wrap;align-items:center;min-width:0;color:var(--ink-3);font-size:var(--t-sm);overflow-wrap:anywhere}
 .story-meta>*{min-width:0}
@@ -134,9 +126,6 @@
 .kb-row{scroll-margin-block:5rem}
 .kb-row.is-selected{outline:none;box-shadow:inset 3px 0 0 var(--link)}
 .story.is-selected,.tbl .is-selected{background:var(--band);box-shadow:-.75rem 0 0 var(--band),.75rem 0 0 var(--band)}
-.kbd-hint{margin-top:var(--s6);max-width:none}
-kbd{display:inline-block;min-width:1.375rem;padding:0 .3125rem;border:1px solid var(--rule-2);border-radius:4px;color:var(--ink-2);font:var(--t-xs)/1.5 var(--sans);text-align:center}
-@media (pointer:coarse),(max-width:55rem){.kbd-hint{display:none}}
 
 /* ---------- Home: the desk ---------- */
 .desk{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s7) var(--s8)}
@@ -176,7 +165,6 @@ span.plate-img{display:block}
  .desk-editorial.is-wide .feed{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:var(--s8)}
  .desk-editorial.is-wide .story:first-child{grid-row:1/span 6;align-content:start;padding-top:var(--s5);border-bottom:0}
  .desk-editorial.is-wide .story:first-child .story-title{font-size:var(--t-xl);font-weight:650;line-height:1.4;letter-spacing:-.01em}
- .desk-editorial.is-wide .story:first-child .why{margin-top:var(--s2);font-size:var(--t-base);line-height:1.65}
  .desk-editorial.is-wide .story:first-child .story-original{margin-top:var(--s2)}
  .desk-editorial.is-wide .story:first-child .story-foot{margin-top:var(--s3)}
 }
@@ -209,7 +197,6 @@ span.plate-img{display:block}
 .lot-title{width:fit-content;font-size:var(--t-md);font-weight:600;line-height:1.45;overflow-wrap:anywhere}
 .lot-title:hover{color:var(--link)}
 .lot-where{color:var(--ink-3);font-size:var(--t-sm);overflow-wrap:anywhere}
-.lot .why{margin-top:2px;font-size:var(--t-sm)}
 .tbl .c-price-now{min-width:7rem}
 .tbl .c-discount{min-width:6rem}
 .tbl .c-when{min-width:7rem}
@@ -308,7 +295,7 @@ span.plate-img{display:block}
  .rd{margin:-.1875rem -.75rem 0}
  .story-foot{margin-left:0}
  .story-actions{margin-left:-.5rem}
- .deep-read-chip,.cmt>summary,.desk-more,:is(.disclosure,.more,.filter-more,.plan-more,.plan-sources,.reprocess-action,.requested-rules)>summary{min-height:2.75rem;display:inline-flex;align-items:center}
+ .deep-read-chip,.cmt>summary,.desk-more,:is(.more,.filter-more,.plan-more,.plan-sources,.reprocess-action,.requested-rules)>summary{min-height:2.75rem;display:inline-flex;align-items:center}
  .story{padding-bottom:var(--s2)}
  .ms-not span{min-height:2.75rem;padding:0 .75rem}
 }

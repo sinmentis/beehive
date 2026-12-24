@@ -5,7 +5,7 @@
 {% set crumbs = [(channel.name, "/admin/channels/" ~ channel.id ~ "/edit?section=sources"), (t('web.admin.source_test.crumb'), None)] %}
 {% block content %}
 <div class="page-head">
-  <div><h1>{{ t('web.admin.source_test.heading', source=source_label) }}</h1><p class="page-meta">{{ t('web.admin.source_test.lede') }}</p></div>
+  <div><h1>{{ t('web.admin.source_test.heading', source=source_label) }}</h1></div>
   <div class="page-actions">
     <a class="btn{{ ' btn-primary' if error }}" href="/admin/sources/{{ source.id }}/edit">{{ t('web.admin.source_edit.heading') }}</a>
     <form method="post" action="/admin/sources/{{ source.id }}/test" data-source-test-form>
@@ -35,9 +35,8 @@
   {% endfor %}
   </tbody>
 </table></div>
-<div class="fn"><p>{{ t('web.admin.source_test.preview_note', count=items|length) }}</p></div>
 {% else %}
-<div class="empty"><b>{{ t('web.admin.source_test.empty_heading') }}</b>{{ t('web.admin.source_test.empty_body') }}</div>
+<div class="empty"><b>{{ t('web.admin.source_test.empty_heading') }}</b></div>
 {% endif %}
 {% endif %}
 {% endblock %}

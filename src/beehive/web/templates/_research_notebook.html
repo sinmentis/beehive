@@ -29,8 +29,8 @@
           {% endfor %}
           {% if failed_sources %}{% call ui.note('caution') %}<div class="note-body">{{ t('web.workspace.session.failed_sources', sources=failed_sources|join(t('web.admin.list_separator'))) }}</div>{% endcall %}{% endif %}
           {% if synthesis.model_knowledge %}
-          <div class="note note-info model-knowledge"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.info') }}</span><div class="note-body">
-            <b>{{ t('web.research.synthesis.section_model_knowledge') }}</b> {{ t('web.research.synthesis.model_knowledge_hint') }}
+          <div class="note note-info model-knowledge"><div class="note-row"><div class="note-body">
+            <b>{{ t('web.research.synthesis.section_model_knowledge') }}</b>
             <ul>{% for note in synthesis.model_knowledge %}<li>{{ note }}</li>{% endfor %}</ul>
           </div></div></div>
           {% endif %}
@@ -38,7 +38,6 @@
           <form class="turn-act" method="post" action="/research/{{ session_id }}/retry-synthesis">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button type="submit" class="btn btn-sm">{{ t('web.workspace.session.retry_conclusion') }}</button>
-            <span class="hint">{{ t('web.workspace.session.retry_hint') }}</span>
           </form>
           {% endif %}
         </div>
@@ -47,12 +46,11 @@
       <article class="turn turn-muted">
         <div class="turn-who">{{ t('web.workspace.session.synthesis_who') }}</div>
         <div class="turn-body">
-          <div class="empty research-empty"><b>{{ t('web.research.synthesis.empty_heading') }}</b>{{ t('web.research.synthesis.empty_body') }}</div>
+          <div class="empty research-empty"><b>{{ t('web.research.synthesis.empty_heading') }}</b></div>
           {% if can_retry_synthesis %}
           <form class="turn-act" method="post" action="/research/{{ session_id }}/retry-synthesis">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button type="submit" class="btn btn-sm">{{ t('web.workspace.session.retry_conclusion') }}</button>
-            <span class="hint">{{ t('web.workspace.session.retry_hint') }}</span>
           </form>
           {% endif %}
         </div>
@@ -64,14 +62,13 @@
 
   <aside class="nb-side" aria-label="{{ t('web.workspace.session.side_aria') }}">
     {% if cited_evidence %}
-    <section class="side-box" data-cite-panel aria-labelledby="cite-panel-title" aria-live="polite">
+    <section class="side-box" data-cite-panel aria-labelledby="cite-panel-title" aria-live="polite" hidden>
       <h2 id="cite-panel-title">{{ t('web.workspace.session.cite_heading') }}</h2>
-      <p class="hint" data-cite-empty>{{ t('web.workspace.session.cite_hint') }}</p>
       {% for item in cited_evidence %}
       <div class="cite-card" id="cite-card-{{ item.id }}" data-cite-card="{{ item.id }}" tabindex="-1" hidden>
         <p class="side-title"><span class="cite-no">[{{ item.citation_number }}]</span> <a href="{{ item.href }}" target="_blank" rel="noopener noreferrer">{{ item.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a></p>
         <p class="side-meta">{{ ui.units(item.publisher ~ ' · ' ~ item.quality_label) }}{% if item.is_excluded %} · <span class="st st-never">{{ t('web.research.evidence.excluded_state') }}</span>{% endif %}</p>
-        {% if item.snippet %}<p class="side-snip">{{ item.snippet }}</p>{% else %}<p class="side-snip hint">{{ t('web.workspace.session.no_snippet') }}</p>{% endif %}
+        {% if item.snippet %}<p class="side-snip">{{ item.snippet }}</p>{% endif %}
         <div class="row side-act">
           {% if can_mutate_evidence %}
           <form method="post" action="{{ item.restore_url if item.is_excluded else item.exclude_url }}">
@@ -82,7 +79,6 @@
           {% endif %}
           <a class="lnk" href="{{ item.href }}" target="_blank" rel="noopener noreferrer">{{ t('web.workspace.session.open_source') }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
         </div>
-        {% if can_mutate_evidence and not item.is_excluded %}<p class="hint side-hint">{{ t('web.workspace.session.exclude_hint') }}</p>{% endif %}
       </div>
       {% endfor %}
     </section>

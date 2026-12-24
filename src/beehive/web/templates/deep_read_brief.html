@@ -38,7 +38,7 @@
     <h2 id="brief-why"><span>{{ t('web.deep_read.section_why_it_matters') }}</span></h2>
     <p>{{ brief.why_it_matters }}</p>
     {% if brief.limitations %}
-    <div class="note" role="note"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.info') }}</span><div class="note-body"><b>{{ t('web.deep_read.section_limitations') }}</b> {{ brief.limitations }}</div></div></div>
+    <div class="note" role="note"><div class="note-row"><div class="note-body"><b>{{ t('web.deep_read.section_limitations') }}</b> {{ brief.limitations }}</div></div></div>
     {% endif %}
   </article>
   <aside class="nb-side" aria-label="{{ t('web.deep_read.section_important_figures') }}">
@@ -54,9 +54,6 @@
       <h2><span>{{ t('web.reading.col_source') }}</span></h2>
       <p class="side-title"><a href="{{ item.safe_url }}" target="_blank" rel="noopener noreferrer">{{ item.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a></p>
       <p class="side-meta">{{ item.source_label }}{% if item.exact_time %} · {{ item.exact_time }}{% endif %}</p>
-      {% if generated_at or language_display_name %}
-      <p class="side-meta">{% if generated_at %}{{ t('web.deep_read.generated_at_label', time=generated_at) }}{% endif %}{% if generated_at and language_display_name %} · {% endif %}{% if language_display_name %}{{ t('web.deep_read.generated_language_label', language=language_display_name) }}{% endif %}</p>
-      {% endif %}
     </div>
   </aside>
 </div>

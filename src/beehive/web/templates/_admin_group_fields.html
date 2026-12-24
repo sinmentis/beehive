@@ -2,14 +2,14 @@
 {% import "_admin_macros.html" as ui with context %}
 <h2 id="settings"><span>{{ t('web.admin.channel_edit.settings_heading') }}</span></h2>
 <div class="params">
-  {% set name_note %}<p>{{ t('web.admin.email_group.name_note') }}</p>{% if name_error %}<p class="field-error" id="group-name-error" role="alert">{{ name_error }}</p>{% endif %}{% endset %}
+  {% set name_note %}{% if name_error %}<p class="field-error" id="group-name-error" role="alert">{{ name_error }}</p>{% endif %}{% endset %}
   {% call ui.param(t('web.admin.email_group.name_label'), for_id="group-name", note=name_note) %}
   <input class="inp" id="group-name" type="text" name="name" value="{{ name }}" required autocomplete="off"{% if name_error %} aria-invalid="true" aria-describedby="group-name-error" autofocus{% endif %}>
   {% endcall %}
-  {% call ui.param(t('web.admin.email_group.subject_label'), for_id="group-subject", note=t('web.admin.email_group.subject_hint')) %}
+  {% call ui.param(t('web.admin.email_group.subject_label'), for_id="group-subject") %}
   {{ ui.line_field("group-subject", "subject_template", subject_template, required=True) }}
   {% endcall %}
-  {% set schedule_note %}<p>{{ t('web.admin.email_group.schedule_hint') }}</p>{% if schedule_error %}<p class="field-error" role="alert">{{ schedule_error }}</p>{% endif %}{% endset %}
+  {% set schedule_note %}{% if schedule_error %}<p class="field-error" role="alert">{{ schedule_error }}</p>{% endif %}{% endset %}
   {% call ui.param(t('web.admin.email_group.schedule_heading'), note=schedule_note) %}
   <fieldset class="param-ctl" data-schedule-builder="schedule_mode" data-email-schedule-preview{% if group %} data-group-id="{{ group.id }}"{% endif %}>
     <legend class="sr-only">{{ t('web.admin.email_group.schedule_heading') }}</legend>
@@ -35,7 +35,7 @@
     <p class="schedule-preview" data-schedule-preview-result aria-live="polite">{{ initial_send_label }}</p>
   </fieldset>
   {% endcall %}
-  {% set recipient_note %}<p>{{ t('web.admin.email_group.recipient_hint', email=(effective_email or t('web.admin.settings.not_configured'))) }}</p>{% if error %}<p class="field-error" role="alert">{{ error }}</p>{% endif %}{% endset %}
+  {% set recipient_note %}{% if error %}<p class="field-error" role="alert">{{ error }}</p>{% endif %}{% endset %}
   {% call ui.param(t('web.admin.email_group.recipient_label'), for_id="group-email", note=recipient_note) %}
   {{ ui.line_field("group-email", "recipient_email", recipient_email, placeholder=(effective_email or 'owner@example.com'), inputmode="email", autocomplete="email", literal=True, invalid=error) }}
   {% endcall %}
@@ -43,7 +43,6 @@
 
 <div data-param-group>
 <h2 id="members"><span>{{ t('web.admin.email_group.channels_heading') }}</span><span class="tag-mod">{{ t('web.admin.form.modified') }}</span></h2>
-<p class="lede">{{ t('web.admin.email_group.channels_hint') }}</p>
 {% if members_error %}<p class="field-error" role="alert">{{ members_error }}</p>{% endif %}
 {% if channel_rows %}
 <fieldset>
@@ -61,7 +60,7 @@
     exists only while one is selected; a disabled input is not submitted. -#}
 {% set monitor_policy_on = policy_error or (channel_rows | selectattr("is_member") | selectattr("kind", "equalto", "monitor") | list) %}
 <div class="params" data-monitor-policy{{ " hidden" if not monitor_policy_on }}>
-  {% set discount_note %}<p>{{ t('web.admin.task.minimum_discount_hint') }}</p>{% if policy_error %}<p class="field-error" role="alert">{{ policy_error }}</p>{% endif %}{% endset %}
+  {% set discount_note %}{% if policy_error %}<p class="field-error" role="alert">{{ policy_error }}</p>{% endif %}{% endset %}
   {% call ui.param(t('web.admin.task.minimum_discount_label'), for_id="group-minimum-discount", note=discount_note) %}
   <div class="row">
     <input class="inp inp-num" id="group-minimum-discount" type="number" name="minimum_discount_percent" value="{{ minimum_discount_percent }}" min="0" max="100" step="1" required aria-describedby="group-minimum-discount-unit"{{ " disabled" if not monitor_policy_on }}{{ ' aria-invalid="true"' | safe if policy_error }}>

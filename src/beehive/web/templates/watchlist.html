@@ -15,7 +15,9 @@
 {% if retry_result in retry_tones %}{{ ui.flash(t('web.watchlist.retry_' ~ retry_result), retry_tones[retry_result]) }}{% endif %}
 
 <div id="watch-body">
+{% if not default_email or page.failed_items %}
 <h2 id="attention"><span>{{ t('web.workspace.watch.attention_heading') }}</span></h2>
+{% endif %}
 {% if not default_email %}
 <div class="note note-caution"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.caution') }}</span><div class="note-body"><b>{{ t('web.watchlist.email_missing') }}</b></div><div class="note-act"><a class="btn btn-sm" href="/admin/?tab=groups#default-recipient">{{ t('web.watchlist.configure_email') }}</a></div></div></div>
 {% endif %}
@@ -34,9 +36,6 @@
   </div>
 </div></div>
 {% endfor %}
-{% if default_email and not page.failed_items %}
-{% call ui.note('done') %}<div class="note-body">{{ t('web.workspace.watch.attention_none') }}</div>{% endcall %}
-{% endif %}
 
 <h2 id="lots"><span>{{ t('web.workspace.watch.lots_heading') }}</span>{% if page.items %}<span class="tools"><label class="opt bulk-all-narrow"><input type="checkbox" data-bulk-all="watchlist-bulk-form">{{ t('web.workspace.watch.select_all_short') }}</label><span data-bulk-count="watchlist-bulk-form" data-template="{{ t('web.workspace.watch.selected', count='__COUNT__') }}" aria-live="polite">{{ t('web.workspace.watch.selected', count=0) }}</span><button class="btn btn-sm btn-danger" type="submit" form="watchlist-bulk-form" data-bulk-submit="watchlist-bulk-form">{{ t('web.watchlist.remove_selected') }}</button></span>{% endif %}</h2>
 <div class="filters">
@@ -101,7 +100,7 @@
           {% elif item.reminder_status == 'scheduled' %}
           <span class="st st-never">{{ t('web.workspace.watch.reminder_scheduled') }}</span>{% set due = item.reminder_due_at|short_time %}<small>{{ ui.keep(t('web.workspace.watch.reminder_at', time=due), due) }}</small>
           {% elif item.reminder_status == 'due' %}
-          <span class="st st-busy">{{ t('web.workspace.watch.reminder_due') }}</span><small>{{ t('web.workspace.watch.reminder_due_hint') }}</small>
+          <span class="st st-busy">{{ t('web.workspace.watch.reminder_due') }}</span>
           {% elif item.reminder_status == 'error' %}
           <span class="st st-error">{{ t('web.workspace.watch.reminder_failed') }}</span>
           <form method="post" action="/items/{{ item.id }}/retry-reminder">
@@ -127,7 +126,6 @@
     {% endfor %}
   </tbody>
 </table></div>
-<div class="fn"><p>{{ t('web.workspace.watch.reminder_rule') }}</p></div>
 {% if page.pagination.page_count > 1 %}
 <nav class="pager" aria-label="{{ t('web.watchlist.pagination_aria') }}">
   {% if watchlist_previous_url %}<a class="btn btn-sm" href="{{ watchlist_previous_url }}">{{ t('web.pagination.previous') }}</a>{% else %}<span class="btn btn-sm" aria-disabled="true">{{ t('web.pagination.previous') }}</span>{% endif %}
@@ -138,16 +136,16 @@
 {% else %}
 <div class="empty watchlist-empty">
   {% if page.total_count %}
-  <b>{{ t('web.watchlist.filtered_empty_heading') }}</b>{{ t('web.watchlist.filtered_empty_body') }}<div><a class="btn" href="/watchlist?status=all">{{ t('web.watchlist.show_all') }}</a></div>
+  <b>{{ t('web.watchlist.filtered_empty_heading') }}</b><div><a class="btn" href="/watchlist?status=all">{{ t('web.watchlist.show_all') }}</a></div>
   {% else %}
-  <b>{{ t('web.watchlist.empty_heading') }}</b>{{ t('web.watchlist.empty_body') }}<div><a class="btn" href="/">{{ t('web.watchlist.browse') }}</a></div>
+  <b>{{ t('web.watchlist.empty_heading') }}</b><div><a class="btn" href="/">{{ t('web.watchlist.browse') }}</a></div>
   {% endif %}
 </div>
 {% endif %}
 
 {% if page.closed_count %}
 <div class="danger-block">
-{{ ui.danger("clear-closed", t('web.workspace.watch.clear_closed_title', count=page.closed_count), t('web.workspace.watch.clear_closed_body'), t('web.workspace.watch.clear_closed_button'), "/watchlist/clear-closed", submit_label=t('web.watchlist.confirm_clear_closed'), hint=t('web.workspace.danger.no_undo'), confirm_text=t('web.watchlist.clear_closed_warning', count=page.closed_count)) }}
+{{ ui.danger("clear-closed", t('web.workspace.watch.clear_closed_title', count=page.closed_count), '', t('web.workspace.watch.clear_closed_button'), "/watchlist/clear-closed", submit_label=t('web.watchlist.confirm_clear_closed'), hint=t('web.workspace.danger.no_undo'), confirm_text=t('web.watchlist.clear_closed_warning', count=page.closed_count)) }}
 </div>
 {% endif %}
 </div>

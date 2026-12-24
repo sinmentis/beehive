@@ -357,7 +357,6 @@ def test_brief_page_ready_state_has_conclusion_first_heading_and_all_required_se
     ) in side.group(1)
     assert '<ul class="figs"><li><b>25bp</b><span>rate cut</span></li></ul>' in side.group(1)
     assert '<h2><span>Source</span></h2>' in side.group(1)
-    assert "Generated" in side.group(1)
     assert text.split("<main", 1)[1].count("<h2") == 5
 
 
@@ -402,7 +401,6 @@ def test_saved_brief_remains_readable_during_a_replacement_attempt(
     _, item_id = _create_ranked_item(c)
     request_deep_read(c, item_id, _NOW)
     _complete_ready(c, item_id)
-    generated_at = authed_client.get(f"/items/{item_id}/brief").context["generated_at"]
     retry_at = _NOW + timedelta(minutes=5)
     request_deep_read(c, item_id, retry_at, regenerate=True)
     if state != "pending":
@@ -417,7 +415,6 @@ def test_saved_brief_remains_readable_during_a_replacement_attempt(
         response = reader.get(f"/items/{item_id}/brief")
         assert response.status_code == 200
         assert response.context["status"] == state
-        assert response.context["generated_at"] == generated_at
         assert response.context["brief"].bottom_line == _READY_RESULT["bottom_line"]
         assert 'id="brief-bottom-line"' in response.text
         assert "Showing your last successful brief." in response.text

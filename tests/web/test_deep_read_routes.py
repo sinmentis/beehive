@@ -464,7 +464,6 @@ def test_brief_page_explains_legacy_google_news_extraction_failure(conn, client)
 
     assert resp.status_code == 200
     assert "Google News returned its own wrapper page" in resp.text
-    assert "the LLM was not called" in resp.text
     assert "top secret stack trace" not in resp.text
 
 
@@ -663,7 +662,6 @@ def test_brief_page_shows_stored_reddit_content_warning(conn, client):
 
     assert resp.status_code == 200
     assert "stored post text" in resp.text
-    assert "Comments, later edits, linked content, and part of a long post may be missing" in resp.text
 
 
 # ============================================================================

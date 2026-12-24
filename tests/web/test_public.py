@@ -379,7 +379,7 @@ def test_channel_drilldown_shows_item_with_source_badge_and_link(conn, client):
     row = _story_row(resp.text, item_id)
     # The byline names the subreddit and its engagement.
     assert "<span>r/PersonalFinanceNZ · 412 upvotes · 189 comments</span>" in row
-    assert '<p class="why">匹配利率变化</p>' in row
+    assert "匹配利率变化" not in row
     # The summary is the story's one link out; the original title sits beneath it.
     assert (
         f'<a class="story-title" href="/items/{item_id}/open" target="_blank" rel="noopener noreferrer" '
@@ -495,7 +495,6 @@ def test_channel_drilldown_shows_shopify_collection_source_label_and_discount(
     resp = client.get(f"/channels/{channel_id}", params={"view": "list"})
     assert resp.status_code == 200
     # A store's collection reads as the store itself.
-    assert "Sources: example.com</span>" in resp.text
     byline = re.search(r'<span class="lot-where">([^<]*)</span>', resp.text)
     assert byline is not None
     assert byline.group(1) == "Arc&#39;teryx · Jackets · example.com"
@@ -1115,7 +1114,7 @@ def test_channel_drilldown_hides_items_below_configured_minimum_score(conn, clie
     assert "low summary" not in resp.text
 
 
-def test_owner_can_explain_and_show_items_below_channel_threshold(
+def test_owner_can_show_items_below_channel_threshold(
     conn, authed_client
 ):
     _, c = conn
@@ -1144,7 +1143,6 @@ def test_owner_can_explain_and_show_items_below_channel_threshold(
     filtered = authed_client.get(f"/channels/{channel_id}")
     expanded = authed_client.get(f"/channels/{channel_id}?show_below=1")
 
-    assert "1 of 2 collected items match" in filtered.text
     assert "Show 1 below threshold" in filtered.text
     assert "low summary" not in filtered.text
     assert "low summary" in expanded.text
@@ -1317,7 +1315,6 @@ def test_channel_drilldown_shows_hackernews_feed_label_summary_and_engagement(
 
     assert resp.status_code == 200
     assert "HN · Top" in resp.text
-    assert "Sources: HN · Top" in resp.text
     assert "321 points · 87 comments" in resp.text
 
 
@@ -1406,7 +1403,7 @@ def test_folded_hackernews_item_keeps_point_and_comment_engagement(conn, client)
     assert "55 points · 12 comments" in resp.text
 
 
-def test_channel_drilldown_shows_unread_count_and_source_summary(
+def test_channel_drilldown_shows_unread_count(
     conn, authed_client
 ):
     _, c = conn
@@ -1423,7 +1420,6 @@ def test_channel_drilldown_shows_unread_count_and_source_summary(
     meta = re.search(r'<p class="page-meta" id="chan-meta">(.*?)</p>', resp.text, re.DOTALL)
     assert meta is not None
     assert '<span class="nw">1 unread</span>' in meta.group(1)
-    assert '<p class="page-meta chan-sources">Sources: r/PersonalFinanceNZ</p>' in resp.text
 
 
 def test_channel_drilldown_404_for_missing_channel(client):
@@ -2294,9 +2290,6 @@ def test_global_search_finds_items_across_all_channel_workflows(conn, client):
     assert "Needle policy update" in response.text
     assert "Needle hiking jacket" in response.text
     assert "Needle workshop lot" in response.text
-    assert "Editorial" in response.text
-    assert "Monitor" in response.text
-    assert "Tracker" in response.text
 
 
 def _camera_hits(c):
@@ -3466,75 +3459,6 @@ def test_dashboard_teaser_carries_an_exact_time_tooltip(conn, client, monkeypatc
     assert 'title="2026-07-09 12:00 NZST"' in resp.text
 
 
-def test_dashboard_shows_each_channels_own_next_fetch_countdown(
-    conn,
-    client,
-    monkeypatch,
-):
-    class FixedDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            value = datetime(2026, 7, 13, 9, 59, tzinfo=timezone.utc)
-            return value if tz is None else value.astimezone(tz)
-
-    monkeypatch.setattr("beehive.web.public.datetime", FixedDatetime)
-    _, c = conn
-    daily_id = create_channel(
-        c,
-        "Daily",
-        "profile",
-        fetch_interval_hours=24,
-    )
-    new_id = create_channel(
-        c,
-        "Never fetched",
-        "profile",
-        fetch_interval_hours=24,
-    )
-    daily_source = create_source(
-        c, daily_id, "reddit_subreddit", {"subreddit": "daily"}
-    )
-    create_source(c, new_id, "reddit_subreddit", {"subreddit": "new"})
-    record_fetch_success(c, daily_source, "2026-07-13T07:00:00+00:00")
-
-    resp = client.get("/")
-
-    assert resp.status_code == 200
-    assert resp.text.count("Fetching in 21 hours") == 1
-    assert resp.text.count("Fetching in 1 minute") == 1
-
-
-def test_dashboard_hides_next_fetch_for_channel_without_sources(
-    conn,
-    client,
-    monkeypatch,
-):
-    class FixedDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            value = datetime(2026, 7, 13, 9, 59, tzinfo=timezone.utc)
-            return value if tz is None else value.astimezone(tz)
-
-    monkeypatch.setattr("beehive.web.public.datetime", FixedDatetime)
-    _, c = conn
-    create_channel(c, "Empty", "profile", fetch_interval_hours=24)
-
-    resp = client.get("/")
-
-    assert resp.status_code == 200
-    assert "Fetching in" not in resp.text
-
-
-def test_dashboard_freshness_has_exact_time_tooltip(conn, client):
-    _, c = conn
-    channel_id = create_channel(c, "NZ Finance", "economic news")
-    source_id = create_source(c, channel_id, "reddit_subreddit", {"subreddit": "x"})
-    record_fetch_success(c, source_id, "2026-07-09T03:00:00")
-
-    resp = client.get("/")
-    assert 'title="2026-07-09 15:00 NZST ·' in resp.text
-
-
 def test_channel_drilldown_freshness_has_exact_time_tooltip(conn, client):
     _, c = conn
     channel_id = create_channel(c, "NZ Finance", "economic news")
@@ -3660,18 +3584,6 @@ def test_dashboard_teaser_link_goes_through_the_open_tracking_route(conn, client
     assert (
         'href="https://x" target="_blank"' not in resp.text
     )  # no longer a direct link
-
-
-def test_dashboard_shows_fetch_stats(conn, client):
-    _, c = conn
-    channel_id = create_channel(c, "NZ Finance", "economic news")
-    source_id = create_source(c, channel_id, "reddit_subreddit", {"subreddit": "x"})
-    record_fetch_success(
-        c, source_id, "2026-07-09T03:00:00", raw_count=50, new_count=20
-    )
-
-    resp = client.get("/")
-    assert "50" in resp.text and "20" in resp.text and "40%" in resp.text
 
 
 def test_channel_drilldown_hides_read_items_by_default(conn, authed_client):
@@ -3951,14 +3863,6 @@ def test_official_feed_without_category_has_no_secondary_label():
         "raw_metadata": {"publisher": "NZ Government"},
     }
     assert _editorial_engagement_label(item, localizer_for("en")) == ""
-
-
-def test_official_source_summary_uses_public_label():
-    from beehive.localization import localizer_for
-    from beehive.web.public import _source_summary
-
-    sources = [{"type": "nz_government_news", "config": "{}"}]
-    assert _source_summary(sources, localizer_for("en")) == "NZ Government"
 
 
 def test_owner_can_toggle_auction_watch_from_channel(conn, authed_client, db_path):

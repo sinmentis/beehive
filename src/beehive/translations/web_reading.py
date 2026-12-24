@@ -9,16 +9,9 @@ _EN = {
     "web.archive.invalid_date": "Enter valid dates within the supported calendar range.",
     "web.archive.reversed_dates": "Start date must be on or before end date.",
     "web.reading.more_filters": "More filters",
-    "web.reading.catalog_controls": "Filters and details",
-    "web.reading.channel_details": "Channel details",
     "web.reading.applied_filters": "{count} applied",
-    "web.reading.score_explanation": "How relevance scores work",
-    "web.reading.score_help": "Scores measure relevance to the channel rules, not discount size or verification of facts, prices or availability.",
-    "web.reading.search_empty": "No content matches this search and the current filters. Adjust the filters or clear the search.",
-    "web.reading.search_scope": "Includes content below the channel's score threshold.",
     "web.reading.merchant_reference": "Merchant reference:",
-    "web.reading.reference_baseline": "vs merchant reference",
-    "web.reading.observed_price_change": "Observed price drop",
+    "web.reading.observed_price_change": "Price drop",
     "web.reading.desk.empty_uncollected": "No content has been collected for this channel yet.",
     "web.reading.desk.empty_window": "Collected content falls outside the current featured window.",
     "web.reading.desk.empty_unranked": "Recent content has no completed ranking yet.",
@@ -38,13 +31,11 @@ _EN = {
     "web.archive.channel_all": "All",
     "web.archive.channel_label": "Channel",
     "web.archive.clear_filters": "Clear",
-    "web.archive.empty_body": "Try adjusting the keyword, date range, or read state.",
     "web.archive.empty_heading": "No matching content",
     "web.archive.eyebrow": "Long-term memory",
     "web.archive.filters_aria": "Archive filters",
     "web.archive.from_label": "Start date",
     "web.archive.heading": "Archive",
-    "web.archive.lede": "Find past content by channel, date, and read state.",
     "web.archive.newer": "← Newer",
     "web.archive.older": "Older →",
     "web.archive.page_label": "Page {page}",
@@ -71,11 +62,7 @@ _EN = {
     "web.channel.criteria_aria": "Channel matching criteria",
     "web.channel.criteria_edit": "Edit criteria",
     "web.channel.criteria_show_hidden": "Show {count} below threshold",
-    "web.channel.criteria_summary": "{matched} of {total} collected items match",
-    "web.channel.criteria_threshold": "AI score threshold: {score}",
-    "web.channel.criteria_unranked": "{count} awaiting AI ranking",
     "web.channel.editorial_label": "Editorial",
-    "web.channel.empty_priority_body": "The most important content will appear here after the next fetch and AI ranking.",
     "web.channel.empty_priority_heading": "No highlights yet",
     "web.channel.expand_read": {
         "one": "Show {count} read item",
@@ -92,8 +79,6 @@ _EN = {
     "web.channel.pagination_next": "Next →",
     "web.channel.pagination_previous": "← Previous",
     "web.channel.priority_heading": "Highlights",
-    "web.channel.source_list_separator": ", ",
-    "web.channel.sources_label": "Sources: {sources}",
     "web.channel.tracker_label": "Tracker",
     "web.channel.unread_count": {
         "one": "{count} new item",
@@ -109,10 +94,8 @@ _EN = {
     "web.dashboard.column_score": "Score",
     "web.dashboard.column_source": "Source",
     "web.dashboard.column_summary": "AI summary",
-    "web.dashboard.empty_channels_body": "Define a topic you care about, then add sources like Reddit, Google News, or Hacker News.",
     "web.dashboard.empty_channels_cta": "New channel",
     "web.dashboard.empty_channels_heading": "Start with your first channel",
-    "web.dashboard.empty_signals_body": "News in the rolling {days}-day window will appear here after AI ranking. Older content remains available in search and the archive.",
     "web.dashboard.empty_signals_heading": "No signals match this view",
     "web.dashboard.heading": "Featured",
     "web.dashboard.resize_column_aria": "Resize the {column} column with the left and right arrow keys. Press Home to reset.",
@@ -120,8 +103,6 @@ _EN = {
     "web.dashboard.search_placeholder": "Filter…",
     "web.dashboard.selection_announcement": "Selected {channel}, AI score {score}, {summary}",
     "web.dashboard.shortcut_filter": "filter",
-    "web.dashboard.shortcut_move": "move",
-    "web.dashboard.shortcut_open": "open",
     "web.dashboard.signals_title": "Featured signals",
     "web.dashboard.state_read": "Read",
     "web.dashboard.state_unread": "Unread",
@@ -168,33 +149,24 @@ _EN = {
     "web.deep_read.eyebrow": "Deep read",
     "web.deep_read.failed_announcement": "Deep read brief generation failed.",
     "web.deep_read.failure_extraction": (
-        "The page downloaded, but it did not expose readable article text. JavaScript-only "
-        "pages, paywalls, and anti-bot protection can cause this. The LLM was not called."
+        "The page downloaded, but it did not expose readable article text."
     ),
     "web.deep_read.failure_extraction_google_news": (
-        "Google News returned its own wrapper page instead of the publisher's article text. "
-        "There was nothing reliable to summarize, so the LLM was not called."
+        "Google News returned its own wrapper page instead of the publisher's article text."
     ),
-    "web.deep_read.failure_fetch": (
-        "We couldn't retrieve the original article. It may be temporarily unavailable or "
-        "blocking automated access. The LLM was not called because no source text was available."
-    ),
+    "web.deep_read.failure_fetch": "We couldn't retrieve the original article.",
     "web.deep_read.failure_fetch_http_error": (
-        "The publisher returned an HTTP error instead of the article. Access may be blocked or "
-        "the source may be temporarily unavailable. The LLM was not called."
+        "The publisher returned an HTTP error instead of the article."
     ),
     "web.deep_read.failure_fetch_not_found": (
-        "The publisher returned HTTP 404, so the article was removed or the link is no longer "
-        "valid. The LLM was not called."
+        "The publisher returned HTTP 404, so the article was removed or the link is no longer valid."
     ),
     "web.deep_read.failure_fetch_timeout": (
-        "The source did not finish responding within the 20-second safety limit. The LLM was "
-        "not called."
+        "The source did not finish responding within the 20-second safety limit."
     ),
     "web.deep_read.failure_heading": "Why this failed",
     "web.deep_read.failure_llm": (
-        "The article text was retrieved, but generating a valid brief failed. No partial brief "
-        "was saved."
+        "The article text was retrieved, but generating a valid brief failed."
     ),
     "web.deep_read.failure_next_open_source": (
         "Open the original source above to read it directly. Retrying only helps if the source "
@@ -204,17 +176,9 @@ _EN = {
         "Try again. If it keeps failing, open the original source above."
     ),
     "web.deep_read.failure_unavailable": "Deep read isn't available for this item right now.",
-    "web.deep_read.generated_at_label": "Generated {time}",
-    "web.deep_read.generated_language_label": "Generated in {language}",
-    "web.deep_read.incomplete_warning": (
-        "This brief may be based on incomplete source content — the original article may "
-        "be paywalled, truncated, or partially unavailable."
-    ),
+    "web.deep_read.incomplete_warning": "This brief may be based on incomplete source content.",
     "web.deep_read.no_important_figures": "No notable figures in this article.",
     "web.deep_read.owner_controls_aria": "Deep read owner controls",
-    "web.deep_read.pending_body": (
-        "This can take a moment. You can leave this page — the brief will be saved."
-    ),
     "web.deep_read.pending_heading": "Generating deep read…",
     "web.deep_read.pending_live_region": "Deep read is being generated.",
     "web.deep_read.ready_announcement": "Deep read brief is ready.",
@@ -227,8 +191,7 @@ _EN = {
     "web.deep_read.source_link": "Read the original source",
     "web.deep_read.source_link_aria": "Read the original source (opens in a new window)",
     "web.deep_read.stored_source_warning": (
-        "This brief uses the stored post text from Reddit's public feed. Comments, later "
-        "edits, linked content, and part of a long post may be missing."
+        "This brief uses the stored post text from Reddit's public feed."
     ),
     "web.engagement.hackernews": "{score} points · {comments} comments",
     "web.engagement.reddit": "{score} upvotes · {comments} comments",
@@ -271,8 +234,6 @@ _EN = {
     "web.monitor.all_vendors": "All brands",
     "web.monitor.available_heading": "Available now",
     "web.monitor.discount": "{percent}% off",
-    "web.monitor.empty_body": "New matching products will appear after the next fetch.",
-    "web.monitor.empty_filtered_body": "Clear or adjust the filters to see more products.",
     "web.monitor.empty_filtered_heading": "No products match these filters",
     "web.monitor.empty_heading": "Nothing available yet",
     "web.monitor.gender_kids": "Kids",
@@ -305,7 +266,6 @@ _EN = {
     "web.monitor.status_available": "Available",
     "web.monitor.status_out_of_stock": "Out of stock",
     "web.monitor.status_removed": "Removed",
-    "web.monitor.unavailable_body": "Out-of-stock and removed products stay here.",
     "web.monitor.unavailable_heading": "Unavailable history",
     "web.monitor.vendor_label": "Brand",
     "web.pagination.next": "Next",
@@ -313,7 +273,7 @@ _EN = {
     "web.pagination.previous": "Previous",
     "web.reading.best_comment": "Top comment",
     "web.reading.brief.count": {"one": "{number} item", "other": "{number} items"},
-    "web.reading.brief.not_started": "No deep read yet. Start one and Beehive reads the full article and writes its bottom line, key findings and important figures here.",
+    "web.reading.brief.not_started": "No deep read yet.",
     "web.reading.brief.state_failed": "Failed",
     "web.reading.brief.state_not_started": "Not started",
     "web.reading.brief.state_pending": "Being written",
@@ -345,9 +305,6 @@ _EN = {
     "web.reading.desk.unread": {"one": "{number} unread", "other": "{number} unread"},
     "web.reading.desk.watched": {"one": "{number} watched", "other": "{number} watched"},
     "web.reading.filters_aria": "Filters",
-    "web.reading.kbd.read": "read / unread",
-    "web.reading.kbd.relevance": "relevant / not relevant",
-    "web.reading.kbd.watch": "watch",
     "web.reading.lanes.hide": "Hide",
     "web.reading.lanes.show": "Show",
     "web.reading.list.at_least": "Score {score}+",
@@ -360,15 +317,12 @@ _EN = {
     "web.reading.meta.unread": {"one": "{number} unread", "other": "{number} unread"},
     "web.reading.meta.window": {"one": "Last 24 hours", "other": "Last {count} days"},
     "web.reading.history_scope": "All stored history",
-    "web.reading.news_time_help": "Uses publication time, or first collection when no date is supplied. Search and archive include stored history.",
-    "web.reading.channel.empty_window": "No news in the current time window.",
     "web.reading.pager_aria": "{name} pages",
     "web.reading.past_end": "Nothing is left on this page.",
     "web.reading.per_page.aria": "Rows per page",
     "web.reading.per_page.label": "Per page",
     "web.reading.read_batch.done": {"one": "Marked {number} story as read.", "other": "Marked {number} stories as read."},
     "web.reading.read_batch.undo": "Undo",
-    "web.reading.read_batch.window": "You can undo this for 10 minutes.",
     "web.reading.reason_save": "Save note",
     "web.reading.results": {"one": "{number} result", "other": "{number} results"},
     "web.reading.search_placeholder": "Search titles and summaries",
@@ -382,11 +336,9 @@ _EN = {
     "web.reading.view.gallery": "Gallery",
     "web.reading.view.list": "List",
     "web.reading.was_price": "Was",
-    "web.search.empty_body": "Try a broader term or remove a filter.",
     "web.search.empty_heading": "No matching items",
     "web.search.eyebrow": "All workflows",
     "web.search.heading": "Search",
-    "web.search.lede": "Search Editorial stories, Monitor products, and Tracker listings together.",
     "web.search.result_count_label": "Results",
     "web.search.submit": "Search",
     "web.tracker.all_categories": "All categories",
@@ -400,9 +352,7 @@ _EN = {
     "web.tracker.deadline_filter_label": "Deadline",
     "web.tracker.deadline_filter_none": "No deadline",
     "web.tracker.deadline_filter_week": "Next 7 days",
-    "web.tracker.empty_body": "New matches will appear after the next fetch and AI ranking.",
     "web.tracker.empty_heading": "No active tracked items",
-    "web.tracker.ending_body": "Review these before their current deadline.",
     "web.tracker.ending_heading": "Ending within 24 hours",
     "web.tracker.ending_kicker": "Closing soon",
     "web.tracker.ends_in_days": {
@@ -424,7 +374,6 @@ _EN = {
     "web.tracker.filter_status_label": "Status",
     "web.tracker.filter_status_upcoming": "Later or undated",
     "web.tracker.filter_status_watched": "Watched",
-    "web.tracker.history_body": "Closed and inactive listings remain available for reference.",
     "web.tracker.history_heading": "Permanent history",
     "web.tracker.match_score": "Match {score}",
     "web.tracker.maximum_price_label": "Maximum price",
@@ -435,12 +384,10 @@ _EN = {
     "web.tracker.source_label": "Source",
     "web.tracker.status_active": "Active",
     "web.tracker.status_closed": "Closed",
-    "web.tracker.upcoming_body": "Active listings closing after 24 hours, or without a supplied deadline.",
     "web.tracker.upcoming_heading": "Closes later or has no deadline",
     "web.tracker.watch": "Watch",
     "web.tracker.watch_added_feedback": "Added to your Watch List",
     "web.tracker.watch_removed_feedback": "Removed from your Watch List",
-    "web.tracker.watched_body": "Items you chose to follow, with deadline reminders sent separately.",
     "web.tracker.watched_heading": "Watched",
     "web.tracker.watched_kicker": "Personal reminders",
     "web.tracker.watching": "Watching",
@@ -450,16 +397,9 @@ _ZH = {
     "web.archive.invalid_date": "请输入日历范围内的有效日期。",
     "web.archive.reversed_dates": "开始日期不能晚于结束日期。",
     "web.reading.more_filters": "更多筛选",
-    "web.reading.catalog_controls": "筛选与说明",
-    "web.reading.channel_details": "频道信息",
     "web.reading.applied_filters": "已应用 {count} 项",
-    "web.reading.score_explanation": "相关度评分说明",
-    "web.reading.score_help": "评分表示内容与频道规则的相关程度，不代表折扣大小，也不代表事实、价格或库存已核实。",
-    "web.reading.search_empty": "没有符合当前搜索和筛选条件的内容。请调整筛选或清除搜索。",
-    "web.reading.search_scope": "包含低于频道评分门槛的内容。",
     "web.reading.merchant_reference": "商家参考价：",
-    "web.reading.reference_baseline": "相对商家参考价",
-    "web.reading.observed_price_change": "抓取记录中的降价",
+    "web.reading.observed_price_change": "降价",
     "web.reading.desk.empty_uncollected": "这个频道还没有采集到内容。",
     "web.reading.desk.empty_window": "已采集的内容不在当前精选时间范围内。",
     "web.reading.desk.empty_unranked": "近期内容尚无已完成的评分。",
@@ -479,13 +419,11 @@ _ZH = {
     "web.archive.channel_all": "全部",
     "web.archive.channel_label": "频道",
     "web.archive.clear_filters": "清除",
-    "web.archive.empty_body": "试试调整关键词、日期范围或阅读状态。",
     "web.archive.empty_heading": "没有匹配的内容",
     "web.archive.eyebrow": "长期记忆",
     "web.archive.filters_aria": "归档筛选条件",
     "web.archive.from_label": "起始日期",
     "web.archive.heading": "归档",
-    "web.archive.lede": "按频道、日期和阅读状态查找历史内容。",
     "web.archive.newer": "← 更新",
     "web.archive.older": "更早 →",
     "web.archive.page_label": "第 {page} 页",
@@ -512,11 +450,7 @@ _ZH = {
     "web.channel.criteria_aria": "频道匹配条件",
     "web.channel.criteria_edit": "编辑条件",
     "web.channel.criteria_show_hidden": "显示 {count} 项低于门槛的内容",
-    "web.channel.criteria_summary": "已采集 {total} 项，其中 {matched} 项匹配",
-    "web.channel.criteria_threshold": "AI 分数门槛：{score}",
-    "web.channel.criteria_unranked": "{count} 项等待 AI 评分",
     "web.channel.editorial_label": "资讯",
-    "web.channel.empty_priority_body": "下一次抓取并经过 AI 排序后，最重要的内容会显示在这里。",
     "web.channel.empty_priority_heading": "暂无重点内容",
     "web.channel.expand_read": {
         "one": "展开 {count} 条已读内容",
@@ -533,8 +467,6 @@ _ZH = {
     "web.channel.pagination_next": "下一页 →",
     "web.channel.pagination_previous": "← 上一页",
     "web.channel.priority_heading": "重点内容",
-    "web.channel.source_list_separator": "、",
-    "web.channel.sources_label": "信源：{sources}",
     "web.channel.tracker_label": "追踪",
     "web.channel.unread_count": {
         "one": "{count} 条新内容",
@@ -550,10 +482,8 @@ _ZH = {
     "web.dashboard.column_score": "分数",
     "web.dashboard.column_source": "信源",
     "web.dashboard.column_summary": "AI 摘要",
-    "web.dashboard.empty_channels_body": "定义一个你关心的主题，然后添加 Reddit、Google 新闻或 Hacker News 等信源。",
     "web.dashboard.empty_channels_cta": "新建频道",
     "web.dashboard.empty_channels_heading": "先创建第一个频道",
-    "web.dashboard.empty_signals_body": "过去连续 {days} 天内的资讯经过 AI 排序后会显示在这里，更早的内容仍可通过搜索和归档查看。",
     "web.dashboard.empty_signals_heading": "当前视图没有匹配的信号",
     "web.dashboard.heading": "精选",
     "web.dashboard.resize_column_aria": "使用左右方向键调整“{column}”列宽，按 Home 键重置。",
@@ -561,8 +491,6 @@ _ZH = {
     "web.dashboard.search_placeholder": "筛选…",
     "web.dashboard.selection_announcement": "已选择 {channel}，AI 分数 {score}，{summary}",
     "web.dashboard.shortcut_filter": "筛选",
-    "web.dashboard.shortcut_move": "移动",
-    "web.dashboard.shortcut_open": "打开",
     "web.dashboard.signals_title": "精选信号",
     "web.dashboard.state_read": "已读",
     "web.dashboard.state_unread": "未读",
@@ -608,42 +536,26 @@ _ZH = {
     "web.deep_read.button_start_aria": "深度阅读：{title}",
     "web.deep_read.eyebrow": "深度阅读",
     "web.deep_read.failed_announcement": "深度阅读简报生成失败。",
-    "web.deep_read.failure_extraction": (
-        "页面已成功下载，但没有提供可提取的文章正文。常见原因包括仅靠 JavaScript 渲染、付费墙或反爬限制。"
-        "由于没有可靠正文，系统没有调用 LLM。"
-    ),
-    "web.deep_read.failure_extraction_google_news": (
-        "Google News 返回的是自己的跳转包装页，而不是发布商的文章正文。没有可靠内容可供总结，因此系统没有调用 LLM。"
-    ),
-    "web.deep_read.failure_fetch": (
-        "无法获取原文。原文可能暂时不可用，或阻止了自动访问。由于没有可用正文，系统没有调用 LLM。"
-    ),
-    "web.deep_read.failure_fetch_http_error": (
-        "发布商返回了 HTTP 错误，而不是文章正文。可能是访问受限或信源暂时不可用，因此系统没有调用 LLM。"
-    ),
+    "web.deep_read.failure_extraction": "页面已成功下载，但没有提供可提取的文章正文。",
+    "web.deep_read.failure_extraction_google_news": "Google News 返回的是自己的跳转包装页，而不是发布商的文章正文。",
+    "web.deep_read.failure_fetch": "无法获取原文。",
+    "web.deep_read.failure_fetch_http_error": "发布商返回了 HTTP 错误，而不是文章正文。",
     "web.deep_read.failure_fetch_not_found": (
-        "发布商返回了 HTTP 404，说明文章已被删除或链接已经失效，因此系统没有调用 LLM。"
+        "发布商返回了 HTTP 404，文章已被删除或链接已经失效。"
     ),
     "web.deep_read.failure_fetch_timeout": (
-        "信源未能在 20 秒安全时限内完成响应，因此系统没有调用 LLM。"
+        "信源未能在 20 秒内完成响应。"
     ),
     "web.deep_read.failure_heading": "为什么失败",
-    "web.deep_read.failure_llm": (
-        "系统已经取得文章正文，但未能生成有效简报。为避免显示不完整结果，系统没有保存部分内容。"
-    ),
+    "web.deep_read.failure_llm": "系统已经取得文章正文，但未能生成有效简报。",
     "web.deep_read.failure_next_open_source": (
         "您可以点击上方“阅读原文”直接查看。只有信源改变返回内容后，重试才可能成功。"
     ),
     "web.deep_read.failure_next_retry": "请重试；如果持续失败，请点击上方“阅读原文”。",
     "web.deep_read.failure_unavailable": "此内容暂不支持深度阅读。",
-    "web.deep_read.generated_at_label": "{time}生成",
-    "web.deep_read.generated_language_label": "以{language}生成",
-    "web.deep_read.incomplete_warning": (
-        "本简报可能基于不完整的原文内容——原文可能存在付费墙、被截断或部分内容无法获取。"
-    ),
+    "web.deep_read.incomplete_warning": "本简报可能基于不完整的原文内容。",
     "web.deep_read.no_important_figures": "本文没有值得关注的数据。",
     "web.deep_read.owner_controls_aria": "深度阅读所有者控制项",
-    "web.deep_read.pending_body": "这可能需要一点时间。您可以离开此页面——简报会自动保存。",
     "web.deep_read.pending_heading": "正在生成深度阅读…",
     "web.deep_read.pending_live_region": "深度阅读正在生成中。",
     "web.deep_read.ready_announcement": "深度阅读简报已生成。",
@@ -655,9 +567,7 @@ _ZH = {
     "web.deep_read.source_label": "信源：{source}",
     "web.deep_read.source_link": "阅读原文",
     "web.deep_read.source_link_aria": "阅读原文（在新窗口打开）",
-    "web.deep_read.stored_source_warning": (
-        "本简报基于 Reddit 公共订阅源中保存的帖子正文。评论、后续编辑、外链内容以及长帖的部分正文可能未包含在内。"
-    ),
+    "web.deep_read.stored_source_warning": "本简报基于 Reddit 公共订阅源中保存的帖子正文。",
     "web.engagement.hackernews": "{score}分 {comments}评论",
     "web.engagement.reddit": "{score}赞 {comments}评论",
     "web.engagement.shopify_discount": "省{percent}%",
@@ -699,8 +609,6 @@ _ZH = {
     "web.monitor.all_vendors": "全部品牌",
     "web.monitor.available_heading": "当前可购买",
     "web.monitor.discount": "优惠 {percent}%",
-    "web.monitor.empty_body": "下次抓取后，新的匹配商品会显示在这里。",
-    "web.monitor.empty_filtered_body": "清除或调整筛选条件以查看更多商品。",
     "web.monitor.empty_filtered_heading": "没有商品符合这些筛选条件",
     "web.monitor.empty_heading": "暂时没有可购买商品",
     "web.monitor.gender_kids": "童款",
@@ -733,7 +641,6 @@ _ZH = {
     "web.monitor.status_available": "可购买",
     "web.monitor.status_out_of_stock": "缺货",
     "web.monitor.status_removed": "已下架",
-    "web.monitor.unavailable_body": "缺货或已下架的商品会保留在这里。",
     "web.monitor.unavailable_heading": "暂不可购买与历史",
     "web.monitor.vendor_label": "品牌",
     "web.pagination.next": "下一页",
@@ -741,7 +648,7 @@ _ZH = {
     "web.pagination.previous": "上一页",
     "web.reading.best_comment": "热评",
     "web.reading.brief.count": {"one": "{number} 条", "other": "{number} 条"},
-    "web.reading.brief.not_started": "这篇还没有深度阅读。开始后会读取原文全文，在这里整理出结论、关键发现和重要数据。",
+    "web.reading.brief.not_started": "这篇还没有深度阅读。",
     "web.reading.brief.state_failed": "生成失败",
     "web.reading.brief.state_not_started": "未开始",
     "web.reading.brief.state_pending": "生成中",
@@ -773,9 +680,6 @@ _ZH = {
     "web.reading.desk.unread": {"one": "未读 {number}", "other": "未读 {number}"},
     "web.reading.desk.watched": {"one": "关注 {number} 个", "other": "关注 {number} 个"},
     "web.reading.filters_aria": "筛选条件",
-    "web.reading.kbd.read": "已读/未读",
-    "web.reading.kbd.relevance": "相关/不相关",
-    "web.reading.kbd.watch": "关注",
     "web.reading.lanes.hide": "隐藏",
     "web.reading.lanes.show": "显示",
     "web.reading.list.at_least": "{score} 分以上",
@@ -788,15 +692,12 @@ _ZH = {
     "web.reading.meta.unread": {"one": "未读 {number}", "other": "未读 {number}"},
     "web.reading.meta.window": {"one": "最近 24 小时", "other": "最近 {count} 天"},
     "web.reading.history_scope": "全部历史内容",
-    "web.reading.news_time_help": "优先按发布时间，缺失时按首次抓取时间计算。搜索和归档包含历史内容。",
-    "web.reading.channel.empty_window": "当前时间范围内暂无资讯。",
     "web.reading.pager_aria": "{name}分页",
     "web.reading.past_end": "这一页已经没有内容了。",
     "web.reading.per_page.aria": "每页条数",
     "web.reading.per_page.label": "每页",
     "web.reading.read_batch.done": {"one": "已将 {number} 条标记为已读。", "other": "已将 {number} 条标记为已读。"},
     "web.reading.read_batch.undo": "撤销",
-    "web.reading.read_batch.window": "10 分钟内可以撤销。",
     "web.reading.reason_save": "保存备注",
     "web.reading.results": {"one": "{number} 条结果", "other": "{number} 条结果"},
     "web.reading.search_placeholder": "搜索标题和摘要",
@@ -810,11 +711,9 @@ _ZH = {
     "web.reading.view.gallery": "画廊",
     "web.reading.view.list": "列表",
     "web.reading.was_price": "原价",
-    "web.search.empty_body": "请尝试更宽泛的关键词或移除筛选条件。",
     "web.search.empty_heading": "没有匹配的项目",
     "web.search.eyebrow": "全部工作流",
     "web.search.heading": "搜索",
-    "web.search.lede": "同时搜索资讯、监控商品和追踪拍品。",
     "web.search.result_count_label": "结果",
     "web.search.submit": "搜索",
     "web.tracker.all_categories": "全部类别",
@@ -828,9 +727,7 @@ _ZH = {
     "web.tracker.deadline_filter_label": "截止时间",
     "web.tracker.deadline_filter_none": "无截止时间",
     "web.tracker.deadline_filter_week": "未来 7 天",
-    "web.tracker.empty_body": "下次抓取并经过 AI 排序后，新的匹配项目会显示在这里。",
     "web.tracker.empty_heading": "暂无进行中的追踪项目",
-    "web.tracker.ending_body": "请在当前截止时间前查看这些项目。",
     "web.tracker.ending_heading": "24 小时内截止",
     "web.tracker.ending_kicker": "即将截止",
     "web.tracker.ends_in_days": {
@@ -852,7 +749,6 @@ _ZH = {
     "web.tracker.filter_status_label": "状态",
     "web.tracker.filter_status_upcoming": "较晚截止或未定",
     "web.tracker.filter_status_watched": "已关注",
-    "web.tracker.history_body": "已结束和已失效的项目会保留以供查阅。",
     "web.tracker.history_heading": "永久历史",
     "web.tracker.match_score": "匹配度 {score}",
     "web.tracker.maximum_price_label": "最高价格",
@@ -863,12 +759,10 @@ _ZH = {
     "web.tracker.source_label": "来源",
     "web.tracker.status_active": "进行中",
     "web.tracker.status_closed": "已结束",
-    "web.tracker.upcoming_body": "仍在进行，截止时间在 24 小时以后，或未提供截止时间。",
     "web.tracker.upcoming_heading": "较晚截止或未提供截止时间",
     "web.tracker.watch": "关注",
     "web.tracker.watch_added_feedback": "已加入关注列表",
     "web.tracker.watch_removed_feedback": "已从关注列表移除",
-    "web.tracker.watched_body": "你主动关注的项目会单独发送截止提醒。",
     "web.tracker.watched_heading": "已关注",
     "web.tracker.watched_kicker": "个人提醒",
     "web.tracker.watching": "已关注",
@@ -878,16 +772,9 @@ _JA = {
     "web.archive.invalid_date": "対応するカレンダー範囲内の有効な日付を入力してください。",
     "web.archive.reversed_dates": "開始日は終了日以前にしてください。",
     "web.reading.more_filters": "その他の絞り込み",
-    "web.reading.catalog_controls": "絞り込みと詳細",
-    "web.reading.channel_details": "チャンネルの詳細",
     "web.reading.applied_filters": "{count} 件適用中",
-    "web.reading.score_explanation": "関連度スコアについて",
-    "web.reading.score_help": "スコアはチャンネルのルールとの関連度です。割引率や、事実・価格・在庫の確認済み状態を表すものではありません。",
-    "web.reading.search_empty": "現在の検索と絞り込みに一致する内容がありません。条件を変更するか検索を解除してください。",
-    "web.reading.search_scope": "チャンネルのスコア基準未満の内容も含みます。",
     "web.reading.merchant_reference": "販売店の参考価格：",
-    "web.reading.reference_baseline": "販売店の参考価格との比較",
-    "web.reading.observed_price_change": "取得記録上の値下げ",
+    "web.reading.observed_price_change": "値下げ",
     "web.reading.desk.empty_uncollected": "このチャンネルにはまだ収集された内容がありません。",
     "web.reading.desk.empty_window": "収集済みの内容は現在の注目期間外です。",
     "web.reading.desk.empty_unranked": "最近の内容にはまだ完了した評価がありません。",
@@ -907,13 +794,11 @@ _JA = {
     "web.archive.channel_all": "すべて",
     "web.archive.channel_label": "チャンネル",
     "web.archive.clear_filters": "クリア",
-    "web.archive.empty_body": "キーワード、日付範囲、既読状態を調整してみてください。",
     "web.archive.empty_heading": "該当するコンテンツがありません",
     "web.archive.eyebrow": "長期記憶",
     "web.archive.filters_aria": "アーカイブの絞り込み",
     "web.archive.from_label": "開始日",
     "web.archive.heading": "アーカイブ",
-    "web.archive.lede": "チャンネル、日付、既読状態で過去のコンテンツを検索できます。",
     "web.archive.newer": "← 新しい",
     "web.archive.older": "古い →",
     "web.archive.page_label": "{page} ページ目",
@@ -940,11 +825,7 @@ _JA = {
     "web.channel.criteria_aria": "チャンネルの一致条件",
     "web.channel.criteria_edit": "条件を編集",
     "web.channel.criteria_show_hidden": "しきい値未満の{count}件を表示",
-    "web.channel.criteria_summary": "収集した{total}件中{matched}件が一致",
-    "web.channel.criteria_threshold": "AIスコアのしきい値：{score}",
-    "web.channel.criteria_unranked": "{count}件がAI評価待ち",
     "web.channel.editorial_label": "編集",
-    "web.channel.empty_priority_body": "次回の取得とAIランキングの後、最も重要なコンテンツがここに表示されます。",
     "web.channel.empty_priority_heading": "ハイライトはまだありません",
     "web.channel.expand_read": {
         "one": "既読 {count} 件を表示",
@@ -961,8 +842,6 @@ _JA = {
     "web.channel.pagination_next": "次へ →",
     "web.channel.pagination_previous": "← 前へ",
     "web.channel.priority_heading": "ハイライト",
-    "web.channel.source_list_separator": "、",
-    "web.channel.sources_label": "ソース：{sources}",
     "web.channel.tracker_label": "トラッカー",
     "web.channel.unread_count": {
         "one": "新着 {count} 件",
@@ -978,10 +857,8 @@ _JA = {
     "web.dashboard.column_score": "スコア",
     "web.dashboard.column_source": "ソース",
     "web.dashboard.column_summary": "AI要約",
-    "web.dashboard.empty_channels_body": "関心のあるトピックを定義し、Reddit、Google ニュース、Hacker News などのソースを追加しましょう。",
     "web.dashboard.empty_channels_cta": "新規チャンネル",
     "web.dashboard.empty_channels_heading": "最初のチャンネルを作成しましょう",
-    "web.dashboard.empty_signals_body": "直近 {days} 日間のニュースはAIによるランキング後にここに表示されます。過去のコンテンツは検索とアーカイブで確認できます。",
     "web.dashboard.empty_signals_heading": "このビューに一致するシグナルはありません",
     "web.dashboard.heading": "注目",
     "web.dashboard.resize_column_aria": "左右の矢印キーで「{column}」列の幅を変更します。Homeキーでリセットします。",
@@ -989,8 +866,6 @@ _JA = {
     "web.dashboard.search_placeholder": "絞り込み…",
     "web.dashboard.selection_announcement": "{channel} を選択、AIスコア {score}、{summary}",
     "web.dashboard.shortcut_filter": "絞り込み",
-    "web.dashboard.shortcut_move": "移動",
-    "web.dashboard.shortcut_open": "開く",
     "web.dashboard.signals_title": "注目シグナル",
     "web.dashboard.state_read": "既読",
     "web.dashboard.state_unread": "未読",
@@ -1036,32 +911,14 @@ _JA = {
     "web.deep_read.button_start_aria": "ディープリード：{title}",
     "web.deep_read.eyebrow": "ディープリード",
     "web.deep_read.failed_announcement": "ディープリードのブリーフ生成に失敗しました。",
-    "web.deep_read.failure_extraction": (
-        "ページは取得できましたが、読み取れる記事本文がありませんでした。JavaScriptのみのページ、"
-        "有料記事、ボット対策などが原因です。LLMは呼び出されませんでした。"
-    ),
-    "web.deep_read.failure_extraction_google_news": (
-        "Googleニュースは配信元の記事本文ではなく、独自のラッパーページを返しました。"
-        "信頼できる本文がないため、LLMは呼び出されませんでした。"
-    ),
-    "web.deep_read.failure_fetch": (
-        "元記事を取得できませんでした。一時的に利用できないか、"
-        "自動アクセスをブロックしている可能性があります。本文がないため、LLMは呼び出されませんでした。"
-    ),
-    "web.deep_read.failure_fetch_http_error": (
-        "配信元が記事ではなくHTTPエラーを返しました。アクセス制限または一時的な障害の可能性があります。"
-        "LLMは呼び出されませんでした。"
-    ),
-    "web.deep_read.failure_fetch_not_found": (
-        "配信元がHTTP 404を返しました。記事が削除されたか、リンクが無効です。LLMは呼び出されませんでした。"
-    ),
-    "web.deep_read.failure_fetch_timeout": (
-        "配信元が20秒の安全制限内に応答を完了しませんでした。LLMは呼び出されませんでした。"
-    ),
+    "web.deep_read.failure_extraction": "ページは取得できましたが、読み取れる記事本文がありませんでした。",
+    "web.deep_read.failure_extraction_google_news": "Googleニュースは配信元の記事本文ではなく、独自のラッパーページを返しました。",
+    "web.deep_read.failure_fetch": "元記事を取得できませんでした。",
+    "web.deep_read.failure_fetch_http_error": "配信元が記事ではなくHTTPエラーを返しました。",
+    "web.deep_read.failure_fetch_not_found": "配信元がHTTP 404を返しました。",
+    "web.deep_read.failure_fetch_timeout": "配信元が20秒の安全制限内に応答を完了しませんでした。",
     "web.deep_read.failure_heading": "失敗した理由",
-    "web.deep_read.failure_llm": (
-        "記事本文は取得できましたが、有効なブリーフを生成できませんでした。不完全な結果は保存されていません。"
-    ),
+    "web.deep_read.failure_llm": "記事本文は取得できましたが、有効なブリーフを生成できませんでした。",
     "web.deep_read.failure_next_open_source": (
         "上の「元記事を読む」から直接確認してください。配信元の応答が変わった場合のみ、再試行で成功する可能性があります。"
     ),
@@ -1069,17 +926,9 @@ _JA = {
         "もう一度お試しください。繰り返し失敗する場合は、上の「元記事を読む」から確認してください。"
     ),
     "web.deep_read.failure_unavailable": "このアイテムでは現在ディープリードを利用できません。",
-    "web.deep_read.generated_at_label": "{time}に生成",
-    "web.deep_read.generated_language_label": "{language}で生成",
-    "web.deep_read.incomplete_warning": (
-        "このブリーフは不完全な元記事に基づいている可能性があります — "
-        "元記事が有料会員限定、切り詰められている、または一部取得できない場合があります。"
-    ),
+    "web.deep_read.incomplete_warning": "このブリーフは不完全な元記事に基づいている可能性があります。",
     "web.deep_read.no_important_figures": "この記事には注目すべき数値はありません。",
     "web.deep_read.owner_controls_aria": "ディープリードの管理操作",
-    "web.deep_read.pending_body": (
-        "しばらく時間がかかる場合があります。このページを離れても、ブリーフは保存されます。"
-    ),
     "web.deep_read.pending_heading": "ディープリードを生成しています…",
     "web.deep_read.pending_live_region": "ディープリードを生成しています。",
     "web.deep_read.ready_announcement": "ディープリードのブリーフが準備できました。",
@@ -1091,10 +940,7 @@ _JA = {
     "web.deep_read.source_label": "ソース：{source}",
     "web.deep_read.source_link": "元記事を読む",
     "web.deep_read.source_link_aria": "元記事を読む（新しいウィンドウで開きます）",
-    "web.deep_read.stored_source_warning": (
-        "このブリーフはRedditの公開フィードに保存された投稿本文を使用しています。"
-        "コメント、後からの編集、リンク先の内容、長い投稿の一部は含まれていない可能性があります。"
-    ),
+    "web.deep_read.stored_source_warning": "このブリーフはRedditの公開フィードに保存された投稿本文を使用しています。",
     "web.engagement.hackernews": "{score}ポイント · {comments}件のコメント",
     "web.engagement.reddit": "{score}件の高評価 · {comments}件のコメント",
     "web.engagement.shopify_discount": "{percent}%オフ",
@@ -1136,8 +982,6 @@ _JA = {
     "web.monitor.all_vendors": "すべてのブランド",
     "web.monitor.available_heading": "購入可能",
     "web.monitor.discount": "{percent}% オフ",
-    "web.monitor.empty_body": "次回の取得後、新しい一致商品がここに表示されます。",
-    "web.monitor.empty_filtered_body": "フィルターを解除または変更してください。",
     "web.monitor.empty_filtered_heading": "条件に一致する商品がありません",
     "web.monitor.empty_heading": "購入可能な商品はまだありません",
     "web.monitor.gender_kids": "キッズ",
@@ -1170,7 +1014,6 @@ _JA = {
     "web.monitor.status_available": "購入可能",
     "web.monitor.status_out_of_stock": "在庫切れ",
     "web.monitor.status_removed": "掲載終了",
-    "web.monitor.unavailable_body": "在庫切れや掲載終了の商品はここに残ります。",
     "web.monitor.unavailable_heading": "在庫切れと履歴",
     "web.monitor.vendor_label": "ブランド",
     "web.pagination.next": "次へ",
@@ -1178,7 +1021,7 @@ _JA = {
     "web.pagination.previous": "前へ",
     "web.reading.best_comment": "注目のコメント",
     "web.reading.brief.count": {"one": "{number} 件", "other": "{number} 件"},
-    "web.reading.brief.not_started": "まだディープリードはありません。開始すると原文全体を読み、結論、主な発見、重要な数値をここにまとめます。",
+    "web.reading.brief.not_started": "まだディープリードはありません。",
     "web.reading.brief.state_failed": "失敗",
     "web.reading.brief.state_not_started": "未作成",
     "web.reading.brief.state_pending": "作成中",
@@ -1210,9 +1053,6 @@ _JA = {
     "web.reading.desk.unread": {"one": "未読 {number}", "other": "未読 {number}"},
     "web.reading.desk.watched": {"one": "ウォッチ中 {number} 件", "other": "ウォッチ中 {number} 件"},
     "web.reading.filters_aria": "絞り込み条件",
-    "web.reading.kbd.read": "既読/未読",
-    "web.reading.kbd.relevance": "関連あり/関連なし",
-    "web.reading.kbd.watch": "ウォッチ",
     "web.reading.lanes.hide": "隠す",
     "web.reading.lanes.show": "表示",
     "web.reading.list.at_least": "{score} 点以上",
@@ -1225,15 +1065,12 @@ _JA = {
     "web.reading.meta.unread": {"one": "未読 {number}", "other": "未読 {number}"},
     "web.reading.meta.window": {"one": "直近24時間", "other": "直近 {count} 日"},
     "web.reading.history_scope": "保存済みの全履歴",
-    "web.reading.news_time_help": "公開日時を使用し、日時がない場合は初回取得日時を使用します。検索とアーカイブには過去の内容も含まれます。",
-    "web.reading.channel.empty_window": "現在の表示期間内にニュースはありません。",
     "web.reading.pager_aria": "{name}のページ",
     "web.reading.past_end": "このページにはもう項目がありません。",
     "web.reading.per_page.aria": "1 ページの件数",
     "web.reading.per_page.label": "表示件数",
     "web.reading.read_batch.done": {"one": "{number} 件を既読にしました。", "other": "{number} 件を既読にしました。"},
     "web.reading.read_batch.undo": "元に戻す",
-    "web.reading.read_batch.window": "10 分以内なら元に戻せます。",
     "web.reading.reason_save": "メモを保存",
     "web.reading.results": {"one": "{number} 件の結果", "other": "{number} 件の結果"},
     "web.reading.search_placeholder": "タイトルと要約を検索",
@@ -1247,11 +1084,9 @@ _JA = {
     "web.reading.view.gallery": "ギャラリー",
     "web.reading.view.list": "リスト",
     "web.reading.was_price": "元の価格",
-    "web.search.empty_body": "より広い検索語を試すか、フィルターを外してください。",
     "web.search.empty_heading": "一致する項目がありません",
     "web.search.eyebrow": "すべてのワークフロー",
     "web.search.heading": "検索",
-    "web.search.lede": "ニュース、監視商品、追跡リストをまとめて検索します。",
     "web.search.result_count_label": "結果",
     "web.search.submit": "検索",
     "web.tracker.all_categories": "すべてのカテゴリ",
@@ -1265,9 +1100,7 @@ _JA = {
     "web.tracker.deadline_filter_label": "期限",
     "web.tracker.deadline_filter_none": "期限なし",
     "web.tracker.deadline_filter_week": "7日以内",
-    "web.tracker.empty_body": "次回の取得とAI順位付け後に新しい一致項目が表示されます。",
     "web.tracker.empty_heading": "進行中の追跡項目はありません",
-    "web.tracker.ending_body": "現在の締切前に確認してください。",
     "web.tracker.ending_heading": "24時間以内に終了",
     "web.tracker.ending_kicker": "まもなく終了",
     "web.tracker.ends_in_days": {
@@ -1289,7 +1122,6 @@ _JA = {
     "web.tracker.filter_status_label": "状態",
     "web.tracker.filter_status_upcoming": "後日終了・期限未定",
     "web.tracker.filter_status_watched": "ウォッチ中",
-    "web.tracker.history_body": "終了または無効になった項目を参照用に保持します。",
     "web.tracker.history_heading": "永続履歴",
     "web.tracker.match_score": "一致度 {score}",
     "web.tracker.maximum_price_label": "最高価格",
@@ -1300,12 +1132,10 @@ _JA = {
     "web.tracker.source_label": "ソース",
     "web.tracker.status_active": "進行中",
     "web.tracker.status_closed": "終了",
-    "web.tracker.upcoming_body": "24時間より後に終了するか、締切が未提供の進行中の項目です。",
     "web.tracker.upcoming_heading": "後日終了または期限なし",
     "web.tracker.watch": "ウォッチ",
     "web.tracker.watch_added_feedback": "ウォッチリストに追加しました",
     "web.tracker.watch_removed_feedback": "ウォッチリストから削除しました",
-    "web.tracker.watched_body": "選んだ項目には締切リマインダーが別途送信されます。",
     "web.tracker.watched_heading": "ウォッチ中",
     "web.tracker.watched_kicker": "個人リマインダー",
     "web.tracker.watching": "ウォッチ中",
@@ -1315,16 +1145,9 @@ _KO = {
     "web.archive.invalid_date": "지원되는 달력 범위 안의 올바른 날짜를 입력하세요.",
     "web.archive.reversed_dates": "시작일은 종료일보다 늦을 수 없습니다.",
     "web.reading.more_filters": "추가 필터",
-    "web.reading.catalog_controls": "필터 및 세부 정보",
-    "web.reading.channel_details": "채널 정보",
     "web.reading.applied_filters": "{count}개 적용됨",
-    "web.reading.score_explanation": "관련도 점수 안내",
-    "web.reading.score_help": "점수는 채널 규칙과의 관련도를 나타냅니다. 할인율이나 사실, 가격, 재고의 확인 여부를 뜻하지 않습니다.",
-    "web.reading.search_empty": "현재 검색과 필터에 맞는 내용이 없습니다. 필터를 바꾸거나 검색을 지우세요.",
-    "web.reading.search_scope": "채널 점수 기준 미만의 내용도 포함합니다.",
     "web.reading.merchant_reference": "판매자 기준 가격:",
-    "web.reading.reference_baseline": "판매자 기준 가격 대비",
-    "web.reading.observed_price_change": "수집 기록에서 확인된 가격 인하",
+    "web.reading.observed_price_change": "가격 인하",
     "web.reading.desk.empty_uncollected": "이 채널에는 아직 수집된 내용이 없습니다.",
     "web.reading.desk.empty_window": "수집된 내용은 현재 추천 기간 밖에 있습니다.",
     "web.reading.desk.empty_unranked": "최근 내용에는 아직 완료된 평가가 없습니다.",
@@ -1344,13 +1167,11 @@ _KO = {
     "web.archive.channel_all": "전체",
     "web.archive.channel_label": "채널",
     "web.archive.clear_filters": "지우기",
-    "web.archive.empty_body": "키워드, 날짜 범위 또는 읽음 상태를 조정해 보세요.",
     "web.archive.empty_heading": "일치하는 콘텐츠가 없습니다",
     "web.archive.eyebrow": "장기 기억",
     "web.archive.filters_aria": "아카이브 필터",
     "web.archive.from_label": "시작일",
     "web.archive.heading": "아카이브",
-    "web.archive.lede": "채널, 날짜, 읽음 상태로 이전 콘텐츠를 찾아보세요.",
     "web.archive.newer": "← 최신",
     "web.archive.older": "이전 →",
     "web.archive.page_label": "{page} 페이지",
@@ -1377,11 +1198,7 @@ _KO = {
     "web.channel.criteria_aria": "채널 일치 기준",
     "web.channel.criteria_edit": "기준 편집",
     "web.channel.criteria_show_hidden": "기준 미만 {count}개 표시",
-    "web.channel.criteria_summary": "수집한 {total}개 중 {matched}개 일치",
-    "web.channel.criteria_threshold": "AI 점수 기준: {score}",
-    "web.channel.criteria_unranked": "{count}개가 AI 평가 대기 중",
     "web.channel.editorial_label": "에디토리얼",
-    "web.channel.empty_priority_body": "다음 수집과 AI 순위 산정 후 가장 중요한 콘텐츠가 여기에 표시됩니다.",
     "web.channel.empty_priority_heading": "아직 주요 항목이 없습니다",
     "web.channel.expand_read": {
         "one": "읽은 항목 {count}건 표시",
@@ -1398,8 +1215,6 @@ _KO = {
     "web.channel.pagination_next": "다음 →",
     "web.channel.pagination_previous": "← 이전",
     "web.channel.priority_heading": "주요 항목",
-    "web.channel.source_list_separator": ", ",
-    "web.channel.sources_label": "소스: {sources}",
     "web.channel.tracker_label": "트래커",
     "web.channel.unread_count": {
         "one": "새 소식 {count}건",
@@ -1415,10 +1230,8 @@ _KO = {
     "web.dashboard.column_score": "점수",
     "web.dashboard.column_source": "소스",
     "web.dashboard.column_summary": "AI 요약",
-    "web.dashboard.empty_channels_body": "관심 있는 주제를 정의한 다음 Reddit, Google 뉴스, Hacker News 같은 소스를 추가하세요.",
     "web.dashboard.empty_channels_cta": "새 채널",
     "web.dashboard.empty_channels_heading": "첫 번째 채널을 만들어 보세요",
-    "web.dashboard.empty_signals_body": "최근 연속 {days}일 이내의 뉴스는 AI 순위 산정 후 여기에 표시됩니다. 이전 콘텐츠는 검색과 아카이브에서 볼 수 있습니다.",
     "web.dashboard.empty_signals_heading": "이 보기에 맞는 신호가 없습니다",
     "web.dashboard.heading": "주요 소식",
     "web.dashboard.resize_column_aria": "왼쪽 및 오른쪽 화살표 키로 {column} 열 너비를 조정합니다. Home 키로 초기화합니다.",
@@ -1426,8 +1239,6 @@ _KO = {
     "web.dashboard.search_placeholder": "필터…",
     "web.dashboard.selection_announcement": "{channel} 선택됨, AI 점수 {score}, {summary}",
     "web.dashboard.shortcut_filter": "필터",
-    "web.dashboard.shortcut_move": "이동",
-    "web.dashboard.shortcut_open": "열기",
     "web.dashboard.signals_title": "주요 신호",
     "web.dashboard.state_read": "읽음",
     "web.dashboard.state_unread": "안읽음",
@@ -1473,33 +1284,14 @@ _KO = {
     "web.deep_read.button_start_aria": "딥 리드: {title}",
     "web.deep_read.eyebrow": "딥 리드",
     "web.deep_read.failed_announcement": "딥 리드 브리프 생성에 실패했습니다.",
-    "web.deep_read.failure_extraction": (
-        "페이지는 내려받았지만 읽을 수 있는 기사 본문이 없었습니다. JavaScript 전용 페이지, 유료 장벽, "
-        "봇 차단이 원인일 수 있습니다. LLM은 호출되지 않았습니다."
-    ),
-    "web.deep_read.failure_extraction_google_news": (
-        "Google 뉴스가 게시자의 기사 본문 대신 자체 래퍼 페이지를 반환했습니다. 신뢰할 수 있는 본문이 없어 "
-        "LLM은 호출되지 않았습니다."
-    ),
-    "web.deep_read.failure_fetch": (
-        "원문을 가져올 수 없습니다. 일시적으로 사용할 수 없거나 "
-        "자동 접근을 차단하고 있을 수 있습니다. 원문이 없어 LLM은 호출되지 않았습니다."
-    ),
-    "web.deep_read.failure_fetch_http_error": (
-        "게시자가 기사 대신 HTTP 오류를 반환했습니다. 접근이 차단되었거나 일시적으로 사용할 수 없을 수 있습니다. "
-        "LLM은 호출되지 않았습니다."
-    ),
-    "web.deep_read.failure_fetch_not_found": (
-        "게시자가 HTTP 404를 반환했습니다. 기사가 삭제되었거나 링크가 더 이상 유효하지 않습니다. "
-        "LLM은 호출되지 않았습니다."
-    ),
-    "web.deep_read.failure_fetch_timeout": (
-        "소스가 20초 안전 제한 안에 응답을 완료하지 못했습니다. LLM은 호출되지 않았습니다."
-    ),
+    "web.deep_read.failure_extraction": "페이지는 내려받았지만 읽을 수 있는 기사 본문이 없었습니다.",
+    "web.deep_read.failure_extraction_google_news": "Google 뉴스가 게시자의 기사 본문 대신 자체 래퍼 페이지를 반환했습니다.",
+    "web.deep_read.failure_fetch": "원문을 가져올 수 없습니다.",
+    "web.deep_read.failure_fetch_http_error": "게시자가 기사 대신 HTTP 오류를 반환했습니다.",
+    "web.deep_read.failure_fetch_not_found": "게시자가 HTTP 404를 반환했습니다.",
+    "web.deep_read.failure_fetch_timeout": "소스가 20초 안전 제한 안에 응답을 완료하지 못했습니다.",
     "web.deep_read.failure_heading": "실패한 이유",
-    "web.deep_read.failure_llm": (
-        "기사 본문은 가져왔지만 유효한 브리프를 생성하지 못했습니다. 불완전한 결과는 저장하지 않았습니다."
-    ),
+    "web.deep_read.failure_llm": "기사 본문은 가져왔지만 유효한 브리프를 생성하지 못했습니다.",
     "web.deep_read.failure_next_open_source": (
         "위의 원문 링크에서 직접 읽어 보세요. 소스가 제공하는 내용이 바뀐 경우에만 재시도가 도움이 됩니다."
     ),
@@ -1507,15 +1299,9 @@ _KO = {
         "다시 시도해 주세요. 계속 실패하면 위의 원문 링크를 여세요."
     ),
     "web.deep_read.failure_unavailable": "이 항목은 현재 딥 리드를 사용할 수 없습니다.",
-    "web.deep_read.generated_at_label": "{time} 생성됨",
-    "web.deep_read.generated_language_label": "{language}(으)로 생성됨",
-    "web.deep_read.incomplete_warning": (
-        "이 브리프는 불완전한 원문 콘텐츠를 기반으로 했을 수 있습니다 — 원문이 유료 "
-        "구독 전용이거나, 잘렸거나, 일부를 가져오지 못했을 수 있습니다."
-    ),
+    "web.deep_read.incomplete_warning": "이 브리프는 불완전한 원문 콘텐츠를 기반으로 했을 수 있습니다.",
     "web.deep_read.no_important_figures": "이 기사에는 주목할 만한 수치가 없습니다.",
     "web.deep_read.owner_controls_aria": "딥 리드 소유자 제어",
-    "web.deep_read.pending_body": "잠시 시간이 걸릴 수 있습니다. 이 페이지를 벗어나도 브리프는 저장됩니다.",
     "web.deep_read.pending_heading": "딥 리드를 생성하는 중…",
     "web.deep_read.pending_live_region": "딥 리드를 생성하는 중입니다.",
     "web.deep_read.ready_announcement": "딥 리드 브리프가 준비되었습니다.",
@@ -1527,10 +1313,7 @@ _KO = {
     "web.deep_read.source_label": "소스: {source}",
     "web.deep_read.source_link": "원문 읽기",
     "web.deep_read.source_link_aria": "원문 읽기 (새 창에서 열림)",
-    "web.deep_read.stored_source_warning": (
-        "이 브리프는 Reddit 공개 피드에 저장된 게시글 본문을 사용합니다. 댓글, 이후 수정, "
-        "링크된 콘텐츠, 긴 게시글의 일부는 포함되지 않을 수 있습니다."
-    ),
+    "web.deep_read.stored_source_warning": "이 브리프는 Reddit 공개 피드에 저장된 게시글 본문을 사용합니다.",
     "web.engagement.hackernews": "{score}점 · 댓글 {comments}",
     "web.engagement.reddit": "추천 {score} · 댓글 {comments}",
     "web.engagement.shopify_discount": "{percent}% 할인",
@@ -1572,8 +1355,6 @@ _KO = {
     "web.monitor.all_vendors": "모든 브랜드",
     "web.monitor.available_heading": "현재 구매 가능",
     "web.monitor.discount": "{percent}% 할인",
-    "web.monitor.empty_body": "다음 수집 후 새 일치 상품이 여기에 표시됩니다.",
-    "web.monitor.empty_filtered_body": "필터를 지우거나 조정해 더 많은 상품을 확인하세요.",
     "web.monitor.empty_filtered_heading": "필터와 일치하는 상품이 없습니다",
     "web.monitor.empty_heading": "구매 가능한 상품이 없습니다",
     "web.monitor.gender_kids": "아동",
@@ -1606,7 +1387,6 @@ _KO = {
     "web.monitor.status_available": "구매 가능",
     "web.monitor.status_out_of_stock": "품절",
     "web.monitor.status_removed": "삭제됨",
-    "web.monitor.unavailable_body": "품절되거나 삭제된 상품은 여기에 남습니다.",
     "web.monitor.unavailable_heading": "구매 불가 기록",
     "web.monitor.vendor_label": "브랜드",
     "web.pagination.next": "다음",
@@ -1614,7 +1394,7 @@ _KO = {
     "web.pagination.previous": "이전",
     "web.reading.best_comment": "인기 댓글",
     "web.reading.brief.count": {"one": "{number}개", "other": "{number}개"},
-    "web.reading.brief.not_started": "아직 딥 리드가 없습니다. 시작하면 원문 전체를 읽고 결론, 주요 발견, 주요 수치를 여기에 정리합니다.",
+    "web.reading.brief.not_started": "아직 딥 리드가 없습니다.",
     "web.reading.brief.state_failed": "실패",
     "web.reading.brief.state_not_started": "시작 전",
     "web.reading.brief.state_pending": "작성 중",
@@ -1646,9 +1426,6 @@ _KO = {
     "web.reading.desk.unread": {"one": "안읽음 {number}", "other": "안읽음 {number}"},
     "web.reading.desk.watched": {"one": "관심 {number}개", "other": "관심 {number}개"},
     "web.reading.filters_aria": "필터",
-    "web.reading.kbd.read": "읽음/안읽음",
-    "web.reading.kbd.relevance": "관련 있음/관련 없음",
-    "web.reading.kbd.watch": "관심 등록",
     "web.reading.lanes.hide": "숨기기",
     "web.reading.lanes.show": "표시",
     "web.reading.list.at_least": "{score}점 이상",
@@ -1661,15 +1438,12 @@ _KO = {
     "web.reading.meta.unread": {"one": "안읽음 {number}", "other": "안읽음 {number}"},
     "web.reading.meta.window": {"one": "최근 24시간", "other": "최근 {count}일"},
     "web.reading.history_scope": "저장된 전체 기록",
-    "web.reading.news_time_help": "게시 시간을 사용하며 날짜가 없으면 최초 수집 시간을 사용합니다. 검색과 아카이브에는 이전 콘텐츠도 포함됩니다.",
-    "web.reading.channel.empty_window": "현재 표시 기간에 해당하는 뉴스가 없습니다.",
     "web.reading.pager_aria": "{name} 페이지",
     "web.reading.past_end": "이 페이지에는 더 이상 항목이 없습니다.",
     "web.reading.per_page.aria": "페이지당 개수",
     "web.reading.per_page.label": "페이지당",
     "web.reading.read_batch.done": {"one": "{number}건을 읽음으로 표시했습니다.", "other": "{number}건을 읽음으로 표시했습니다."},
     "web.reading.read_batch.undo": "되돌리기",
-    "web.reading.read_batch.window": "10분 안에 되돌릴 수 있습니다.",
     "web.reading.reason_save": "메모 저장",
     "web.reading.results": {"one": "결과 {number}건", "other": "결과 {number}건"},
     "web.reading.search_placeholder": "제목과 요약 검색",
@@ -1683,11 +1457,9 @@ _KO = {
     "web.reading.view.gallery": "갤러리",
     "web.reading.view.list": "목록",
     "web.reading.was_price": "원래 가격",
-    "web.search.empty_body": "검색어를 넓히거나 필터를 제거해 보세요.",
     "web.search.empty_heading": "일치하는 항목이 없습니다",
     "web.search.eyebrow": "모든 워크플로",
     "web.search.heading": "검색",
-    "web.search.lede": "뉴스, 모니터 상품, 트래커 목록을 함께 검색합니다.",
     "web.search.result_count_label": "결과",
     "web.search.submit": "검색",
     "web.tracker.all_categories": "모든 카테고리",
@@ -1701,9 +1473,7 @@ _KO = {
     "web.tracker.deadline_filter_label": "마감",
     "web.tracker.deadline_filter_none": "마감 없음",
     "web.tracker.deadline_filter_week": "7일 이내",
-    "web.tracker.empty_body": "다음 수집과 AI 순위 지정 후 새 일치 항목이 표시됩니다.",
     "web.tracker.empty_heading": "진행 중인 추적 항목이 없습니다",
-    "web.tracker.ending_body": "현재 마감 시각 전에 확인하세요.",
     "web.tracker.ending_heading": "24시간 이내 마감",
     "web.tracker.ending_kicker": "곧 마감",
     "web.tracker.ends_in_days": {
@@ -1725,7 +1495,6 @@ _KO = {
     "web.tracker.filter_status_label": "상태",
     "web.tracker.filter_status_upcoming": "나중 마감 또는 기한 미정",
     "web.tracker.filter_status_watched": "관심 목록",
-    "web.tracker.history_body": "종료되거나 비활성화된 항목을 참고용으로 보관합니다.",
     "web.tracker.history_heading": "영구 기록",
     "web.tracker.match_score": "일치도 {score}",
     "web.tracker.maximum_price_label": "최대 가격",
@@ -1736,12 +1505,10 @@ _KO = {
     "web.tracker.source_label": "소스",
     "web.tracker.status_active": "진행 중",
     "web.tracker.status_closed": "종료",
-    "web.tracker.upcoming_body": "24시간 이후에 마감되거나 마감 시간이 제공되지 않은 진행 중 항목입니다.",
     "web.tracker.upcoming_heading": "나중에 마감되거나 기한이 없는 항목",
     "web.tracker.watch": "관심 등록",
     "web.tracker.watch_added_feedback": "관심 목록에 추가했습니다",
     "web.tracker.watch_removed_feedback": "관심 목록에서 삭제했습니다",
-    "web.tracker.watched_body": "선택한 항목에는 마감 알림이 별도로 전송됩니다.",
     "web.tracker.watched_heading": "관심 등록",
     "web.tracker.watched_kicker": "개인 알림",
     "web.tracker.watching": "관심 등록됨",
@@ -1751,16 +1518,9 @@ _ES = {
     "web.archive.invalid_date": "Introduce fechas válidas dentro del calendario admitido.",
     "web.archive.reversed_dates": "La fecha inicial no puede ser posterior a la final.",
     "web.reading.more_filters": "Más filtros",
-    "web.reading.catalog_controls": "Filtros y detalles",
-    "web.reading.channel_details": "Detalles del canal",
     "web.reading.applied_filters": "{count} aplicados",
-    "web.reading.score_explanation": "Cómo funciona la relevancia",
-    "web.reading.score_help": "La puntuación mide la relevancia para las reglas del canal, no el descuento ni la verificación de hechos, precios o disponibilidad.",
-    "web.reading.search_empty": "No hay contenido que coincida con esta búsqueda y los filtros actuales. Ajusta los filtros o borra la búsqueda.",
-    "web.reading.search_scope": "Incluye contenido por debajo del umbral de puntuación del canal.",
     "web.reading.merchant_reference": "Referencia del comercio:",
-    "web.reading.reference_baseline": "frente a la referencia del comercio",
-    "web.reading.observed_price_change": "Bajada de precio observada",
+    "web.reading.observed_price_change": "Bajada de precio",
     "web.reading.desk.empty_uncollected": "Este canal todavía no tiene contenido recopilado.",
     "web.reading.desk.empty_window": "El contenido recopilado queda fuera del período destacado actual.",
     "web.reading.desk.empty_unranked": "El contenido reciente aún no tiene una evaluación completada.",
@@ -1780,13 +1540,11 @@ _ES = {
     "web.archive.channel_all": "Todos",
     "web.archive.channel_label": "Canal",
     "web.archive.clear_filters": "Borrar",
-    "web.archive.empty_body": "Prueba a ajustar la palabra clave, el rango de fechas o el estado de lectura.",
     "web.archive.empty_heading": "No hay contenido coincidente",
     "web.archive.eyebrow": "Memoria a largo plazo",
     "web.archive.filters_aria": "Filtros del archivo",
     "web.archive.from_label": "Fecha de inicio",
     "web.archive.heading": "Archivo",
-    "web.archive.lede": "Busca contenido anterior por canal, fecha y estado de lectura.",
     "web.archive.newer": "← Más reciente",
     "web.archive.older": "Más antiguo →",
     "web.archive.page_label": "Página {page}",
@@ -1813,11 +1571,7 @@ _ES = {
     "web.channel.criteria_aria": "Criterios de coincidencia del canal",
     "web.channel.criteria_edit": "Editar criterios",
     "web.channel.criteria_show_hidden": "Mostrar {count} bajo el umbral",
-    "web.channel.criteria_summary": "{matched} de {total} elementos recopilados coinciden",
-    "web.channel.criteria_threshold": "Umbral de IA: {score}",
-    "web.channel.criteria_unranked": "{count} pendientes de clasificación por IA",
     "web.channel.editorial_label": "Editorial",
-    "web.channel.empty_priority_body": "El contenido más importante aparecerá aquí tras la próxima obtención y clasificación de la IA.",
     "web.channel.empty_priority_heading": "Aún no hay destacados",
     "web.channel.expand_read": {
         "one": "Mostrar {count} elemento leído",
@@ -1834,8 +1588,6 @@ _ES = {
     "web.channel.pagination_next": "Siguiente →",
     "web.channel.pagination_previous": "← Anterior",
     "web.channel.priority_heading": "Destacados",
-    "web.channel.source_list_separator": ", ",
-    "web.channel.sources_label": "Fuentes: {sources}",
     "web.channel.tracker_label": "Seguimiento",
     "web.channel.unread_count": {
         "one": "{count} elemento nuevo",
@@ -1851,10 +1603,8 @@ _ES = {
     "web.dashboard.column_score": "Puntuación",
     "web.dashboard.column_source": "Fuente",
     "web.dashboard.column_summary": "Resumen de IA",
-    "web.dashboard.empty_channels_body": "Define un tema que te interese y luego añade fuentes como Reddit, Google News o Hacker News.",
     "web.dashboard.empty_channels_cta": "Nuevo canal",
     "web.dashboard.empty_channels_heading": "Empieza con tu primer canal",
-    "web.dashboard.empty_signals_body": "Las noticias de los últimos {days} días aparecerán aquí tras la clasificación de la IA. El contenido anterior sigue disponible en la búsqueda y el archivo.",
     "web.dashboard.empty_signals_heading": "No hay señales que coincidan con esta vista",
     "web.dashboard.heading": "Destacados",
     "web.dashboard.resize_column_aria": "Ajusta el ancho de la columna {column} con las flechas izquierda y derecha. Pulsa Inicio para restablecerlo.",
@@ -1862,8 +1612,6 @@ _ES = {
     "web.dashboard.search_placeholder": "Filtrar…",
     "web.dashboard.selection_announcement": "Seleccionado {channel}, puntuación de IA {score}, {summary}",
     "web.dashboard.shortcut_filter": "filtrar",
-    "web.dashboard.shortcut_move": "mover",
-    "web.dashboard.shortcut_open": "abrir",
     "web.dashboard.signals_title": "Señales destacadas",
     "web.dashboard.state_read": "Leído",
     "web.dashboard.state_unread": "Sin leer",
@@ -1910,34 +1658,24 @@ _ES = {
     "web.deep_read.eyebrow": "Lectura profunda",
     "web.deep_read.failed_announcement": "Error al generar el resumen de lectura profunda.",
     "web.deep_read.failure_extraction": (
-        "La página se descargó, pero no expuso texto legible del artículo. Esto puede ocurrir "
-        "con páginas que requieren JavaScript, muros de pago o protección anti-bots. "
-        "No se llamó al LLM."
+        "La página se descargó, pero no expuso texto legible del artículo."
     ),
     "web.deep_read.failure_extraction_google_news": (
-        "Google News devolvió su propia página contenedora en lugar del texto del editor. "
-        "No había contenido fiable que resumir, por lo que no se llamó al LLM."
+        "Google News devolvió su propia página contenedora en lugar del texto del editor."
     ),
-    "web.deep_read.failure_fetch": (
-        "No se pudo obtener el artículo original. Puede estar temporalmente no disponible "
-        "o bloquear el acceso automatizado. No se llamó al LLM porque no había texto fuente."
-    ),
+    "web.deep_read.failure_fetch": "No se pudo obtener el artículo original.",
     "web.deep_read.failure_fetch_http_error": (
-        "El editor devolvió un error HTTP en lugar del artículo. El acceso puede estar bloqueado "
-        "o la fuente puede no estar disponible temporalmente. No se llamó al LLM."
+        "El editor devolvió un error HTTP en lugar del artículo."
     ),
     "web.deep_read.failure_fetch_not_found": (
-        "El editor devolvió HTTP 404: el artículo fue eliminado o el enlace ya no es válido. "
-        "No se llamó al LLM."
+        "El editor devolvió HTTP 404: el artículo fue eliminado o el enlace ya no es válido."
     ),
     "web.deep_read.failure_fetch_timeout": (
-        "La fuente no terminó de responder dentro del límite de seguridad de 20 segundos. "
-        "No se llamó al LLM."
+        "La fuente no terminó de responder dentro del límite de seguridad de 20 segundos."
     ),
     "web.deep_read.failure_heading": "Por qué falló",
     "web.deep_read.failure_llm": (
-        "Se obtuvo el texto del artículo, pero no se pudo generar un resumen válido. "
-        "No se guardó ningún resultado parcial."
+        "Se obtuvo el texto del artículo, pero no se pudo generar un resumen válido."
     ),
     "web.deep_read.failure_next_open_source": (
         "Abre la fuente original de arriba para leerla directamente. Reintentar solo ayudará "
@@ -1947,17 +1685,11 @@ _ES = {
         "Inténtalo de nuevo. Si sigue fallando, abre la fuente original de arriba."
     ),
     "web.deep_read.failure_unavailable": "La lectura profunda no está disponible para este elemento en este momento.",
-    "web.deep_read.generated_at_label": "Generado {time}",
-    "web.deep_read.generated_language_label": "Generado en {language}",
     "web.deep_read.incomplete_warning": (
-        "Este resumen puede basarse en contenido de origen incompleto — el artículo "
-        "original puede estar tras un muro de pago, truncado o parcialmente no disponible."
+        "Este resumen puede basarse en contenido de origen incompleto."
     ),
     "web.deep_read.no_important_figures": "Este artículo no tiene cifras destacables.",
     "web.deep_read.owner_controls_aria": "Controles de propietario de la lectura profunda",
-    "web.deep_read.pending_body": (
-        "Esto puede tardar un momento. Puedes salir de esta página: el resumen se guardará."
-    ),
     "web.deep_read.pending_heading": "Generando lectura profunda…",
     "web.deep_read.pending_live_region": "La lectura profunda se está generando.",
     "web.deep_read.ready_announcement": "El resumen de lectura profunda está listo.",
@@ -1970,9 +1702,7 @@ _ES = {
     "web.deep_read.source_link": "Leer la fuente original",
     "web.deep_read.source_link_aria": "Leer la fuente original (se abre en una ventana nueva)",
     "web.deep_read.stored_source_warning": (
-        "Este resumen usa el texto de la publicación guardado desde el feed público de "
-        "Reddit. Pueden faltar comentarios, ediciones posteriores, contenido enlazado y "
-        "parte de una publicación larga."
+        "Este resumen usa el texto de la publicación guardado desde el feed público de Reddit."
     ),
     "web.engagement.hackernews": "{score} puntos · {comments} comentarios",
     "web.engagement.reddit": "{score} votos a favor · {comments} comentarios",
@@ -2015,8 +1745,6 @@ _ES = {
     "web.monitor.all_vendors": "Todas las marcas",
     "web.monitor.available_heading": "Disponible ahora",
     "web.monitor.discount": "{percent}% de descuento",
-    "web.monitor.empty_body": "Los nuevos productos coincidentes aparecerán tras la próxima obtención.",
-    "web.monitor.empty_filtered_body": "Borra o ajusta los filtros para ver más productos.",
     "web.monitor.empty_filtered_heading": "Ningún producto coincide con estos filtros",
     "web.monitor.empty_heading": "Aún no hay productos disponibles",
     "web.monitor.gender_kids": "Infantil",
@@ -2049,7 +1777,6 @@ _ES = {
     "web.monitor.status_available": "Disponible",
     "web.monitor.status_out_of_stock": "Agotado",
     "web.monitor.status_removed": "Retirado",
-    "web.monitor.unavailable_body": "Los productos agotados o retirados permanecen aquí.",
     "web.monitor.unavailable_heading": "Historial no disponible",
     "web.monitor.vendor_label": "Marca",
     "web.pagination.next": "Siguiente",
@@ -2057,7 +1784,7 @@ _ES = {
     "web.pagination.previous": "Anterior",
     "web.reading.best_comment": "Comentario destacado",
     "web.reading.brief.count": {"one": "{number} elemento", "other": "{number} elementos"},
-    "web.reading.brief.not_started": "Todavía no hay lectura profunda. Al iniciarla, Beehive lee el artículo completo y resume aquí la conclusión, los hallazgos clave y las cifras importantes.",
+    "web.reading.brief.not_started": "Todavía no hay lectura profunda.",
     "web.reading.brief.state_failed": "Falló",
     "web.reading.brief.state_not_started": "Sin empezar",
     "web.reading.brief.state_pending": "En preparación",
@@ -2089,9 +1816,6 @@ _ES = {
     "web.reading.desk.unread": {"one": "{number} sin leer", "other": "{number} sin leer"},
     "web.reading.desk.watched": {"one": "{number} en seguimiento", "other": "{number} en seguimiento"},
     "web.reading.filters_aria": "Filtros",
-    "web.reading.kbd.read": "leído / sin leer",
-    "web.reading.kbd.relevance": "relevante / no relevante",
-    "web.reading.kbd.watch": "seguir",
     "web.reading.lanes.hide": "Ocultar",
     "web.reading.lanes.show": "Mostrar",
     "web.reading.list.at_least": "{score} o más",
@@ -2104,15 +1828,12 @@ _ES = {
     "web.reading.meta.unread": {"one": "{number} sin leer", "other": "{number} sin leer"},
     "web.reading.meta.window": {"one": "Últimas 24 horas", "other": "Últimos {count} días"},
     "web.reading.history_scope": "Todo el historial guardado",
-    "web.reading.news_time_help": "Se usa la fecha de publicación o, si no existe, la primera obtención. La búsqueda y el archivo incluyen el historial guardado.",
-    "web.reading.channel.empty_window": "No hay noticias en el periodo actual.",
     "web.reading.pager_aria": "Páginas de {name}",
     "web.reading.past_end": "Ya no queda nada en esta página.",
     "web.reading.per_page.aria": "Filas por página",
     "web.reading.per_page.label": "Por página",
     "web.reading.read_batch.done": {"one": "Se marcó {number} noticia como leída.", "other": "Se marcaron {number} noticias como leídas."},
     "web.reading.read_batch.undo": "Deshacer",
-    "web.reading.read_batch.window": "Puedes deshacerlo durante 10 minutos.",
     "web.reading.reason_save": "Guardar nota",
     "web.reading.results": {"one": "{number} resultado", "other": "{number} resultados"},
     "web.reading.search_placeholder": "Buscar en títulos y resúmenes",
@@ -2126,11 +1847,9 @@ _ES = {
     "web.reading.view.gallery": "Galería",
     "web.reading.view.list": "Lista",
     "web.reading.was_price": "Antes",
-    "web.search.empty_body": "Prueba un término más amplio o elimina un filtro.",
     "web.search.empty_heading": "No hay elementos coincidentes",
     "web.search.eyebrow": "Todos los flujos",
     "web.search.heading": "Buscar",
-    "web.search.lede": "Busca noticias, productos monitorizados y anuncios rastreados a la vez.",
     "web.search.result_count_label": "Resultados",
     "web.search.submit": "Buscar",
     "web.tracker.all_categories": "Todas las categorías",
@@ -2144,9 +1863,7 @@ _ES = {
     "web.tracker.deadline_filter_label": "Fecha límite",
     "web.tracker.deadline_filter_none": "Sin fecha límite",
     "web.tracker.deadline_filter_week": "Próximos 7 días",
-    "web.tracker.empty_body": "Las nuevas coincidencias aparecerán tras la próxima obtención y clasificación de la IA.",
     "web.tracker.empty_heading": "No hay elementos activos en seguimiento",
-    "web.tracker.ending_body": "Revísalos antes de su cierre actual.",
     "web.tracker.ending_heading": "Termina en 24 horas",
     "web.tracker.ending_kicker": "Cierre próximo",
     "web.tracker.ends_in_days": {
@@ -2168,7 +1885,6 @@ _ES = {
     "web.tracker.filter_status_label": "Estado",
     "web.tracker.filter_status_upcoming": "Cierre posterior o sin fecha",
     "web.tracker.filter_status_watched": "En seguimiento",
-    "web.tracker.history_body": "Los anuncios cerrados e inactivos se conservan como referencia.",
     "web.tracker.history_heading": "Historial permanente",
     "web.tracker.match_score": "Coincidencia {score}",
     "web.tracker.maximum_price_label": "Precio máximo",
@@ -2179,12 +1895,10 @@ _ES = {
     "web.tracker.source_label": "Fuente",
     "web.tracker.status_active": "Activo",
     "web.tracker.status_closed": "Cerrado",
-    "web.tracker.upcoming_body": "Anuncios activos que terminan después de 24 horas o sin plazo indicado.",
     "web.tracker.upcoming_heading": "Cierre posterior o sin plazo",
     "web.tracker.watch": "Seguir",
     "web.tracker.watch_added_feedback": "Añadido a tu lista de seguimiento",
     "web.tracker.watch_removed_feedback": "Eliminado de tu lista de seguimiento",
-    "web.tracker.watched_body": "Elementos elegidos con recordatorios de cierre enviados por separado.",
     "web.tracker.watched_heading": "Seguidos",
     "web.tracker.watched_kicker": "Recordatorios personales",
     "web.tracker.watching": "Siguiendo",
@@ -2194,16 +1908,9 @@ _FR = {
     "web.archive.invalid_date": "Saisissez des dates valides dans le calendrier pris en charge.",
     "web.archive.reversed_dates": "La date de début ne doit pas dépasser la date de fin.",
     "web.reading.more_filters": "Autres filtres",
-    "web.reading.catalog_controls": "Filtres et détails",
-    "web.reading.channel_details": "Détails du canal",
     "web.reading.applied_filters": "{count} appliqués",
-    "web.reading.score_explanation": "Comprendre la pertinence",
-    "web.reading.score_help": "Le score mesure la pertinence selon les règles du canal, pas la remise ni la vérification des faits, des prix ou de la disponibilité.",
-    "web.reading.search_empty": "Aucun contenu ne correspond à cette recherche et aux filtres actuels. Modifiez les filtres ou effacez la recherche.",
-    "web.reading.search_scope": "Inclut le contenu sous le seuil de score du canal.",
     "web.reading.merchant_reference": "Référence du marchand :",
-    "web.reading.reference_baseline": "par rapport à la référence du marchand",
-    "web.reading.observed_price_change": "Baisse de prix observée",
+    "web.reading.observed_price_change": "Baisse de prix",
     "web.reading.desk.empty_uncollected": "Aucun contenu n'a encore été collecté pour ce canal.",
     "web.reading.desk.empty_window": "Le contenu collecté se situe hors de la période de sélection actuelle.",
     "web.reading.desk.empty_unranked": "Le contenu récent n'a pas encore d'évaluation terminée.",
@@ -2223,13 +1930,11 @@ _FR = {
     "web.archive.channel_all": "Tous",
     "web.archive.channel_label": "Canal",
     "web.archive.clear_filters": "Effacer",
-    "web.archive.empty_body": "Essayez d'ajuster le mot-clé, la période ou l'état de lecture.",
     "web.archive.empty_heading": "Aucun contenu correspondant",
     "web.archive.eyebrow": "Mémoire à long terme",
     "web.archive.filters_aria": "Filtres des archives",
     "web.archive.from_label": "Date de début",
     "web.archive.heading": "Archives",
-    "web.archive.lede": "Retrouvez le contenu passé par canal, date et état de lecture.",
     "web.archive.newer": "← Plus récent",
     "web.archive.older": "Plus ancien →",
     "web.archive.page_label": "Page {page}",
@@ -2256,11 +1961,7 @@ _FR = {
     "web.channel.criteria_aria": "Critères de correspondance du canal",
     "web.channel.criteria_edit": "Modifier les critères",
     "web.channel.criteria_show_hidden": "Afficher {count} sous le seuil",
-    "web.channel.criteria_summary": "{matched} éléments sur {total} correspondent",
-    "web.channel.criteria_threshold": "Seuil du score IA : {score}",
-    "web.channel.criteria_unranked": "{count} en attente de classement IA",
     "web.channel.editorial_label": "Éditorial",
-    "web.channel.empty_priority_body": "Le contenu le plus important apparaîtra ici après la prochaine récupération et le classement par l'IA.",
     "web.channel.empty_priority_heading": "Pas encore de contenu à la une",
     "web.channel.expand_read": {
         "one": "Afficher {count} élément lu",
@@ -2277,8 +1978,6 @@ _FR = {
     "web.channel.pagination_next": "Suivant →",
     "web.channel.pagination_previous": "← Précédent",
     "web.channel.priority_heading": "À la une",
-    "web.channel.source_list_separator": ", ",
-    "web.channel.sources_label": "Sources : {sources}",
     "web.channel.tracker_label": "Suivi",
     "web.channel.unread_count": {
         "one": "{count} nouvel élément",
@@ -2294,10 +1993,8 @@ _FR = {
     "web.dashboard.column_score": "Score",
     "web.dashboard.column_source": "Source",
     "web.dashboard.column_summary": "Résumé IA",
-    "web.dashboard.empty_channels_body": "Définissez un sujet qui vous intéresse, puis ajoutez des sources comme Reddit, Google Actualités ou Hacker News.",
     "web.dashboard.empty_channels_cta": "Nouveau canal",
     "web.dashboard.empty_channels_heading": "Commencez par votre premier canal",
-    "web.dashboard.empty_signals_body": "Les actualités des {days} derniers jours glissants apparaîtront ici après leur classement par l'IA. Le contenu plus ancien reste accessible dans la recherche et les archives.",
     "web.dashboard.empty_signals_heading": "Aucun signal ne correspond à cette vue",
     "web.dashboard.heading": "Sélection",
     "web.dashboard.resize_column_aria": "Redimensionnez la colonne {column} avec les flèches gauche et droite. Appuyez sur Début pour réinitialiser.",
@@ -2305,8 +2002,6 @@ _FR = {
     "web.dashboard.search_placeholder": "Filtrer…",
     "web.dashboard.selection_announcement": "Sélectionné {channel}, score IA {score}, {summary}",
     "web.dashboard.shortcut_filter": "filtrer",
-    "web.dashboard.shortcut_move": "déplacer",
-    "web.dashboard.shortcut_open": "ouvrir",
     "web.dashboard.signals_title": "Signaux sélectionnés",
     "web.dashboard.state_read": "Lu",
     "web.dashboard.state_unread": "Non lu",
@@ -2353,34 +2048,24 @@ _FR = {
     "web.deep_read.eyebrow": "Lecture approfondie",
     "web.deep_read.failed_announcement": "Échec de la génération de la synthèse de lecture approfondie.",
     "web.deep_read.failure_extraction": (
-        "La page a été téléchargée, mais aucun texte d'article lisible n'était disponible. "
-        "Cela arrive avec les pages JavaScript, les murs payants ou les protections anti-robots. "
-        "Le LLM n'a pas été appelé."
+        "La page a été téléchargée, mais aucun texte d'article lisible n'était disponible."
     ),
     "web.deep_read.failure_extraction_google_news": (
-        "Google Actualités a renvoyé sa propre page intermédiaire au lieu du texte de l'éditeur. "
-        "Aucun contenu fiable ne pouvait être résumé, donc le LLM n'a pas été appelé."
+        "Google Actualités a renvoyé sa propre page intermédiaire au lieu du texte de l'éditeur."
     ),
-    "web.deep_read.failure_fetch": (
-        "Impossible de récupérer l'article original. Il est peut-être temporairement "
-        "indisponible ou bloque l'accès automatisé. Le LLM n'a pas été appelé faute de texte source."
-    ),
+    "web.deep_read.failure_fetch": "Impossible de récupérer l'article original.",
     "web.deep_read.failure_fetch_http_error": (
-        "L'éditeur a renvoyé une erreur HTTP au lieu de l'article. L'accès est peut-être bloqué "
-        "ou la source temporairement indisponible. Le LLM n'a pas été appelé."
+        "L'éditeur a renvoyé une erreur HTTP au lieu de l'article."
     ),
     "web.deep_read.failure_fetch_not_found": (
-        "L'éditeur a renvoyé HTTP 404 : l'article a été supprimé ou le lien n'est plus valide. "
-        "Le LLM n'a pas été appelé."
+        "L'éditeur a renvoyé HTTP 404 : l'article a été supprimé ou le lien n'est plus valide."
     ),
     "web.deep_read.failure_fetch_timeout": (
-        "La source n'a pas fini de répondre dans la limite de sécurité de 20 secondes. "
-        "Le LLM n'a pas été appelé."
+        "La source n'a pas fini de répondre dans la limite de sécurité de 20 secondes."
     ),
     "web.deep_read.failure_heading": "Pourquoi cela a échoué",
     "web.deep_read.failure_llm": (
-        "Le texte de l'article a été récupéré, mais aucune synthèse valide n'a pu être générée. "
-        "Aucun résultat partiel n'a été enregistré."
+        "Le texte de l'article a été récupéré, mais aucune synthèse valide n'a pu être générée."
     ),
     "web.deep_read.failure_next_open_source": (
         "Ouvrez la source originale ci-dessus pour la lire directement. Réessayer ne sera utile "
@@ -2390,18 +2075,11 @@ _FR = {
         "Réessayez. Si l'échec persiste, ouvrez la source originale ci-dessus."
     ),
     "web.deep_read.failure_unavailable": "La lecture approfondie n'est pas disponible pour cet élément pour le moment.",
-    "web.deep_read.generated_at_label": "Généré {time}",
-    "web.deep_read.generated_language_label": "Généré en {language}",
     "web.deep_read.incomplete_warning": (
-        "Cette synthèse peut être basée sur un contenu source incomplet — l'article "
-        "original peut être derrière un mur payant, tronqué ou partiellement indisponible."
+        "Cette synthèse peut être basée sur un contenu source incomplet."
     ),
     "web.deep_read.no_important_figures": "Cet article ne contient aucun chiffre notable.",
     "web.deep_read.owner_controls_aria": "Contrôles du propriétaire pour la lecture approfondie",
-    "web.deep_read.pending_body": (
-        "Cela peut prendre un moment. Vous pouvez quitter cette page — la synthèse sera "
-        "enregistrée."
-    ),
     "web.deep_read.pending_heading": "Génération de la lecture approfondie…",
     "web.deep_read.pending_live_region": "La lecture approfondie est en cours de génération.",
     "web.deep_read.ready_announcement": "La synthèse de lecture approfondie est prête.",
@@ -2414,9 +2092,7 @@ _FR = {
     "web.deep_read.source_link": "Lire la source originale",
     "web.deep_read.source_link_aria": "Lire la source originale (s'ouvre dans une nouvelle fenêtre)",
     "web.deep_read.stored_source_warning": (
-        "Cette synthèse utilise le texte de la publication enregistré depuis le flux public "
-        "de Reddit. Les commentaires, modifications ultérieures, contenus liés et une partie "
-        "des longues publications peuvent manquer."
+        "Cette synthèse utilise le texte de la publication enregistré depuis le flux public de Reddit."
     ),
     "web.engagement.hackernews": "{score} points · {comments} commentaires",
     "web.engagement.reddit": "{score} votes positifs · {comments} commentaires",
@@ -2459,8 +2135,6 @@ _FR = {
     "web.monitor.all_vendors": "Toutes les marques",
     "web.monitor.available_heading": "Disponible maintenant",
     "web.monitor.discount": "-{percent}%",
-    "web.monitor.empty_body": "Les nouveaux produits correspondants apparaîtront après la prochaine récupération.",
-    "web.monitor.empty_filtered_body": "Effacez ou ajustez les filtres pour voir plus de produits.",
     "web.monitor.empty_filtered_heading": "Aucun produit ne correspond à ces filtres",
     "web.monitor.empty_heading": "Aucun produit disponible",
     "web.monitor.gender_kids": "Enfant",
@@ -2493,7 +2167,6 @@ _FR = {
     "web.monitor.status_available": "Disponible",
     "web.monitor.status_out_of_stock": "Épuisé",
     "web.monitor.status_removed": "Retiré",
-    "web.monitor.unavailable_body": "Les produits épuisés ou retirés restent ici.",
     "web.monitor.unavailable_heading": "Historique indisponible",
     "web.monitor.vendor_label": "Marque",
     "web.pagination.next": "Suivant",
@@ -2501,7 +2174,7 @@ _FR = {
     "web.pagination.previous": "Précédent",
     "web.reading.best_comment": "Meilleur commentaire",
     "web.reading.brief.count": {"one": "{number} élément", "other": "{number} éléments"},
-    "web.reading.brief.not_started": "Pas encore de lecture approfondie. Lancez-la et Beehive lit l’article en entier puis résume ici l’essentiel, les points clés et les chiffres importants.",
+    "web.reading.brief.not_started": "Pas encore de lecture approfondie.",
     "web.reading.brief.state_failed": "Échec",
     "web.reading.brief.state_not_started": "Pas commencé",
     "web.reading.brief.state_pending": "En cours de rédaction",
@@ -2533,9 +2206,6 @@ _FR = {
     "web.reading.desk.unread": {"one": "{number} non lu", "other": "{number} non lus"},
     "web.reading.desk.watched": {"one": "{number} suivi", "other": "{number} suivis"},
     "web.reading.filters_aria": "Filtres",
-    "web.reading.kbd.read": "lu / non lu",
-    "web.reading.kbd.relevance": "pertinent / non pertinent",
-    "web.reading.kbd.watch": "suivre",
     "web.reading.lanes.hide": "Masquer",
     "web.reading.lanes.show": "Afficher",
     "web.reading.list.at_least": "{score} et plus",
@@ -2548,15 +2218,12 @@ _FR = {
     "web.reading.meta.unread": {"one": "{number} non lu", "other": "{number} non lus"},
     "web.reading.meta.window": {"one": "Dernières 24 heures", "other": "{count} derniers jours"},
     "web.reading.history_scope": "Tout l'historique enregistré",
-    "web.reading.news_time_help": "La date de publication est utilisée, ou celle de la première collecte si elle manque. La recherche et les archives incluent l'historique.",
-    "web.reading.channel.empty_window": "Aucune actualité dans la période actuelle.",
     "web.reading.pager_aria": "Pages : {name}",
     "web.reading.past_end": "Il ne reste plus rien sur cette page.",
     "web.reading.per_page.aria": "Lignes par page",
     "web.reading.per_page.label": "Par page",
     "web.reading.read_batch.done": {"one": "{number} article marqué comme lu.", "other": "{number} articles marqués comme lus."},
     "web.reading.read_batch.undo": "Annuler",
-    "web.reading.read_batch.window": "Vous pouvez l’annuler pendant 10 minutes.",
     "web.reading.reason_save": "Enregistrer la note",
     "web.reading.results": {"one": "{number} résultat", "other": "{number} résultats"},
     "web.reading.search_placeholder": "Rechercher titres et résumés",
@@ -2570,11 +2237,9 @@ _FR = {
     "web.reading.view.gallery": "Galerie",
     "web.reading.view.list": "Liste",
     "web.reading.was_price": "Avant",
-    "web.search.empty_body": "Essayez un terme plus large ou retirez un filtre.",
     "web.search.empty_heading": "Aucun élément correspondant",
     "web.search.eyebrow": "Tous les flux",
     "web.search.heading": "Recherche",
-    "web.search.lede": "Recherchez ensemble les actualités, produits surveillés et annonces suivies.",
     "web.search.result_count_label": "Résultats",
     "web.search.submit": "Rechercher",
     "web.tracker.all_categories": "Toutes les catégories",
@@ -2588,9 +2253,7 @@ _FR = {
     "web.tracker.deadline_filter_label": "Échéance",
     "web.tracker.deadline_filter_none": "Sans échéance",
     "web.tracker.deadline_filter_week": "Prochains 7 jours",
-    "web.tracker.empty_body": "Les nouvelles correspondances apparaîtront après la prochaine récupération et le classement par l’IA.",
     "web.tracker.empty_heading": "Aucun élément suivi actif",
-    "web.tracker.ending_body": "Consultez-les avant leur échéance actuelle.",
     "web.tracker.ending_heading": "Se termine sous 24 heures",
     "web.tracker.ending_kicker": "Clôture proche",
     "web.tracker.ends_in_days": {
@@ -2612,7 +2275,6 @@ _FR = {
     "web.tracker.filter_status_label": "État",
     "web.tracker.filter_status_upcoming": "Plus tard ou sans date",
     "web.tracker.filter_status_watched": "Suivis",
-    "web.tracker.history_body": "Les annonces clôturées et inactives restent disponibles comme référence.",
     "web.tracker.history_heading": "Historique permanent",
     "web.tracker.match_score": "Correspondance {score}",
     "web.tracker.maximum_price_label": "Prix maximum",
@@ -2623,12 +2285,10 @@ _FR = {
     "web.tracker.source_label": "Source",
     "web.tracker.status_active": "Actif",
     "web.tracker.status_closed": "Clôturé",
-    "web.tracker.upcoming_body": "Annonces actives se terminant dans plus de 24 heures ou sans échéance fournie.",
     "web.tracker.upcoming_heading": "Clôture ultérieure ou sans échéance",
     "web.tracker.watch": "Suivre",
     "web.tracker.watch_added_feedback": "Ajouté à votre liste de suivi",
     "web.tracker.watch_removed_feedback": "Retiré de votre liste de suivi",
-    "web.tracker.watched_body": "Éléments choisis avec des rappels de clôture envoyés séparément.",
     "web.tracker.watched_heading": "Suivis",
     "web.tracker.watched_kicker": "Rappels personnels",
     "web.tracker.watching": "Suivi",
@@ -2638,16 +2298,9 @@ _DE = {
     "web.archive.invalid_date": "Gültige Datumsangaben im unterstützten Kalenderbereich eingeben.",
     "web.archive.reversed_dates": "Das Startdatum darf nicht nach dem Enddatum liegen.",
     "web.reading.more_filters": "Weitere Filter",
-    "web.reading.catalog_controls": "Filter und Details",
-    "web.reading.channel_details": "Kanaldetails",
     "web.reading.applied_filters": "{count} angewendet",
-    "web.reading.score_explanation": "So funktioniert die Relevanzbewertung",
-    "web.reading.score_help": "Die Bewertung misst die Relevanz für die Kanalregeln, nicht den Rabatt oder eine Prüfung von Fakten, Preisen oder Verfügbarkeit.",
-    "web.reading.search_empty": "Keine Inhalte passen zur Suche und den aktuellen Filtern. Filter anpassen oder Suche löschen.",
-    "web.reading.search_scope": "Enthält auch Inhalte unter dem Bewertungsschwellenwert des Kanals.",
     "web.reading.merchant_reference": "Händlerreferenz:",
-    "web.reading.reference_baseline": "gegenüber der Händlerreferenz",
-    "web.reading.observed_price_change": "Beobachtete Preissenkung",
+    "web.reading.observed_price_change": "Preissenkung",
     "web.reading.desk.empty_uncollected": "Für diesen Kanal wurden noch keine Inhalte gesammelt.",
     "web.reading.desk.empty_window": "Die gesammelten Inhalte liegen außerhalb des aktuellen Auswahlzeitraums.",
     "web.reading.desk.empty_unranked": "Für neue Inhalte liegt noch keine abgeschlossene Bewertung vor.",
@@ -2667,13 +2320,11 @@ _DE = {
     "web.archive.channel_all": "Alle",
     "web.archive.channel_label": "Kanal",
     "web.archive.clear_filters": "Zurücksetzen",
-    "web.archive.empty_body": "Versuchen Sie, Stichwort, Datumsbereich oder Lesestatus anzupassen.",
     "web.archive.empty_heading": "Keine passenden Inhalte",
     "web.archive.eyebrow": "Langzeitgedächtnis",
     "web.archive.filters_aria": "Archivfilter",
     "web.archive.from_label": "Startdatum",
     "web.archive.heading": "Archiv",
-    "web.archive.lede": "Finden Sie frühere Inhalte nach Kanal, Datum und Lesestatus.",
     "web.archive.newer": "← Neuer",
     "web.archive.older": "Älter →",
     "web.archive.page_label": "Seite {page}",
@@ -2700,11 +2351,7 @@ _DE = {
     "web.channel.criteria_aria": "Übereinstimmungskriterien des Kanals",
     "web.channel.criteria_edit": "Kriterien bearbeiten",
     "web.channel.criteria_show_hidden": "{count} unter dem Grenzwert anzeigen",
-    "web.channel.criteria_summary": "{matched} von {total} gesammelten Einträgen stimmen überein",
-    "web.channel.criteria_threshold": "KI-Grenzwert: {score}",
-    "web.channel.criteria_unranked": "{count} warten auf KI-Bewertung",
     "web.channel.editorial_label": "Redaktion",
-    "web.channel.empty_priority_body": "Die wichtigsten Inhalte erscheinen hier nach dem nächsten Abruf und der KI-Einstufung.",
     "web.channel.empty_priority_heading": "Noch keine Highlights",
     "web.channel.expand_read": {
         "one": "{count} gelesenen Eintrag anzeigen",
@@ -2721,8 +2368,6 @@ _DE = {
     "web.channel.pagination_next": "Weiter →",
     "web.channel.pagination_previous": "← Zurück",
     "web.channel.priority_heading": "Highlights",
-    "web.channel.source_list_separator": ", ",
-    "web.channel.sources_label": "Quellen: {sources}",
     "web.channel.tracker_label": "Tracker",
     "web.channel.unread_count": {
         "one": "{count} neuer Eintrag",
@@ -2738,10 +2383,8 @@ _DE = {
     "web.dashboard.column_score": "Bewertung",
     "web.dashboard.column_source": "Quelle",
     "web.dashboard.column_summary": "KI-Zusammenfassung",
-    "web.dashboard.empty_channels_body": "Definieren Sie ein Thema, das Sie interessiert, und fügen Sie dann Quellen wie Reddit, Google News oder Hacker News hinzu.",
     "web.dashboard.empty_channels_cta": "Neuer Kanal",
     "web.dashboard.empty_channels_heading": "Beginnen Sie mit Ihrem ersten Kanal",
-    "web.dashboard.empty_signals_body": "Nachrichten aus den letzten {days} fortlaufenden Tagen erscheinen hier nach der KI-Einstufung. Ältere Inhalte bleiben über Suche und Archiv verfügbar.",
     "web.dashboard.empty_signals_heading": "Keine Signale entsprechen dieser Ansicht",
     "web.dashboard.heading": "Auswahl",
     "web.dashboard.resize_column_aria": "Ändern Sie die Breite der Spalte {column} mit der linken und rechten Pfeiltaste. Drücken Sie Pos1 zum Zurücksetzen.",
@@ -2749,8 +2392,6 @@ _DE = {
     "web.dashboard.search_placeholder": "Filtern…",
     "web.dashboard.selection_announcement": "{channel} ausgewählt, KI-Bewertung {score}, {summary}",
     "web.dashboard.shortcut_filter": "filtern",
-    "web.dashboard.shortcut_move": "bewegen",
-    "web.dashboard.shortcut_open": "öffnen",
     "web.dashboard.signals_title": "Ausgewählte Signale",
     "web.dashboard.state_read": "Gelesen",
     "web.dashboard.state_unread": "Ungelesen",
@@ -2797,34 +2438,22 @@ _DE = {
     "web.deep_read.eyebrow": "Vertiefte Lektüre",
     "web.deep_read.failed_announcement": "Die Erstellung des Kurzberichts der vertieften Lektüre ist fehlgeschlagen.",
     "web.deep_read.failure_extraction": (
-        "Die Seite wurde geladen, stellte aber keinen lesbaren Artikeltext bereit. Mögliche "
-        "Ursachen sind JavaScript-Seiten, Bezahlschranken oder Bot-Schutz. Das LLM wurde nicht aufgerufen."
+        "Die Seite wurde geladen, stellte aber keinen lesbaren Artikeltext bereit."
     ),
     "web.deep_read.failure_extraction_google_news": (
-        "Google News lieferte seine eigene Zwischenseite statt des Artikeltexts des Herausgebers. "
-        "Es gab keinen verlässlichen Inhalt zum Zusammenfassen, daher wurde das LLM nicht aufgerufen."
+        "Google News lieferte seine eigene Zwischenseite statt des Artikeltexts des Herausgebers."
     ),
-    "web.deep_read.failure_fetch": (
-        "Der Originalartikel konnte nicht abgerufen werden. Er ist möglicherweise "
-        "vorübergehend nicht verfügbar oder blockiert automatisierten Zugriff. Das LLM wurde "
-        "nicht aufgerufen, weil kein Quelltext verfügbar war."
-    ),
+    "web.deep_read.failure_fetch": "Der Originalartikel konnte nicht abgerufen werden.",
     "web.deep_read.failure_fetch_http_error": (
-        "Der Herausgeber gab statt des Artikels einen HTTP-Fehler zurück. Der Zugriff kann "
-        "blockiert oder die Quelle vorübergehend nicht verfügbar sein. Das LLM wurde nicht aufgerufen."
+        "Der Herausgeber gab statt des Artikels einen HTTP-Fehler zurück."
     ),
-    "web.deep_read.failure_fetch_not_found": (
-        "Der Herausgeber gab HTTP 404 zurück. Der Artikel wurde entfernt oder der Link ist "
-        "nicht mehr gültig. Das LLM wurde nicht aufgerufen."
-    ),
+    "web.deep_read.failure_fetch_not_found": "Der Herausgeber gab HTTP 404 zurück.",
     "web.deep_read.failure_fetch_timeout": (
-        "Die Quelle antwortete nicht innerhalb des 20-Sekunden-Sicherheitslimits. "
-        "Das LLM wurde nicht aufgerufen."
+        "Die Quelle antwortete nicht innerhalb des 20-Sekunden-Sicherheitslimits."
     ),
     "web.deep_read.failure_heading": "Warum dies fehlgeschlagen ist",
     "web.deep_read.failure_llm": (
-        "Der Artikeltext wurde abgerufen, aber es konnte kein gültiger Kurzbericht erstellt werden. "
-        "Es wurde kein unvollständiges Ergebnis gespeichert."
+        "Der Artikeltext wurde abgerufen, aber es konnte kein gültiger Kurzbericht erstellt werden."
     ),
     "web.deep_read.failure_next_open_source": (
         "Öffnen Sie oben die Originalquelle, um sie direkt zu lesen. Ein erneuter Versuch hilft "
@@ -2834,19 +2463,11 @@ _DE = {
         "Versuchen Sie es erneut. Falls es weiter fehlschlägt, öffnen Sie oben die Originalquelle."
     ),
     "web.deep_read.failure_unavailable": "Vertiefte Lektüre ist für diesen Eintrag derzeit nicht verfügbar.",
-    "web.deep_read.generated_at_label": "Erstellt {time}",
-    "web.deep_read.generated_language_label": "Erstellt in {language}",
     "web.deep_read.incomplete_warning": (
-        "Dieser Kurzbericht beruht möglicherweise auf unvollständigem Quellinhalt — der "
-        "Originalartikel könnte hinter einer Bezahlschranke liegen, gekürzt oder teilweise "
-        "nicht verfügbar sein."
+        "Dieser Kurzbericht beruht möglicherweise auf unvollständigem Quellinhalt."
     ),
     "web.deep_read.no_important_figures": "Dieser Artikel enthält keine nennenswerten Zahlen.",
     "web.deep_read.owner_controls_aria": "Eigentümer-Steuerelemente für die vertiefte Lektüre",
-    "web.deep_read.pending_body": (
-        "Dies kann einen Moment dauern. Sie können diese Seite verlassen — der "
-        "Kurzbericht wird gespeichert."
-    ),
     "web.deep_read.pending_heading": "Vertiefte Lektüre wird erstellt…",
     "web.deep_read.pending_live_region": "Die vertiefte Lektüre wird erstellt.",
     "web.deep_read.ready_announcement": "Der Kurzbericht der vertieften Lektüre ist fertig.",
@@ -2859,8 +2480,7 @@ _DE = {
     "web.deep_read.source_link": "Originalquelle lesen",
     "web.deep_read.source_link_aria": "Originalquelle lesen (öffnet in einem neuen Fenster)",
     "web.deep_read.stored_source_warning": (
-        "Dieser Kurzbericht verwendet den im öffentlichen Reddit-Feed gespeicherten Beitragstext. "
-        "Kommentare, spätere Bearbeitungen, verlinkte Inhalte und Teile langer Beiträge können fehlen."
+        "Dieser Kurzbericht verwendet den im öffentlichen Reddit-Feed gespeicherten Beitragstext."
     ),
     "web.engagement.hackernews": "{score} Punkte · {comments} Kommentare",
     "web.engagement.reddit": "{score} Upvotes · {comments} Kommentare",
@@ -2903,8 +2523,6 @@ _DE = {
     "web.monitor.all_vendors": "Alle Marken",
     "web.monitor.available_heading": "Jetzt verfügbar",
     "web.monitor.discount": "{percent}% Rabatt",
-    "web.monitor.empty_body": "Neue passende Produkte erscheinen nach dem nächsten Abruf.",
-    "web.monitor.empty_filtered_body": "Filter löschen oder anpassen, um mehr Produkte zu sehen.",
     "web.monitor.empty_filtered_heading": "Keine Produkte entsprechen diesen Filtern",
     "web.monitor.empty_heading": "Noch nichts verfügbar",
     "web.monitor.gender_kids": "Kinder",
@@ -2937,7 +2555,6 @@ _DE = {
     "web.monitor.status_available": "Verfügbar",
     "web.monitor.status_out_of_stock": "Ausverkauft",
     "web.monitor.status_removed": "Entfernt",
-    "web.monitor.unavailable_body": "Ausverkaufte und entfernte Produkte bleiben hier.",
     "web.monitor.unavailable_heading": "Nicht verfügbare Historie",
     "web.monitor.vendor_label": "Marke",
     "web.pagination.next": "Weiter",
@@ -2945,7 +2562,7 @@ _DE = {
     "web.pagination.previous": "Zurück",
     "web.reading.best_comment": "Top-Kommentar",
     "web.reading.brief.count": {"one": "{number} Punkt", "other": "{number} Punkte"},
-    "web.reading.brief.not_started": "Noch keine vertiefte Lektüre. Wenn Sie sie starten, liest Beehive den ganzen Artikel und fasst hier Kernaussage, wichtigste Erkenntnisse und wichtige Zahlen zusammen.",
+    "web.reading.brief.not_started": "Noch keine vertiefte Lektüre.",
     "web.reading.brief.state_failed": "Fehlgeschlagen",
     "web.reading.brief.state_not_started": "Nicht begonnen",
     "web.reading.brief.state_pending": "Wird erstellt",
@@ -2977,9 +2594,6 @@ _DE = {
     "web.reading.desk.unread": {"one": "{number} ungelesen", "other": "{number} ungelesen"},
     "web.reading.desk.watched": {"one": "{number} beobachtet", "other": "{number} beobachtet"},
     "web.reading.filters_aria": "Filter",
-    "web.reading.kbd.read": "gelesen / ungelesen",
-    "web.reading.kbd.relevance": "relevant / nicht relevant",
-    "web.reading.kbd.watch": "beobachten",
     "web.reading.lanes.hide": "Ausblenden",
     "web.reading.lanes.show": "Einblenden",
     "web.reading.list.at_least": "Ab {score}",
@@ -2992,15 +2606,12 @@ _DE = {
     "web.reading.meta.unread": {"one": "{number} ungelesen", "other": "{number} ungelesen"},
     "web.reading.meta.window": {"one": "Letzte 24 Stunden", "other": "Letzte {count} Tage"},
     "web.reading.history_scope": "Gesamter gespeicherter Verlauf",
-    "web.reading.news_time_help": "Verwendet die Veröffentlichungszeit oder, falls sie fehlt, die erste Erfassung. Suche und Archiv enthalten auch ältere Inhalte.",
-    "web.reading.channel.empty_window": "Keine Nachrichten im aktuellen Zeitraum.",
     "web.reading.pager_aria": "Seiten: {name}",
     "web.reading.past_end": "Auf dieser Seite ist nichts mehr übrig.",
     "web.reading.per_page.aria": "Zeilen pro Seite",
     "web.reading.per_page.label": "Pro Seite",
     "web.reading.read_batch.done": {"one": "{number} Beitrag als gelesen markiert.", "other": "{number} Beiträge als gelesen markiert."},
     "web.reading.read_batch.undo": "Rückgängig machen",
-    "web.reading.read_batch.window": "Lässt sich 10 Minuten lang rückgängig machen.",
     "web.reading.reason_save": "Notiz speichern",
     "web.reading.results": {"one": "{number} Ergebnis", "other": "{number} Ergebnisse"},
     "web.reading.search_placeholder": "Beiträge durchsuchen",
@@ -3014,11 +2625,9 @@ _DE = {
     "web.reading.view.gallery": "Galerie",
     "web.reading.view.list": "Liste",
     "web.reading.was_price": "Vorher",
-    "web.search.empty_body": "Versuchen Sie einen allgemeineren Begriff oder entfernen Sie einen Filter.",
     "web.search.empty_heading": "Keine passenden Einträge",
     "web.search.eyebrow": "Alle Arbeitsabläufe",
     "web.search.heading": "Suche",
-    "web.search.lede": "Nachrichten, überwachte Produkte und verfolgte Angebote gemeinsam durchsuchen.",
     "web.search.result_count_label": "Ergebnisse",
     "web.search.submit": "Suchen",
     "web.tracker.all_categories": "Alle Kategorien",
@@ -3032,9 +2641,7 @@ _DE = {
     "web.tracker.deadline_filter_label": "Frist",
     "web.tracker.deadline_filter_none": "Keine Frist",
     "web.tracker.deadline_filter_week": "Nächste 7 Tage",
-    "web.tracker.empty_body": "Neue Treffer erscheinen nach dem nächsten Abruf und der KI-Einstufung.",
     "web.tracker.empty_heading": "Keine aktiven Tracker-Einträge",
-    "web.tracker.ending_body": "Vor der aktuellen Frist prüfen.",
     "web.tracker.ending_heading": "Endet innerhalb von 24 Stunden",
     "web.tracker.ending_kicker": "Endet bald",
     "web.tracker.ends_in_days": {
@@ -3056,7 +2663,6 @@ _DE = {
     "web.tracker.filter_status_label": "Status",
     "web.tracker.filter_status_upcoming": "Später oder ohne Frist",
     "web.tracker.filter_status_watched": "Beobachtet",
-    "web.tracker.history_body": "Beendete und inaktive Einträge bleiben als Referenz verfügbar.",
     "web.tracker.history_heading": "Dauerhafte Historie",
     "web.tracker.match_score": "Übereinstimmung {score}",
     "web.tracker.maximum_price_label": "Höchstpreis",
@@ -3067,12 +2673,10 @@ _DE = {
     "web.tracker.source_label": "Quelle",
     "web.tracker.status_active": "Aktiv",
     "web.tracker.status_closed": "Beendet",
-    "web.tracker.upcoming_body": "Aktive Einträge mit Frist in mehr als 24 Stunden oder ohne angegebene Frist.",
     "web.tracker.upcoming_heading": "Spätere oder unbekannte Frist",
     "web.tracker.watch": "Beobachten",
     "web.tracker.watch_added_feedback": "Zur Beobachtungsliste hinzugefügt",
     "web.tracker.watch_removed_feedback": "Aus der Beobachtungsliste entfernt",
-    "web.tracker.watched_body": "Ausgewählte Einträge mit separat gesendeten Schlusszeit-Erinnerungen.",
     "web.tracker.watched_heading": "Beobachtet",
     "web.tracker.watched_kicker": "Persönliche Erinnerungen",
     "web.tracker.watching": "Beobachtet",

@@ -59,7 +59,7 @@ four tabs and failure state, every admin page, sign-in, error and 404.
 ## 4. UX improvements
 
 - The Watch List and Research are one click away on every page, and one tap on a phone.
-- The home page shows the best story first with the reason it was picked, then channels side by
+- The home page shows the best story first, then channels side by
   side, then photos of listings and lots.
 - At 1440px the first story starts at 172px instead of 238px, and the whole page is 2,148px instead of
   2,456px. At 390px it starts at 264px instead of 432px, and the page is 2,975px instead of 4,500px.
@@ -129,7 +129,16 @@ use are design judgement, not a user study.
 
 The author gave these scores, so read them as a self-assessment.
 
-## 8. Remaining issues
+## 8. After the first review: no small print
+
+The Owner's verdict on the first version was that explanations were everywhere and meant nothing.
+About 180 texts were deleted in all seven languages: introductions under titles, hints under
+fields, footnotes, legends, the keyboard line, scoring explanations, the AI's reasons in lists and
+the second sentence of every empty state. Error messages lost their asides. What stays is labels,
+data, errors, and what a deletion will remove. The rule is in [DESIGN.md](../DESIGN.md), and a
+test in `tests/web/test_templates.py` keeps hints from coming back.
+
+## 9. Remaining issues
 
 - **Digest email.** It still uses the earlier dark design. Email clients need their own testing, so
   it should be a separate change.

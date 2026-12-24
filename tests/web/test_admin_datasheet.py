@@ -12,7 +12,7 @@ from beehive.auth.tokens import sign_session_id
 from beehive.db.admin_actions import record_admin_action
 from beehive.db.channels import create_channel
 from beehive.db.connection import connect, init_schema
-from beehive.db.email_groups import assign_channel, create_email_group
+from beehive.db.email_groups import create_email_group
 from beehive.db.evidence_items import upsert_evidence_item
 from beehive.db.evidence_state import create_evidence_state_revision
 from beehive.db.research_chat_requests import (
@@ -297,7 +297,6 @@ def test_every_admin_page_renders_inside_the_admin_shell(client, db_path):
         page = client.get(path)
         assert page.status_code == 200, path
         assert 'class="shell"' in page.text, path
-        assert "Auckland time " in page.text, path
         assert "/static/admin.css?v=" in page.text, path
 
 
@@ -451,20 +450,6 @@ def test_creating_a_source_records_its_display_label(client, db_path):
     assert label == "www.bivouac.co.nz/collections/clearance"
 
 
-def test_groups_chapter_lists_channels_outside_every_email_group(client, db_path):
-    conn = connect(db_path)
-    grouped = create_channel(conn, "Grouped", "profile")
-    create_channel(conn, "Loose", "profile")
-    group_id = create_email_group(conn, "Daily", "Daily · {date}")
-    assign_channel(conn, group_id, grouped)
-    conn.close()
-
-    page = client.get("/admin/?tab=groups").text
-
-    assert "Not in any email group, so not in digest emails: Loose." in page
-    assert 'id="default-digest-email"' in page
-
-
 def test_a_never_fetched_source_is_not_hidden_behind_all_ok(client, db_path):
     conn = connect(db_path)
     channel_id = create_channel(conn, "Outdoor", "deals", kind="monitor")
@@ -535,19 +520,6 @@ def test_rate_limited_failures_are_named_and_the_raw_error_is_folded(client, db_
 
     assert "The site is limiting requests" in page
     assert '<details class="raw-error"><summary>Raw error</summary>' in page
-
-
-def test_a_first_monitor_fetch_is_footnoted_as_a_baseline(client, db_path):
-    conn = connect(db_path)
-    channel_id = create_channel(conn, "Outdoor", "deals", kind="monitor")
-    source_id = _shop(conn, channel_id)
-    record_fetch_success(conn, source_id, "2026-09-28T01:00:00+00:00", raw_count=1225, new_count=1225)
-    conn.close()
-
-    page = client.get(f"/admin/channels/{channel_id}/edit").text
-
-    assert 'data-label="New">1,225<span class="fn-ref">(1)</span></td>' in page
-    assert "A first fetch only records a baseline" in page
 
 
 def test_a_failed_source_test_shows_no_preview_section(client, db_path, monkeypatch):

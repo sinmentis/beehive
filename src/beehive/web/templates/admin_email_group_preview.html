@@ -5,8 +5,7 @@
 {% set crumbs = [(group.name, "/admin/email-groups/" ~ group.id ~ "/edit"), (t('web.admin.email_group.preview_crumb'), None)] %}
 {% block content %}
 <div class="page-head">
-  <div><h1>{{ preview.subject if preview else t('web.admin.email_group.preview_heading', group=group.name) }}</h1>
-    <p class="page-meta">{{ t('web.admin.email_group.preview_lede') }}</p></div>
+  <div><h1>{{ preview.subject if preview else t('web.admin.email_group.preview_heading', group=group.name) }}</h1></div>
   <div class="page-actions">
     <form method="post" action="/admin/email-groups/{{ group.id }}/test-send">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -17,7 +16,6 @@
 </div>
 {% if recipient_error %}{{ ui.flash(recipient_error, 'danger') }}{% endif %}
 {% if not transport_ready %}{{ ui.flash(t('web.admin.task.transport_missing'), 'info') }}{% endif %}
-<p class="form-help">{{ t('web.admin.task.test_email_hint') }}</p>
 {% include "_admin_delivery_status.html" %}
 {% if preview %}
 <h2 id="facts"><span>{{ t('web.admin.email_group.preview_facts_heading') }}</span></h2>
@@ -28,12 +26,9 @@
   <div><dt>{{ t('web.admin.email_group.preview_warnings') }}</dt><dd>{{ preview.warning_count }}</dd></div>
 </dl>
 <h2 id="body"><span>{{ t('web.admin.task.email_format') }}</span></h2>
-{% if not preview.site_url_configured %}
-{% call ui.note('info') %}<div class="note-body">{{ t('web.admin.site_url.missing') }}</div><div class="note-act"><a class="lnk" href="/admin/?tab=groups#site-address">{{ t('web.admin.site_url.heading') }}</a></div>{% endcall %}
-{% endif %}
 <iframe class="mail-preview" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" title="{{ t('web.admin.task.email_format') }}" srcdoc="{{ preview.html }}"></iframe>
 <details class="requested-rules"><summary>{{ t('web.admin.task.plain_text') }}</summary><pre class="plain">{{ preview.plain_text }}</pre></details>
 {% else %}
-<div class="empty"><b>{{ t('web.admin.email_group.preview_empty_heading') }}</b>{{ t('web.admin.email_group.preview_empty_body') }}</div>
+<div class="empty"><b>{{ t('web.admin.email_group.preview_empty_heading') }}</b></div>
 {% endif %}
 {% endblock %}

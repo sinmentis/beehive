@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>{{ t('web.archive.heading') }}</h1>
-    <p class="page-meta" id="archive-meta">{% if not date_error %}<span class="nw">{{ t('web.reading.results', count=total, number=total|count(locale)) }}</span> · {% endif %}{{ t('web.archive.lede') }}</p>
+    <p class="page-meta" id="archive-meta">{% if not date_error %}<span class="nw">{{ t('web.reading.results', count=total, number=total|count(locale)) }}</span>{% endif %}</p>
   </div>
 </div>
 
@@ -40,13 +40,13 @@
   {% if pagination.page > 1 and pagination.total %}
   {{ rd.past_end() }}
   {% elif not date_error %}
-  <div class="empty" tabindex="-1" data-refocus-fallback><b>{{ t('web.archive.empty_heading') }}</b>{{ t('web.archive.empty_body') }}</div>
+  <div class="empty" tabindex="-1" data-refocus-fallback><b>{{ t('web.archive.empty_heading') }}</b></div>
   {% endif %}
   {% endfor %}
   {{ rd.pager(pagination, previous_url, next_url, t('web.archive.pager_aria')) }}
 </div>
 
-{{ rd.kbd_hint(('read', 'relevance')) }}
+{{ rd.kb_status() }}
 <p id="feedback-status" class="sr-only" role="status" aria-live="polite"></p>
 {% endblock %}
 {% block scripts %}

@@ -3,10 +3,9 @@
 {% block title %}{{ t('web.title.channel', product=t('common.product_name'), channel=page.channel_name) }}{% endblock %}
 
 
-{% macro lot_section(key, heading, body, lots, total, pagination=none, previous_url=none, next_url=none) %}
+{% macro lot_section(key, heading, lots, total, pagination=none, previous_url=none, next_url=none) %}
 <section class="chan-sec" id="{{ key }}" aria-labelledby="{{ key }}-h">
   <h2 id="{{ key }}-h"><span>{{ heading }}</span><span class="tools"><span class="desk-state nw">{{ t('web.channel.folded_count', count=total) }}</span>{{ rd.lane_toggle(key, heading) }}</span></h2>
-  <p class="lede">{{ body }}</p>
   {% if not lots %}{{ rd.past_end() }}{% elif listing_view == 'gallery' %}{{ rd.lot_plates(lots, page.channel_name) }}{% else %}{{ rd.lot_table(lots, page.channel_name) }}{% endif %}
   {% if pagination is not none %}{{ rd.pager(pagination, previous_url, next_url, t('web.reading.pager_aria', name=heading)) }}{% endif %}
 </section>
@@ -30,7 +29,7 @@
   <div class="fld-act"><button class="btn" type="submit">{{ t('web.archive.apply_filters') }}</button>{% if page.search or active_filter_count or page.status.value != 'all' or page.criteria.showing_below_threshold %}<a class="lnk" href="/channels/{{ page.channel_id }}">{{ t('web.archive.clear_filters') }}</a>{% endif %}</div>
   </div>
   <details class="filter-more"{% if active_filter_count %} open{% endif %}>
-    <summary>{{ t('web.reading.catalog_controls') }}{% if active_filter_count %} <span class="filter-count">{{ t('web.reading.applied_filters', count=active_filter_count) }}</span>{% endif %}</summary>
+    <summary>{{ t('web.reading.more_filters') }}{% if active_filter_count %} <span class="filter-count">{{ t('web.reading.applied_filters', count=active_filter_count) }}</span>{% endif %}</summary>
     <div class="filter-options">
   <label class="fld"><span>{{ t('web.tracker.source_label') }}</span>
     <select class="inp" name="source"><option value="">{{ t('web.tracker.all_sources') }}</option>{% for option in page.source_options %}<option value="{{ option }}"{% if page.source == option %} selected{% endif %}>{{ option }}</option>{% endfor %}</select></label>
@@ -42,23 +41,22 @@
   <label class="fld"><span>{{ t('web.tracker.maximum_price_label') }}</span><input class="inp inp-num" type="number" name="max_price" min="0" step="0.01" inputmode="decimal" value="{{ page.maximum_price if page.maximum_price is not none else '' }}"></label>
       {{ rd.page_size_controls() }}
     </div>
-    {{ rd.criteria(page, criteria_toggle_url, disclosure=false) }}
+    {{ rd.criteria(page, criteria_toggle_url) }}
     <div class="filter-apply-secondary"><button class="btn" type="submit">{{ t('web.archive.apply_filters') }}</button></div>
   </details>
 </form>
-{% if page.search and page.criteria.showing_below_threshold %}<p class="hint">{{ t('web.reading.search_scope') }}</p>{% endif %}
 
 {% if 'watched' in sections or 'ending' in sections or 'upcoming' in sections %}
 {% if 'watched' in sections and 'watched' in lanes.hidden %}{{ rd.lane_stub('watched', t('web.tracker.watched_heading'), t('web.channel.folded_count', count=page.watched|length)) }}{% endif %}
 {% if 'ending' in sections and 'ending' in lanes.hidden %}{{ rd.lane_stub('ending', t('web.tracker.ending_heading'), t('web.channel.folded_count', count=page.ending_pagination.total)) }}{% endif %}
 {% if 'upcoming' in sections and 'upcoming' in lanes.hidden %}{{ rd.lane_stub('upcoming', t('web.tracker.upcoming_heading'), t('web.channel.folded_count', count=page.upcoming_pagination.total)) }}{% endif %}
 <div class="cols lanes">
-  {% if 'watched' in sections and 'watched' not in lanes.hidden %}{{ lot_section('watched', t('web.tracker.watched_heading'), t('web.tracker.watched_body'), page.watched, page.watched|length) }}{% endif %}
-  {% if 'ending' in sections and 'ending' not in lanes.hidden %}{{ lot_section('ending', t('web.tracker.ending_heading'), t('web.tracker.ending_body'), page.ending_soon, page.ending_pagination.total, page.ending_pagination, tracker_ending_previous_url, tracker_ending_next_url) }}{% endif %}
-  {% if 'upcoming' in sections and 'upcoming' not in lanes.hidden %}{{ lot_section('upcoming', t('web.tracker.upcoming_heading'), t('web.tracker.upcoming_body'), page.upcoming, page.upcoming_pagination.total, page.upcoming_pagination, tracker_upcoming_previous_url, tracker_upcoming_next_url) }}{% endif %}
+  {% if 'watched' in sections and 'watched' not in lanes.hidden %}{{ lot_section('watched', t('web.tracker.watched_heading'), page.watched, page.watched|length) }}{% endif %}
+  {% if 'ending' in sections and 'ending' not in lanes.hidden %}{{ lot_section('ending', t('web.tracker.ending_heading'), page.ending_soon, page.ending_pagination.total, page.ending_pagination, tracker_ending_previous_url, tracker_ending_next_url) }}{% endif %}
+  {% if 'upcoming' in sections and 'upcoming' not in lanes.hidden %}{{ lot_section('upcoming', t('web.tracker.upcoming_heading'), page.upcoming, page.upcoming_pagination.total, page.upcoming_pagination, tracker_upcoming_previous_url, tracker_upcoming_next_url) }}{% endif %}
 </div>
 {% elif 'history' not in sections or not (page.search or page.status.value == 'history') %}
-<div class="empty chan-empty">{% if page.search or active_filter_count or page.status.value != 'all' %}<b>{{ t('web.archive.empty_heading') }}</b>{{ t('web.reading.search_empty') }}{% else %}<b>{{ t('web.tracker.empty_heading') }}</b>{{ t('web.tracker.empty_body') }}{% endif %}</div>
+<div class="empty chan-empty">{% if page.search or active_filter_count or page.status.value != 'all' %}<b>{{ t('web.archive.empty_heading') }}</b>{% else %}<b>{{ t('web.tracker.empty_heading') }}</b>{% endif %}</div>
 {% endif %}
 
 {% if 'history' in sections %}
@@ -66,13 +64,12 @@
   <h2 id="history-h"><span>{{ t('web.tracker.history_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.channel.folded_count', count=page.history_pagination.total) }}</span></span></h2>
   <details class="more"{% if page.search or page.status.value == 'history' or page.history_pagination.page > 1 %} open{% endif %}>
     <summary>{{ t('web.reading.channel.show_history', count=page.history_pagination.total, number=page.history_pagination.total|count(locale)) }}</summary>
-    <p class="hint">{{ t('web.tracker.history_body') }}</p>
     {% if not page.history %}{{ rd.past_end() }}{% elif listing_view == 'gallery' %}{{ rd.lot_plates(page.history, page.channel_name) }}{% else %}{{ rd.lot_table(page.history, page.channel_name) }}{% endif %}
     {{ rd.pager(page.history_pagination, tracker_history_previous_url, tracker_history_next_url, t('web.reading.pager_aria', name=t('web.tracker.history_heading'))) }}
   </details>
 </section>
 {% endif %}
-{{ rd.kbd_hint(('watch', 'relevance')) }}
+{{ rd.kb_status() }}
 <p id="feedback-status" class="sr-only" role="status" aria-live="polite"></p>
 {% endblock %}
 {% block scripts %}

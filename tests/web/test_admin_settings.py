@@ -51,7 +51,6 @@ def test_settings_page_shows_environment_fallback(
     response = authed_client.get("/admin/?tab=delivery")
     assert response.status_code == 200
     assert "fallback@example.com" in response.text
-    assert "environment variable" in response.text
 
 
 def test_settings_page_shows_database_override(
@@ -63,7 +62,6 @@ def test_settings_page_shows_database_override(
     conn.close()
     response = authed_client.get("/admin/?tab=delivery")
     assert '>database@example.com</textarea>' in response.text
-    assert "From the database" in response.text
 
 
 def test_website_address_is_saved_separately_and_can_be_cleared(authed_client, db_path):

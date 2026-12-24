@@ -30,7 +30,6 @@
 .cite-no{color:var(--link);font-variant-numeric:tabular-nums}
 .side-act{margin-top:var(--s3)}
 .side-act form{margin:0}
-.side-hint{margin-top:var(--s2)}
 .side-facts{border-top:1px solid var(--rule);font-size:var(--t-md)}
 .side-facts>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 var(--s4);padding:var(--s2) 0;border-bottom:1px solid var(--rule)}
 .side-facts dt{color:var(--ink-3)}

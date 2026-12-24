@@ -257,7 +257,7 @@ def test_monitor_section_lists_the_best_live_listings_like_the_channel_page(conn
     assert '<span class="nw">3 live listings</span>' in response.text
     assert '<span class="price-cut">−33%</span>' in response.text
     assert '</span>299</s>' in response.text
-    assert '<small class="chg">Observed price drop</small>' in response.text
+    assert '<small class="chg">Price drop</small>' in response.text
 
 
 def test_tracker_section_shows_open_good_lots_soonest_first(conn, client, authed_client):

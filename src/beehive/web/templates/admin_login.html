@@ -8,7 +8,6 @@
   <section class="solo-card" aria-labelledby="login-title">
     <div class="solo-top">{{ brand() }}{{ version() }}</div>
     <h1 id="login-title">{{ t('web.admin.login.heading') }}</h1>
-    <p class="page-meta">{{ t('web.admin.login.lede') }}</p>
     {% if expired %}{{ ui.flash(t('web.admin.login.expired'), 'info') }}{% elif reading_private and for_reading %}{{ ui.flash(t('web.admin.login.private_reading'), 'info') }}{% endif %}
     <form method="post" action="/admin/login">
       <input type="hidden" name="next" value="{{ next_path }}">
@@ -21,9 +20,7 @@
       </div>
       <button class="btn btn-primary btn-block" type="submit">{{ t('web.admin.login.submit') }}</button>
     </form>
-    <div class="fn">
-      {% if not reading_private %}<p><a class="lnk" href="/">{{ t('web.admin.login.back_home') }}</a></p>{% endif %}
-    </div>
+    {% if not reading_private %}<p class="solo-back"><a class="lnk" href="/">{{ t('web.admin.login.back_home') }}</a></p>{% endif %}
   </section>
 </main>
 {% endblock %}

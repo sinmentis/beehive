@@ -12,7 +12,6 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button class="btn btn-sm" type="submit">{{ t('web.admin.task.cancel_job') }}</button>
     <a class="lnk" href="/admin/channels/{{ channel.id }}/edit?section=rules&amp;ranking_request={{ ranking_request.id }}">{{ t('web.admin.task.refresh_status') }}</a>
-    <span class="form-help">{{ t('web.admin.task.cancel_hint') }}</span>
   </form>
   {% endif %}
   {% for item in (ranking_request.result or [])[:5] %}
@@ -26,14 +25,12 @@
   {% endfor %}
   {% if ranking_request.result %}
   <p class="score-preview-count" data-score-preview-count data-template="{{ t('web.admin.task.score_preview', matched='__MATCHED__', count='__COUNT__') }}" aria-live="polite"></p>
-  <p class="form-help">{{ t('web.admin.task.score_preview_hint') }}</p>
   {% endif %}
   {% if ranking_request.mode == "preview" and ranking_request.status == "completed" %}
   <div class="preview-decision">
     <p class="form-help" data-preview-profile="{{ ranking_request.requested_profile }}" data-preview-stale hidden>{{ t('web.admin.task.preview_stale') }}</p>
     <button class="btn btn-primary" type="submit" form="channel-rules" data-save-rules-for="channel-rules">{{ t('web.admin.task.save_rules') }}</button>
     <a class="lnk" href="#channel-rules">{{ t('web.admin.task.edit_rules') }}</a>
-    <p class="form-help">{{ t('web.admin.task.rules_hint') }}</p>
   </div>
   {% endif %}
   <details class="requested-rules"><summary>{{ t('web.admin.task.rules_used') }}</summary><pre class="plain">{{ ranking_request.requested_profile }}</pre></details>

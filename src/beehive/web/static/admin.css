@@ -62,10 +62,8 @@
 /* ---------- Sources ---------- */
 .source-picker{display:grid;gap:var(--s2);max-width:32rem;padding-bottom:var(--s4)}
 .source-panel{max-width:58rem;border-top:1px solid var(--rule)}
-.source-type-hint{padding:var(--s3) 0;color:var(--ink-2);font-size:var(--t-md)}
 .source-form>.param{max-width:58rem}
 .source-preflight{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4);max-width:58rem;padding:var(--s4) 0;border-top:1px solid var(--rule)}
-.source-preflight .param-note{flex:1 1 16rem}
 .source-preview{max-width:58rem;margin-bottom:var(--s4)}
 .main .source-preview h2{margin-top:var(--s2)}
 .source-preview-list li{padding:var(--s2) 0;border-bottom:1px solid var(--rule);font-size:var(--t-md)}

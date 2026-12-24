@@ -43,7 +43,6 @@ from beehive.localization import (
 )
 from beehive.notify import LogNotifier, build_notifier
 from beehive.scheduling import (
-    email_group_is_due,
     next_email_group_due_at,
 )
 from beehive.web.deps import (
@@ -78,13 +77,10 @@ def _schedule_preview_label(group: dict, t: Localizer) -> str:
     try:
         due = next_email_group_due_at(group, now)
         time = due.astimezone(ZoneInfo(group["schedule_timezone"])).strftime("%Y-%m-%d %H:%M %Z")
-        label = t.text(
+        return t.text(
             "web.admin.task.next_email" if group.get("id") else "web.admin.task.first_email",
             time=time,
         )
-        if email_group_is_due(group, now):
-            label += " " + t.text("web.admin.task.immediate_email")
-        return label
     except (ValueError, OverflowError, ZoneInfoNotFoundError):
         return ""
 

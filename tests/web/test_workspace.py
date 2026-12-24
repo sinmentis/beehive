@@ -283,16 +283,16 @@ def test_watchlist_lists_every_failed_reminder_first_whatever_the_filter(conn, a
     assert f"watchlist-item-{failing}" not in page
 
 
-def test_watchlist_says_so_when_nothing_needs_attention(conn, authed_client, monkeypatch):
+def test_watchlist_attention_shows_only_when_something_needs_it(conn, authed_client, monkeypatch):
     _, c = conn
     _lot(c, "fine")
     page = authed_client.get("/watchlist").text
-    assert "Every reminder was sent or is scheduled." in page
+    assert 'id="attention"' not in page
 
     monkeypatch.delenv("DIGEST_EMAIL_TO")
     page = authed_client.get("/watchlist").text
     assert "No reminder email is configured." in page
-    assert "Every reminder was sent or is scheduled." not in page
+    assert 'id="attention"' in page
 
 
 def test_stopping_a_watch_refreshes_the_list_counts_and_warnings_together(conn, authed_client):
@@ -402,8 +402,8 @@ def test_conclusion_page_holds_the_conversation_and_a_card_per_cited_item(conn, 
 
 @pytest.mark.parametrize("tab, present, absent", [
     ("evidence", "Title and snippet", 'id="research-conversation-content"'),
-    ("plan", "The next run searches these sources.", 'id="research-conversation-content"'),
-    ("history", "Every run stays here", 'data-cite-card'),
+    ("plan", 'id="plan"', 'id="research-conversation-content"'),
+    ("history", '<table class="tbl tbl-stack"', 'data-cite-card'),
 ])
 def test_each_session_page_shows_only_its_own_part(conn, authed_client, tab, present, absent):
     _, c = conn
@@ -464,7 +464,7 @@ def test_excluding_from_an_archived_session_returns_with_the_error(conn, authed_
     assert resp.headers["location"] == f"/research/{session_id}?action_error=evidence"
 
 
-def test_citation_card_says_when_no_excerpt_was_saved(conn, authed_client):
+def test_citation_card_without_an_excerpt_still_links_to_the_source(conn, authed_client):
     _, c = conn
     session_id = _session(c)
     _run(c, session_id, ResearchRunStatus.COMPLETED)
@@ -474,7 +474,7 @@ def test_citation_card_says_when_no_excerpt_was_saved(conn, authed_client):
     page = authed_client.get(f"/research/{session_id}").text
     start = page.index(f'data-cite-card="{item_id}"')
     card = page[start:page.index("</section>", start)]
-    assert "No excerpt was saved for this item. Open the source to read it." in card
+    assert "side-snip" not in card
     assert "Open the source<" in card
 
 

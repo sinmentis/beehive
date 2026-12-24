@@ -28,17 +28,9 @@ from beehive.db.items import (
     list_dashboard_highlights,
     list_listed_lots_scoring,
 )
-from beehive.db.sources import list_by_channel as list_sources
 from beehive.db.tracker_watches import list_tracker_watches
 from beehive.domain.channels import ChannelKind
 from beehive.localization import Localizer
-from beehive.scheduling import ChannelFetchSchedule
-from beehive.web.formatting import (
-    fetch_stats_label,
-    freshness_exact_time,
-    freshness_label,
-    next_fetch_countdown,
-)
 
 DESK_STORY_COUNT = 4
 DESK_LISTING_COUNT = 5
@@ -57,8 +49,6 @@ class DeskSection:
     name: str
     kind: str
     href: str
-    freshness: str
-    freshness_detail: str
     stories: tuple[EditorialItemView, ...] = ()
     story_total: int = 0
     story_unread: int = 0
@@ -83,18 +73,6 @@ class RankedStory:
     story: EditorialItemView
     channel_id: int
     channel_name: str
-
-
-def _freshness_detail(sources: list[dict], channel: dict, now: datetime, t: Localizer) -> str:
-    """The heading's tooltip: exact fetch time, then the relative one, the next fetch and the
-    last fetch's numbers, each only when known."""
-    parts = (
-        freshness_exact_time(sources),
-        freshness_label(sources, t),
-        next_fetch_countdown(sources, ChannelFetchSchedule.from_channel(channel), now, t),
-        fetch_stats_label(sources, t),
-    )
-    return " · ".join(part for part in parts if part)
 
 
 def build_channel_desk(
@@ -127,15 +105,12 @@ def build_channel_desk(
     for channel in channels:
         channel_id = channel["id"]
         kind = kinds[channel_id]
-        sources = list_sources(conn, channel_id)
         heading = {
             "anchor": f"desk-{channel_id}",
             "channel_id": channel_id,
             "name": channel["name"],
             "kind": kind.value,
             "href": f"/channels/{channel_id}",
-            "freshness": freshness_label(sources, t),
-            "freshness_detail": _freshness_detail(sources, channel, now, t),
         }
         if kind is ChannelKind.EDITORIAL:
             rows = list_dashboard_highlights(

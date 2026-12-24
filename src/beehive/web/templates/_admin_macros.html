@@ -58,7 +58,6 @@
   {% if cancel_url %}<a class="btn" href="{{ cancel_url }}">{{ t('web.admin.channel_new.cancel') }}</a>{% endif %}
   <span class="dirty" data-dirty-status data-template="{{ t('web.admin.form.unsaved', count='__COUNT__') }}"
         data-force-message="{{ t('web.admin.form.unsaved_submission') }}" aria-live="polite" hidden></span>
-  <span class="savebar-schedule" data-email-schedule-summary hidden></span>
 </div>
 {%- endmacro %}
 

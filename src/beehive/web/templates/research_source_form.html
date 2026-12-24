@@ -6,7 +6,7 @@
 {% set heading = t('web.research.source_form.edit_heading') if source else t('web.research.source_form.new_heading') %}
 {% set crumbs = [(question|truncate(40, True, '…', 0), '/research/' ~ session_id), (t('web.workspace.session.title_plan'), plan_url), (heading, None)] %}
 {% block content %}
-<div class="page-head"><div><h1>{{ heading }}</h1><p class="page-meta">{{ t('web.research.source_form.body') }}</p></div></div>
+<div class="page-head"><div><h1>{{ heading }}</h1></div></div>
 {% if error %}{{ ui.flash(error, 'danger') }}{% endif %}
 <form method="post" action="{{ '/research/' ~ session_id ~ '/sources/' ~ source.id ~ '/edit' if source else '/research/' ~ session_id ~ '/sources/new' }}"
       data-preserve-draft data-dirty-track
@@ -25,7 +25,7 @@
     </select>
     {% endcall %}
     {% endif %}
-    {% call ui.param(t('web.research.source_form.value'), for_id="source-value", note=t('web.research.source_form.value_hint'), track=False) %}
+    {% call ui.param(t('web.research.source_form.value'), for_id="source-value", track=False) %}
     {{ ui.line_field("source-value", "value", value, literal=True, invalid=error is not none, maxlength=200) }}
     {% endcall %}
   </div>

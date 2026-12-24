@@ -46,7 +46,6 @@ from beehive.web.link_safety import safe_external_href
 from beehive.source_labels import parse_source_config, source_display_name
 from beehive.web.admin.common import (
     _admin_source_label,
-    _channel_kind_label,
     _confirm_error,
     _confirmation_matches,
     _render_admin,
@@ -67,73 +66,61 @@ def _source_type_options(t: Localizer) -> tuple[dict, ...]:
         {
             "type_key": "reddit_subreddit",
             "input_id": "type-reddit",
-            "hint": t.text("web.admin.source_type_hint.reddit_subreddit"),
             "label": t.text("web.source_type.reddit_subreddit"),
         },
         {
             "type_key": "google_news_query",
             "input_id": "type-google",
-            "hint": t.text("web.admin.source_type_hint.google_news_query"),
             "label": t.text("web.source_type.google_news_query"),
         },
         {
             "type_key": "rss_feed",
             "input_id": "type-rss",
-            "hint": t.text("web.admin.source_type_hint.rss_feed"),
             "label": t.text("web.source_type.rss_feed"),
         },
         {
             "type_key": "hackernews_stories",
             "input_id": "type-hn-stories",
-            "hint": t.text("web.admin.source_type_hint.hackernews_stories"),
             "label": t.text("web.source_type.hackernews_stories"),
         },
         {
             "type_key": "hackernews_query",
             "input_id": "type-hn-query",
-            "hint": t.text("web.admin.source_type_hint.hackernews_query"),
             "label": t.text("web.source_type.hackernews_query"),
         },
         {
             "type_key": "rbnz_news",
             "input_id": "type-rbnz",
-            "hint": t.text("web.admin.source_type_hint.rbnz_news"),
             "label": t.text("web.source_type.rbnz_news"),
         },
         {
             "type_key": "nz_government_news",
             "input_id": "type-nz-gov",
-            "hint": t.text("web.admin.source_type_hint.nz_government_news"),
             "label": t.text("web.source_type.nz_government_news"),
         },
         {
             "type_key": "federal_reserve_news",
             "input_id": "type-fed",
-            "hint": t.text("web.admin.source_type_hint.federal_reserve_news"),
             "label": t.text("web.source_type.federal_reserve_news"),
         },
         {
             "type_key": "shopify_collection",
             "input_id": "type-shopify",
-            "hint": t.text("web.admin.source_type_hint.shopify_collection"),
             "label": t.text("web.source_type.shopify_collection"),
         },
         {
             "type_key": "land_sea_collection",
             "input_id": "type-land-sea",
-            "hint": t.text("web.admin.source_type_hint.land_sea_collection"),
             "label": t.text("web.source_type.land_sea_collection"),
         },
         {
             "type_key": "international_clearance",
             "input_id": "type-international-clearance",
-            "hint": t.text("web.admin.source_type_hint.international_clearance"),
             "label": t.text("web.source_type.international_clearance"),
         },
         {
             "type_key": "all_about_auctions",
             "input_id": "type-all-about-auctions",
-            "hint": t.text("web.admin.source_type_hint.all_about_auctions"),
             "label": t.text("web.source_type.all_about_auctions"),
         },
     )
@@ -458,19 +445,19 @@ def _render_source_form_page(
         error_field = "source-type"
     if mode == "edit":
         page_heading = t.text("web.admin.source_edit.heading")
-        page_lede = (
+        page_meta = (
             t.text(
                 "web.admin.source_edit.meta",
                 source=source_display_name(source, t),
                 channel=channel["name"],
             )
             if source is not None
-            else t.text("web.admin.source_edit.lede", channel=channel["name"])
+            else None
         )
         submit_label = t.text("web.admin.source_edit.submit")
     else:
         page_heading = t.text("web.admin.source_new.heading")
-        page_lede = t.text("web.admin.source_new.lede", channel=channel["name"])
+        page_meta = None
         submit_label = t.text("web.admin.source_new.submit")
     if channel.get("setup_stage"):
         submit_label = t.text("web.admin.task.continue")
@@ -498,9 +485,8 @@ def _render_source_form_page(
                 if source is not None
                 else t.text("web.admin.source_new.name_placeholder")
             ),
-            "channel_kind_label": _channel_kind_label(channel_kind, t),
             "page_heading": page_heading,
-            "page_lede": page_lede,
+            "page_meta": page_meta,
             "submit_label": submit_label,
             "source_name": source_name,
             **values,

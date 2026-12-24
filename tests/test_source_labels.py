@@ -1,7 +1,7 @@
 import pytest
 
 from beehive.localization import localizer_for
-from beehive.source_labels import derived_source_label, source_display_name, source_label
+from beehive.source_labels import derived_source_label, reading_source_label, source_display_name, source_label
 
 
 @pytest.fixture
@@ -50,8 +50,5 @@ def test_unreadable_config_still_gets_a_label(t):
     assert source_display_name({"type": "rbnz_news"}, t) == "RBNZ News"
 
 
-def test_channel_source_line_names_the_clearance_retailer(t):
-    from beehive.web.public import _source_summary
-
-    sources = [{"type": "international_clearance", "config": '{"retailer": "end"}'}]
-    assert _source_summary(sources, t) == "END."
+def test_reading_label_names_the_clearance_retailer(t):
+    assert reading_source_label("international_clearance", {"retailer": "end"}, t) == "END."

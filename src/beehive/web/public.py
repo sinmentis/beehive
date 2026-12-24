@@ -82,7 +82,6 @@ from beehive.featured import featured_utc_bounds, load_featured_window_days
 from beehive.domain.channels import ReadModel
 from beehive.localization import Localizer
 from beehive.scheduling import HOST_TZ
-from beehive.source_labels import parse_source_config, reading_source_label
 from beehive.web.deep_read_view import (
     ALLOWED_ORIGINS,
     brief_url,
@@ -99,7 +98,6 @@ from beehive.web.deps import (
     verify_csrf,
 )
 from beehive.web.formatting import (
-    fetch_stats_label,
     freshness_exact_time,
     freshness_label,
     host_local_time_label,
@@ -169,17 +167,6 @@ def _url_without(request: Request, keys: frozenset[str]) -> str:
         if pair and unquote_plus(pair.partition("=")[0]) not in keys
     ]
     return f"{request.url.path}?{'&'.join(kept)}" if kept else request.url.path
-
-
-def _source_summary(sources: list[dict], t: Localizer) -> str:
-    """The Channel page's "Sources: r/PersonalFinanceNZ, ..." line: the Owner's name for each
-    Source, else its reader-facing label, each store named once."""
-    labels = [
-        str(s.get("name") or "").strip()
-        or reading_source_label(s["type"], parse_source_config(s["config"]), t)
-        for s in sources
-    ]
-    return t.text("web.channel.source_list_separator").join(dict.fromkeys(labels))
 
 
 def _monitor_page_url(
@@ -792,8 +779,6 @@ def channel_drilldown(
         "page": page,
         "freshness": freshness_label(sources, t),
         "freshness_exact": freshness_exact_time(sources),
-        "fetch_stats": fetch_stats_label(sources, t),
-        "source_summary": _source_summary(sources, t),
         "is_admin": is_admin,
         "csrf_token": csrf_token,
         "monitor_previous_url": None,

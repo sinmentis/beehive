@@ -4,7 +4,7 @@
 {% set current_page = "research" %}
 {% set crumbs = [(t('web.research.new.heading'), None)] %}
 {% block content %}
-<div class="page-head"><div><h1>{{ t('web.research.new.heading') }}</h1><p class="page-meta">{{ t('web.research.new.lede') }}</p></div></div>
+<div class="page-head"><div><h1>{{ t('web.research.new.heading') }}</h1></div></div>
 {% if error %}{{ ui.flash(error, 'danger') }}{% endif %}
 <form method="post" action="/research/new/preview" class="research-form"
       data-preserve-draft data-dirty-track data-keep-draft data-draft-key="research-new"
@@ -12,10 +12,10 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <h2 id="question"><span>{{ t('web.workspace.new.question_heading') }}</span></h2>
   <div class="params">
-    {% call ui.param(t('web.research.new.question_label'), for_id="research-question", note=t('web.research.new.question_hint'), track=False) %}
+    {% call ui.param(t('web.research.new.question_label'), for_id="research-question", track=False) %}
     <textarea class="inp" id="research-question" name="question" required maxlength="{{ max_question_length }}"{% if error %} aria-invalid="true"{% endif %}>{{ question }}</textarea>
     {% endcall %}
-    {% call ui.param(t('web.research.new.keyword_label'), for_id="research-keyword", note=t('web.research.new.keyword_hint'), track=False) %}
+    {% call ui.param(t('web.research.new.keyword_label'), for_id="research-keyword", track=False) %}
     {{ ui.line_field("research-keyword", "keyword", keyword, maxlength=max_keyword_length) }}
     {% endcall %}
   </div>
@@ -26,19 +26,18 @@
     <div class="pick">
       {% for option in connector_options %}
       <label class="pick-row" for="connector-{{ option.connector_type }}"><input type="checkbox" id="connector-{{ option.connector_type }}" name="connectors" value="{{ option.connector_type }}"{{ " checked" if option.checked }}>
-        <span class="pick-name">{{ option.label }}</span><span class="pick-desc">{{ t('web.workspace.new.uses_keyword') if option.needs_keyword else t('web.workspace.new.fixed_feed') }}</span><span class="pick-side"></span></label>
+        <span class="pick-name">{{ option.label }}</span><span class="pick-side"></span></label>
       {% endfor %}
     </div>
   </fieldset>
   <div class="params research-reddit">
-    {% call ui.param(t('web.research.new.reddit_label'), for_id="research-reddit", note=t('web.research.new.reddit_hint'), track=False) %}
+    {% call ui.param(t('web.research.new.reddit_label'), for_id="research-reddit", track=False) %}
     <div class="prefixed"><span>r/</span><input class="inp" id="research-reddit" type="text" name="reddit_subreddit" value="{{ reddit_subreddit }}" maxlength="{{ max_subreddit_length }}" autocomplete="off" spellcheck="false" autocapitalize="off"></div>
     {% endcall %}
   </div>
   <div class="savebar">
     <button class="btn btn-primary" type="submit">{{ t('web.research.new.preview_action') }}</button>
     <a class="btn" href="/research">{{ t('web.research.new.cancel') }}</a>
-    <span class="hint">{{ t('web.workspace.new.preview_hint') }}</span>
     {{ ui.draft_controls() }}
   </div>
 </form>
