@@ -30,7 +30,7 @@ the reverse proxy.
 
 | Path | Purpose |
 |------|---------|
-| `../Containerfile` | Single shared image for every role; `ENTRYPOINT` is bare `python`, each unit supplies its own `-m scripts...` invocation |
+| `../Containerfile` | Single shared image for every role, with pinned base digests and dependencies from `uv.lock` (`uv sync --locked`); `ENTRYPOINT` is bare `python`, each unit supplies its own `-m scripts...` invocation |
 | `quadlet/beehive-data.volume` | Named Podman volume backing `/data` (the SQLite DB), shared by all containers below |
 | `quadlet/beehive-web.container` | Always-on web app — `PublishPort=127.0.0.1:8095:8000`, `Restart=always` |
 | `quadlet/beehive-jobs.container` | Always-on jobs worker (ADR-0012) — scheduled fetching, "Fetch now", deep reads, digests and reminders, `Restart=always` |
@@ -80,21 +80,73 @@ systemctl --user start beehive-backup.service   # take one now; see journalctl -
 
 Restore:
 
-1. Pause Beehive (the dashboard's pause, or stop `beehive-web.service`, `beehive-jobs.service`
-   and `beehive-research.service`).
-2. Move the current database aside, keeping its WAL files with it:
+1. Stop everything that opens the database. The dashboard's pause does not cover Civic, whose
+   maintenance job would otherwise create a new empty database within five minutes, and the
+   write-ahead log of that empty database would replace the restored content without an error.
+
+   ```bash
+   systemctl --user stop beehive-civic.timer beehive-civic-maintenance.timer \
+     beehive-backup.timer beehive-civic.service beehive-civic-maintenance.service \
+     beehive-web.service beehive-jobs.service beehive-research.service
+   podman ps --filter volume=beehive-data   # must list nothing
+   ```
+
+2. Check the archive, then unpack it beside the database under another name:
 
    ```bash
    VOL=~/.local/share/containers/storage/volumes/beehive-data/_data
+   ARCHIVE=~/backups/beehive/beehive-YYYYMMDD-HHMMSS.db.gz
+   ~/.local/bin/verify-beehive-backup.py "$ARCHIVE"      # prints the item count and the schema version
+   gunzip -c "$ARCHIVE" > "$VOL/beehive.db.restore"
+   ```
+
+3. Move the current database aside, keeping its WAL files with it, and put the restored file in
+   its place. No `beehive.db-wal` or `beehive.db-shm` may be left beside it:
+
+   ```bash
    for f in beehive.db beehive.db-wal beehive.db-shm; do
      [ -e "$VOL/$f" ] && mv "$VOL/$f" "$VOL/$f.before-restore"
    done
-   gunzip -c ~/backups/beehive/beehive-YYYYMMDD-HHMMSS.db.gz > "$VOL/beehive.db"
+   ls "$VOL"/beehive.db*                    # only .before-restore files and beehive.db.restore
+   mv "$VOL/beehive.db.restore" "$VOL/beehive.db"
    ```
 
-3. Resume. The first process to start migrates an older archive to the current schema version.
-   A build older than the archive's compatible schema version refuses to start rather than write
-   to it (see [Releases](#releases)).
+4. Start `beehive-web.service`, `beehive-jobs.service`, `beehive-research.service` and
+   `beehive-backup.timer` again. The first process to start migrates an older archive to the
+   current schema version. A build older than the archive's compatible schema version refuses to
+   start rather than write to it (see [Releases](#releases)). Check that the channels show the
+   content you expect.
+
+5. If you use Civic, settle what it published after the backup before you start its timers. The
+   restored database does not know those Batches, so the next daily run would send the same news
+   to PartyMap again under new idempotency keys, and maintenance would fail on every outcome file
+   whose key it does not know. Move exactly those files aside. An outcome that arrived after the
+   backup for a Batch from before it must stay, because it is what settles that Batch.
+
+   ```bash
+   INTAKE=~/.local/share/partymap-intake
+   find "$INTAKE" -type f -newer "$ARCHIVE"  # everything Civic and PartyMap wrote since the backup
+   python3 - "$VOL/beehive.db" "$INTAKE" <<'EOF'
+   import json, sqlite3, sys
+   from pathlib import Path
+
+   database, intake = sys.argv[1], Path(sys.argv[2])
+   known = {key for key, in sqlite3.connect(database).execute(
+       "SELECT idempotency_key FROM civic_batches")}
+   aside = intake / "before-restore"
+   aside.mkdir(exist_ok=True)
+   for path in (*intake.glob("inbox/*.json"), *intake.glob("outcomes/*.json")):
+       data = json.loads(path.read_text(encoding="utf-8"))
+       if data.get("batch", data)["idempotency_key"] not in known:
+           print("moving aside", path)
+           path.rename(aside / f"{path.parent.name}-{path.name}")
+   EOF
+   ```
+
+   If the first command lists envelopes in `processed/accepted`, PartyMap already has that news.
+   Expect one repeated Batch from the next daily run and reject the duplicates in PartyMap. Then
+   start `beehive-civic.timer` and `beehive-civic-maintenance.timer`. See
+   [Civic publication reliability](../docs/civic-publication-reliability.md#historical-records-and-rollout).
 
 ## Releases
 
@@ -128,8 +180,26 @@ deploy/release.sh migrate "$TAG"     # takes a backup, then migrates the schema 
 git tag -a "v$TAG" HEAD -m "v$TAG"
 git push origin "refs/tags/v$TAG"
 deploy/release.sh promote "$TAG"     # old image becomes :rollback, :latest -> $TAG, waits for /readyz
-deploy/release.sh prune              # keep only the current and rollback release images
+deploy/release.sh prune              # drop release images no unit or rollback still needs
 ```
+
+An image that failed `promote`'s checks never becomes `:rollback`. The script marks the last image
+that passed as `:good`, so after a bad release you can promote the fix directly and still have the
+last working image to go back to.
+
+The two Civic units run an image of their own but share the database, so they must move with every
+release. Once a release raises the compatible schema version, an older Civic image stops with
+`SchemaTooNewError`, which only the journal shows. What to do depends on the installed `Image=`:
+
+- `localhost/beehive:civic`, as in this repository: nothing. `build` also builds
+  `civic-$TAG`, `promote` moves `:civic` to it and keeps the old one as `:civic-rollback`, and
+  `promote rollback` swaps those too. A Civic job that starts between `migrate` and `promote`
+  can fail: maintenance recovers by itself, but if the 06:30 daily run was the one, start
+  `beehive-civic.service` once after `promote`.
+- A tag of your own: the script never changes it. `migrate` tells you when that image is too old
+  for the migrated database, and `promote` refuses until both units name a compatible one. After
+  `migrate`, set `Image=localhost/beehive:civic-$TAG` in both units and run
+  `systemctl --user daemon-reload`. Set it back yourself if you roll back.
 
 After the healthy deployment, publish the matching GitHub Release with a short summary from
 `CHANGELOG.md`. Release tags and GitHub Releases form the permanent version history. Fetch tags
@@ -151,6 +221,13 @@ deploy/release.sh promote rollback
 `podman image prune`, because other projects share the image store.
 
 ## One-time upgrade tasks
+
+Release 1.5.0 uses schema version 11, which only adds to version 10, so 1.4.x images can still open
+the migrated database. Two things to do once:
+
+- Behind Cloudflare, add `TRUST_CLOUDFLARE_HEADERS=1` next to `TRUSTED_PROXY_IPS` in the installed web
+  unit (see the reverse proxy section). Without it the `CF-*` headers are ignored.
+- Install the updated release script and units from this checkout before you build.
 
 Release 1.4.0 requires schema version 10. The backed-up migration copies each email group's
 minimum product discount into the Monitor policy table when the group has a Monitor channel, then
@@ -318,9 +395,9 @@ az communication list-key --name <your-acs-resource> -g <your-resource-group> \
 ## Reverse proxy and client addresses
 
 The login rate limiter locks out a source address after five failed attempts. It reads the source
-from the TCP peer by default, and only honours a `CF-Connecting-IP` or `X-Forwarded-For` header
-when the peer is listed in `TRUSTED_PROXY_IPS` (comma-separated addresses or CIDR blocks). Without
-that, any client could send its own header and get a fresh five-attempt budget per request.
+from the TCP peer by default, and only honours a forwarded header when the peer is listed in
+`TRUSTED_PROXY_IPS` (comma-separated addresses or CIDR blocks). Without that, any client could send
+its own header and get a fresh five-attempt budget per request.
 
 Set it to the address your proxy's traffic arrives from **as seen inside the container**, which is
 the container network gateway, not the proxy's public address:
@@ -331,6 +408,20 @@ podman inspect beehive-web --format '{{.NetworkSettings.Gateway}}'
 
 Leaving it unset is safe; it just means every remote client is attributed to that one gateway
 address, so the per-IP limit behaves like a global one.
+
+A client can put anything in these headers before your proxy sees the request, so what the proxy
+does with them matters:
+
+- **`X-Forwarded-For`**: the proxy must add the address it saw at the end, or replace the header.
+  nginx (`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`), Caddy and Traefik do. A
+  proxy that passes the client's header on unchanged must not be listed. Beehive reads the header
+  from the right and uses the first address that is not in `TRUSTED_PROXY_IPS`, so with several
+  proxies in a row, list all of them.
+- **`CF-Connecting-IP` and `CF-IPCountry`**: ignored unless `TRUST_CLOUDFLARE_HEADERS=1`. Set it
+  only when every request reaches the proxy through Cloudflare (a Cloudflare Tunnel, or a firewall
+  that lets in only Cloudflare's addresses). Any other proxy hands these headers on exactly as the
+  client wrote them. The setting has no effect without `TRUSTED_PROXY_IPS`. Without it the country
+  of a sign-in attempt is recorded as unknown.
 
 No Reddit credential is needed: the jobs worker's Reddit connector reads Reddit's public,
 unauthenticated Atom RSS feed (`https://www.reddit.com/r/<subreddit>/hot/.rss`), not the OAuth
@@ -380,7 +471,7 @@ journalctl --user -u beehive-jobs.service -n 200 --no-pager | grep -i -e digest 
 
 ## Jobs worker (ADR-0012)
 
-`beehive-jobs.container` runs `scripts/run_jobs.py`, one process with six lanes. Each lane runs
+`beehive-jobs.container` runs `scripts/run_jobs.py`, one process with seven lanes. Each lane runs
 one job at a time on its own thread:
 
 | Lane | What it runs | When |
@@ -391,6 +482,7 @@ one job at a time on its own thread:
 | Deep reads | The oldest queued article brief | Within 5 seconds of the request |
 | Email | Research-completion emails and due Email Group digests | At start-up and every 15 minutes |
 | Reminders | Due Tracker reminders | At start-up and every 5 minutes |
+| Clean-up | Deletes expired sessions, undo data past its seven days and the item copies of rule operations that ended over 30 days ago | At start-up and once a day |
 
 The two fetch lanes and rule lane never work on the same Channel at once. Draft Channels wait for
 explicit activation. Applies yield after each batch without using failure retries, rotate fairly,
@@ -401,9 +493,9 @@ Only one process runs jobs at a time: the worker holds a file lock (`flock`) on
 `beehive.db.jobs.lock` beside the database until it exits, and a second worker started against the
 same database waits until the first stops. A job that fails is logged and its lane moves on; the
 Channel's Sources show the error in the admin. A job that runs past its lane's limit (60 minutes
-for a fetch or rule batch, 30 for a deep read or an email pass, 15 for reminders) makes the worker
-hand back its claims and exit, and systemd restarts it. The stuck
-job's own claim counts as a failed try: a "Fetch now" request is dropped after three tries, and
+for a fetch or rule batch, 30 for a deep read, an email pass or the clean-up, 15 for reminders)
+makes the worker hand back its claims and exit, and systemd restarts it. The stuck job's own claim
+counts as a failed try: a "Fetch now" request is dropped after three tries, and
 a deep read is marked failed so it can be retried from its page. The admin's **System** chapter
 shows when the worker last checked in, what is waiting, and any lane that has been busy for too
 long.
@@ -445,7 +537,8 @@ party-per-Watch layout fails before enqueueing.
 
 The repository Civic Quadlet templates use `Image=localhost/beehive:civic`, not the shared
 `:latest` image. Build the dedicated image from the repository root before installing the Civic
-units or enabling their timers:
+units or enabling their timers. Once the units are installed, `deploy/release.sh` builds and
+promotes it with every release (see [Releases](#releases)):
 
 ```bash
 podman build -t localhost/beehive:civic -f deploy/Containerfile.civic .
@@ -454,10 +547,9 @@ podman build -t localhost/beehive:civic -f deploy/Containerfile.civic .
 This recipe pins the Python and uv image digests and installs dependencies from `uv.lock` with
 `uv sync --locked --no-dev --extra ai --extra email --no-editable`.
 
-Treat `:civic` as the local staging tag. For an integrated rollout, assign the built image a
-unique release tag and set `Image=` in both installed Civic units to that same tag before
-reloading or restarting them. Never reuse a release tag. Retain the previous release image for
-rollback. Once the replacement is healthy, remove superseded stopped containers and older images,
+`:civic` moves with each release. To control Civic's version yourself instead, set `Image=` in both
+installed Civic units to the same unique release tag, such as `civic-1.4.1`, before reloading or
+restarting them. Never reuse a release tag. Retain the previous release image for rollback. Once the replacement is healthy, remove superseded stopped containers and older images,
 keeping the current image and one rollback image. Do not prune named volumes, database data, or
 spool artifacts as image cleanup.
 
@@ -528,7 +620,10 @@ by Worker, spool, outcome, and recovery events. systemd limits each service to 1
 each command run.
 
 For a read-only health snapshot, run the image without network access or credentials and mount
-both stores read-only:
+both stores read-only. At least one Beehive service must be running: SQLite needs the shared
+memory file that an open connection keeps beside the database, and cannot create it on a read-only
+mount. With everything stopped the command reports `diagnostic_failed`; drop the `:ro` from the
+`/data` mount then (the script itself still opens the database read-only):
 
 ```bash
 podman run --rm --network=none --read-only \
@@ -594,15 +689,10 @@ podman exec -it beehive-research python -m scripts.run_research_worker --reconci
 
 ### Rollout / rollback
 
-```bash
-# Rebuild the shared image, then restart the worker to pick it up:
-podman build -t localhost/beehive:latest -f Containerfile .
-systemctl --user restart beehive-research.service
-
-# Roll back to a previously tagged image if a rollout misbehaves:
-podman tag localhost/beehive:<previous-tag> localhost/beehive:latest
-systemctl --user restart beehive-research.service
-```
+Release and roll back with `deploy/release.sh`, as for every other unit (see
+[Releases](#releases)). Do not build straight to `:latest` for this worker alone: that skips the
+clean-commit check, the backup and `:rollback`, and lets the worker migrate the database while the
+other units still run the old image.
 
 `beehive-research.service`'s `TimeoutStopSec=60` gives the worker's own graceful shutdown (default
 30s grace, see `RESEARCH_WORKER_SHUTDOWN_GRACE_SECONDS` above) room to finish before systemd sends

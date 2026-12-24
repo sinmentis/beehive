@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import gzip
+import socket
+import threading
+import time
 import urllib.request
 import zlib
 from email.message import Message
@@ -10,7 +13,9 @@ from urllib.error import HTTPError, URLError
 
 import pytest
 
+from beehive import url_safety
 from beehive.connectors.http import (
+    DEFAULT_MAX_BYTES,
     ConnectorHttpError,
     ConnectorHttpErrorKind,
     fetch_bytes,
@@ -20,17 +25,13 @@ from beehive.connectors.http import (
     post_json_browser_tls,
 )
 from beehive.connectors.http import (_ALLOWED_HOSTS_ATTR, UnsafeRedirectError,
+                                      _attempt_seconds, _install_validating_opener,
                                       _ValidatingRedirectHandler)
 from tests.connectors.http_stubs import urlopen_response
 
 _URL = "https://example.com/feed.json"
-
-
-@pytest.fixture(autouse=True)
-def _skip_dns(monkeypatch):
-    """Every test here is about HTTP behaviour, not about SSRF classification (which
-    tests/test_url_safety.py covers), so resolution is pinned to a public address."""
-    monkeypatch.setattr("beehive.url_safety._resolve", lambda hostname: ["93.184.216.34"])
+_REAL_SLEEP = time.sleep  # the retry tests patch time.sleep for the whole process
+_REAL_RESOLVE = url_safety._resolve  # before the package's offline fixture replaces it
 
 
 def _http_error(code: int, headers=None) -> HTTPError:
@@ -247,6 +248,17 @@ def test_malformed_compressed_body_is_a_protocol_error():
             b"not gzip",
             headers={"Content-Encoding": "gzip"},
         )
+
+        with pytest.raises(ConnectorHttpError) as excinfo:
+            fetch_bytes(_URL)
+
+    assert excinfo.value.kind is ConnectorHttpErrorKind.PROTOCOL
+
+
+def test_a_compressed_body_with_trailing_data_is_a_protocol_error():
+    with patch("beehive.connectors.http.urllib.request.urlopen") as urlopen:
+        urlopen.return_value = urlopen_response(
+            gzip.compress(b"payload") + b"junk", headers={"Content-Encoding": "gzip"})
 
         with pytest.raises(ConnectorHttpError) as excinfo:
             fetch_bytes(_URL)
@@ -511,21 +523,15 @@ def test_a_redirect_to_a_non_standard_port_is_refused():
         _redirect_request("http://127.0.0.1:8000/admin", allowed_hosts=None)
 
 
-def test_a_redirect_to_a_private_address_is_refused(monkeypatch):
-    """The module-level `_skip_dns` fixture pins resolution to a public address so the other
-    tests here stay about HTTP behaviour; this one restores real classification, because
-    "an allow-listed host redirects to a private address" is precisely the case the handler
-    exists for."""
-    monkeypatch.setattr("beehive.url_safety._resolve", lambda hostname: [hostname])
+def test_a_redirect_to_a_private_address_is_refused():
     with pytest.raises(UnsafeRedirectError) as excinfo:
         _redirect_request("http://10.0.0.5/admin", allowed_hosts=None)
     assert "prohibited address" in str(excinfo.value)
 
 
-def test_a_redirect_to_cloud_metadata_is_refused_even_with_no_allowlist(monkeypatch):
+def test_a_redirect_to_cloud_metadata_is_refused_even_with_no_allowlist():
     """The link-local metadata address is the canonical SSRF target, and a caller that passed no
     allow-list is still protected by the address rules."""
-    monkeypatch.setattr("beehive.url_safety._resolve", lambda hostname: [hostname])
     with pytest.raises(UnsafeRedirectError) as excinfo:
         _redirect_request("http://169.254.169.254/latest/meta-data/", allowed_hosts=None)
     assert "169.254.169.254" in str(excinfo.value)
@@ -602,3 +608,316 @@ def test_a_stubbed_response_never_yields_a_mock_final_url():
         result = fetch_bytes("https://www.rbnz.govt.nz/feeds/news", allowed_hosts=_ALLOWED)
     assert isinstance(result.final_url, str)
     assert result.final_url == "https://www.rbnz.govt.nz/feeds/news"
+
+
+# ============================================================================
+# Real sockets: pinned connections, the total time limit, incomplete bodies
+# ============================================================================
+
+_LOOPBACK = "127.0.0.1"
+
+
+class _Server:
+    """A raw loopback server. `answer(conn)` writes one response; a connection that arrives when
+    none is left is only accepted. `requests` holds the first bytes of each connection."""
+
+    def __init__(self, *answers):
+        self.requests: list[bytes] = []
+        self._answers = list(answers)
+        self._listener = socket.create_server((_LOOPBACK, 0))
+        self.port = self._listener.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                conn, _ = self._listener.accept()
+            except OSError:
+                return
+            with conn:
+                self.requests.append(conn.recv(65536))
+                if self._answers:
+                    try:
+                        self._answers.pop(0)(conn)
+                    except OSError:
+                        pass  # the client gave up first
+
+    def close(self):
+        self._listener.close()
+
+
+def _sends(raw: bytes):
+    return lambda conn: conn.sendall(raw)
+
+
+def _trickles(prefix: bytes):
+    """Sends `prefix`, then one byte at a time, each well inside the read timeout."""
+
+    def answer(conn):
+        conn.sendall(prefix)
+        for _ in range(200):
+            conn.sendall(b"a")
+            _REAL_SLEEP(0.02)
+
+    return answer
+
+
+@pytest.fixture
+def serve(monkeypatch):
+    """Starts a loopback server that the client is allowed to reach: its port and address pass
+    the URL rules, and no proxy from the environment gets in between."""
+    servers = []
+
+    def start(*answers) -> _Server:
+        server = _Server(*answers)
+        servers.append(server)
+        monkeypatch.setattr(url_safety, "_FETCH_ALLOWED_PORTS", frozenset({server.port}))
+        return server
+
+    for name in ("http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    monkeypatch.setattr(url_safety, "_resolve", lambda hostname: [_LOOPBACK])
+    monkeypatch.setattr(url_safety, "is_prohibited_address", lambda ip: False)
+    monkeypatch.setattr("beehive.connectors.http.time.sleep", lambda seconds: None)
+    # The installed opener read the proxy settings when it was built, so build it afresh.
+    monkeypatch.setattr(urllib.request, "_opener", None)
+    _install_validating_opener()
+    yield start
+    for server in servers:
+        server.close()
+
+
+def _response(body: bytes, *headers: str, length: int | None = None) -> bytes:
+    lines = ["HTTP/1.1 200 OK", *headers]
+    if length is not None:
+        lines.append(f"Content-Length: {length}")
+    return "\r\n".join([*lines, "", ""]).encode() + body
+
+
+def _refuse_dns(monkeypatch):
+    """Any lookup of a name (not an address literal) while connecting fails the test."""
+    real = socket.getaddrinfo
+
+    def getaddrinfo(host, *args, **kwargs):
+        assert host == _LOOPBACK, f"{host!r} was resolved a second time"
+        return real(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+
+
+def test_the_connection_goes_to_the_checked_address_and_keeps_the_host_name(serve, monkeypatch):
+    """A name resolved again at connect time could answer with another, unchecked address."""
+    server = serve(_sends(_response(b"ok", length=2)))
+    _refuse_dns(monkeypatch)
+
+    result = fetch_bytes(f"http://shop.example:{server.port}/x")
+
+    assert result.body == b"ok"
+    assert f"Host: shop.example:{server.port}".encode() in server.requests[0]
+
+
+def test_a_redirect_hop_connects_to_its_own_checked_address(serve, monkeypatch):
+    server = serve()
+    server._answers = [
+        _sends(f"HTTP/1.1 302 Found\r\nLocation: http://b.example:{server.port}/y\r\n"
+               "Content-Length: 0\r\n\r\n".encode()),
+        _sends(_response(b"moved", length=5)),
+    ]
+    addresses = {"a.example": _LOOPBACK, "b.example": "127.0.0.2"}
+    monkeypatch.setattr(url_safety, "_resolve", lambda host: [addresses[host]])
+    connected = []
+    real_connect = socket.create_connection
+    monkeypatch.setattr(
+        socket, "create_connection",
+        lambda address, *args: connected.append(address[0]) or real_connect(
+            (_LOOPBACK, address[1]), *args))
+
+    result = fetch_bytes(f"http://a.example:{server.port}/x")
+
+    assert result.body == b"moved"
+    assert result.final_url == f"http://b.example:{server.port}/y"
+    assert connected == [_LOOPBACK, "127.0.0.2"]
+    assert b"Host: b.example" in server.requests[1]
+
+
+def test_the_next_checked_address_is_tried_when_one_refuses(serve, monkeypatch):
+    server = serve(_sends(_response(b"ok", length=2)))
+    monkeypatch.setattr(url_safety, "_resolve", lambda host: ["127.0.0.9", _LOOPBACK])
+
+    assert fetch_bytes(f"http://shop.example:{server.port}/x", max_attempts=1).body == b"ok"
+
+
+def test_https_keeps_the_host_name_for_tls(serve, monkeypatch):
+    server = serve()
+    _refuse_dns(monkeypatch)
+
+    with pytest.raises(ConnectorHttpError) as excinfo:
+        fetch_bytes(f"https://shop.example:{server.port}/x", max_attempts=1)
+
+    assert excinfo.value.kind is ConnectorHttpErrorKind.TRANSIENT
+    assert b"shop.example" in server.requests[0]  # the server name in the TLS ClientHello
+
+
+def test_a_proxy_from_the_environment_is_still_used(serve, monkeypatch):
+    server = serve(_sends(_response(b"via proxy", length=9)))
+    monkeypatch.setenv("http_proxy", f"http://{_LOOPBACK}:{server.port}")
+    monkeypatch.setenv("https_proxy", f"http://{_LOOPBACK}:{server.port}")
+    monkeypatch.setenv("no_proxy", "")
+    monkeypatch.setattr(url_safety, "_resolve", lambda host: ["93.184.216.34"])
+    monkeypatch.setattr(url_safety, "_FETCH_ALLOWED_PORTS", frozenset({80, 443}))
+    _install_validating_opener()
+
+    assert fetch_bytes("http://shop.example/x").body == b"via proxy"
+    with pytest.raises(ConnectorHttpError):
+        fetch_bytes("https://shop.example/x", max_attempts=1)
+
+    assert server.requests[0].startswith(b"GET http://shop.example/x HTTP/1.1")
+    assert server.requests[1].startswith(b"CONNECT shop.example:443 HTTP/1.1")
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [b"HTTP/1.1 200 OK\r\nX-Slow: ", _response(b"", length=5000), _response(b"")],
+    ids=["headers", "body", "body-without-length"],
+)
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_a_trickling_origin_runs_out_of_total_time(serve, monkeypatch, prefix, scheme):
+    """Every byte arrives inside the read timeout, so only a limit on the whole attempt ends it.
+    Over https the same bytes stall the TLS handshake."""
+    if scheme == "https":
+        prefix = b"\x16\x03\x03\x40\x00"  # a TLS record header announcing 16 KiB
+    server = serve(*[_trickles(prefix)] * 3)
+    monkeypatch.setattr("beehive.connectors.http._MIN_ATTEMPT_SECONDS", 0.3)
+    monkeypatch.setattr("beehive.connectors.http._ATTEMPT_TIMEOUT_FACTOR", 0)
+    started = time.monotonic()
+
+    with pytest.raises(ConnectorHttpError, match="no complete response within") as excinfo:
+        fetch_bytes(f"{scheme}://slow.example:{server.port}/", timeout=5)
+
+    assert excinfo.value.kind is ConnectorHttpErrorKind.TRANSIENT
+    assert time.monotonic() - started < 2
+    assert len(server.requests) == 1  # it would only trickle again
+
+
+@pytest.mark.parametrize("prefix", [b"HTTP/1.1 200 OK\r\nX-Slow: ", _response(b"", length=5000)])
+def test_a_trickling_browser_tls_post_runs_out_of_total_time(serve, monkeypatch, prefix):
+    server = serve(*[_trickles(prefix)] * 3)
+    monkeypatch.setattr("beehive.connectors.http._MIN_ATTEMPT_SECONDS", 0.3)
+    monkeypatch.setattr("beehive.connectors.http._ATTEMPT_TIMEOUT_FACTOR", 0)
+
+    with pytest.raises(ConnectorHttpError, match="no complete response within") as excinfo:
+        post_json_browser_tls(f"http://slow.example:{server.port}/", {}, timeout=5)
+
+    assert excinfo.value.kind is ConnectorHttpErrorKind.TRANSIENT
+    # The name does not exist, so reaching the server at all shows the pinned address in use.
+    assert f"Host: slow.example:{server.port}".encode() in server.requests[0]
+    assert len(server.requests) == 1
+
+
+def test_the_total_time_limit_leaves_room_for_the_largest_page_on_a_slow_link():
+    for timeout in (15, 20, 30, 45, 60):
+        assert _attempt_seconds(timeout) >= DEFAULT_MAX_BYTES * 8 / 400_000
+        assert _attempt_seconds(timeout) >= 3 * timeout
+
+
+_WHOLE = gzip.compress(b"payload " * 100)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        _response(b"half a pa", length=20),
+        _response(b"", length=20),
+        _response(b"14\r\nhalf a pa", "Transfer-Encoding: chunked"),
+        _response(_WHOLE[:-10], "Content-Encoding: gzip"),
+        b"garbage\r\n\r\n",
+        b"",
+    ],
+    ids=["short", "no-body", "short-chunk", "short-gzip", "bad-status-line", "no-response"],
+)
+def test_a_response_cut_off_early_is_retried_then_transient(serve, raw):
+    server = serve(_sends(raw), _sends(_response(b"whole", length=5)))
+    assert fetch_bytes(f"http://shop.example:{server.port}/").body == b"whole"
+
+    server = serve(*[_sends(raw)] * 3)
+    with pytest.raises(ConnectorHttpError) as excinfo:
+        fetch_bytes(f"http://shop.example:{server.port}/")
+    assert excinfo.value.kind is ConnectorHttpErrorKind.TRANSIENT
+    assert len(server.requests) == 3
+
+
+# ============================================================================
+# Name resolution and unusual URLs
+# ============================================================================
+
+def _resolver(monkeypatch, *answers):
+    """Real resolution code over scripted getaddrinfo answers; returns the names looked up."""
+    lookups = []
+
+    def getaddrinfo(host, *args, **kwargs):
+        lookups.append(host)
+        answer = answers[min(len(lookups), len(answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (answer, 0))]
+
+    monkeypatch.setattr(url_safety, "_resolve", _REAL_RESOLVE)
+    monkeypatch.setattr("beehive.url_safety.socket.getaddrinfo", getaddrinfo)
+    monkeypatch.setattr("beehive.connectors.http.time.sleep", lambda seconds: None)
+    return lookups
+
+
+_TRY_AGAIN = socket.gaierror(socket.EAI_AGAIN, "Temporary failure in name resolution")
+
+
+def test_a_resolver_hiccup_is_retried(monkeypatch):
+    lookups = _resolver(monkeypatch, _TRY_AGAIN, "93.184.216.34")
+    with patch("beehive.connectors.http.urllib.request.urlopen",
+               return_value=urlopen_response(b"ok")):
+        assert fetch_bytes(_URL).body == b"ok"
+
+    assert lookups == ["example.com"] * 2
+
+
+@pytest.mark.parametrize("send", [fetch_bytes, lambda url: post_json_browser_tls(url, {})])
+def test_a_host_that_does_not_resolve_is_transient_not_an_unsafe_address(monkeypatch, send):
+    lookups = _resolver(monkeypatch, _TRY_AGAIN)
+    with pytest.raises(ConnectorHttpError) as excinfo:
+        send(_URL)
+
+    assert excinfo.value.kind is ConnectorHttpErrorKind.TRANSIENT
+    assert len(lookups) == 3
+
+
+@pytest.mark.parametrize("send", [fetch_bytes, lambda url: post_json_browser_tls(url, {})])
+def test_a_prohibited_address_is_unsafe_and_not_retried(monkeypatch, send):
+    lookups = _resolver(monkeypatch, "10.0.0.5")
+    with pytest.raises(ConnectorHttpError) as excinfo:
+        send(_URL)
+
+    assert excinfo.value.kind is ConnectorHttpErrorKind.UNSAFE_URL
+    assert len(lookups) == 1
+
+
+def test_a_redirect_to_a_host_that_does_not_resolve_is_not_an_unsafe_redirect(monkeypatch):
+    _resolver(monkeypatch, _TRY_AGAIN)
+    with pytest.raises(url_safety.UnresolvableHostError):
+        _redirect_request("https://www.rbnz.govt.nz/feeds/news")
+
+
+def test_a_non_ascii_url_is_sent_in_its_ascii_form():
+    with patch("beehive.connectors.http.urllib.request.urlopen",
+               return_value=urlopen_response(b"ok")) as urlopen:
+        fetch_bytes("https://münchen.example/schöne schuhe?q=größe&p=a%20b")
+
+    assert urlopen.call_args.args[0].full_url == (
+        "https://xn--mnchen-3ya.example/sch%C3%B6ne%20schuhe?q=gr%C3%B6%C3%9Fe&p=a%20b")
+
+
+@pytest.mark.parametrize("host", ["a..example", "x" * 64 + ".example"])
+def test_an_impossible_host_name_is_an_unsafe_url(host):
+    with pytest.raises(ConnectorHttpError) as excinfo:
+        fetch_bytes(f"https://{host}/")
+
+    assert excinfo.value.kind is ConnectorHttpErrorKind.UNSAFE_URL

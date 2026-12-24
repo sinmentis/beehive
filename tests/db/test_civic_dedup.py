@@ -85,7 +85,7 @@ def _publish(conn, watch_id, dedupe_key, when, *, deliver=False, url=None, consu
 
 
 def _decide(conn, watch_id, now, *, fingerprint="dk-new", urls=()):
-    context = build_dedup_context(conn, watch_id, now)
+    context = build_dedup_context(conn, watch_id, now, canonical_urls=urls)
     return evaluate_dedup(fingerprint=fingerprint, canonical_urls=list(urls), context=context)
 
 
@@ -234,6 +234,23 @@ def test_material_older_than_the_horizon_is_not_loaded(conn, watch_id):
     context = build_dedup_context(conn, watch_id, now)
     assert context.sealed_candidates == ()
     assert context.published_fingerprints == ()
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.test/cited", "https://example.test/read-but-not-cited"])
+def test_a_url_match_has_no_time_limit(conn, watch_id, url):
+    published, _ = _publish(
+        conn, watch_id, "dk-1", T0, url="https://example.test/cited",
+        consumed=[("nz_stuff:1", "https://example.test/read-but-not-cited")])
+    _publish(conn, watch_id, "dk-2", T0 + timedelta(days=1), url="https://example.test/other")
+    now = T0 + timedelta(days=400)
+    decision = _decide(conn, watch_id, now, urls=[url, "https://example.test/new"])
+    assert decision.reason is CivicPolicyReason.DUPLICATE_CANONICAL_URL
+    assert decision.matched_candidate_id == str(published.id)
+    assert decision.matched_age == timedelta(days=400)
+    assert build_dedup_context(
+        conn, watch_id, now, canonical_urls=[url],
+        exclude_candidate_id=published.id).sealed_candidates == ()
 
 
 def test_the_horizon_is_wide_enough_to_still_report_a_near_miss(conn, watch_id):

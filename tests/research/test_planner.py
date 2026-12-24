@@ -414,15 +414,15 @@ def test_invalid_config_for_known_connector_raises_connector_policy_error():
         parse_plan_response(bad)
 
 
-def test_duplicate_sources_in_response_raises_connector_policy_error():
-    bad = """```json
+def test_duplicate_sources_in_response_are_kept_once():
+    response = """```json
 {"plan_summary": "x", "sources": [
   {"connector_type": "rbnz_news", "config": {}, "rationale": "a"},
   {"connector_type": "rbnz_news", "config": {}, "rationale": "b"}
 ]}
 ```"""
-    with pytest.raises(ConnectorPolicyError, match="duplicate"):
-        parse_plan_response(bad)
+    plan = parse_plan_response(response)
+    assert [(s.connector_type, s.rationale) for s in plan.sources] == [("rbnz_news", "a")]
 
 
 def test_credential_shaped_config_key_in_response_raises_connector_policy_error():

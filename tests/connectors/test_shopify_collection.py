@@ -200,22 +200,66 @@ def test_fetch_leaves_created_at_none_when_no_usable_timestamp():
     assert item.created_at is None
 
 
-def test_fetch_flags_on_sale_using_the_highest_qualifying_compare_at_price():
-    # Mirrors real bivouac.co.nz data: different variants (sizes/colors) of one product can
-    # carry different discount depths, so "price" and "compare_at_price" are picked independently.
-    variants = [
-        _variant(price="30.00", compare_at_price="50.00"),
-        _variant(price="20.00", compare_at_price="25.00"),
-        _variant(price="45.00"),
-    ]
-    product = _product(variants=variants)
-    connector = ShopifyCollectionConnector(fetch_json=lambda url: _page([product]))
+@pytest.mark.parametrize(
+    "variants, expected",
+    [
+        # Mirrors real bivouac.co.nz data: sizes and colours of one product on different discounts.
+        (
+            [
+                _variant(price="30.00", compare_at_price="50.00"),
+                _variant(price="20.00", compare_at_price="25.00"),
+                _variant(price="45.00"),
+            ],
+            (20.0, 25.0, True, True),
+        ),
+        # The cheap size is not reduced, so it must not borrow the other size's reference price.
+        (
+            [_variant(price="20.00"), _variant(price="90.00", compare_at_price="100.00")],
+            (20.0, None, False, True),
+        ),
+        # A sold-out size is not a price anyone can pay.
+        (
+            [
+                _variant(price="10.00", compare_at_price="100.00", available=False),
+                _variant(price="90.00", compare_at_price="100.00"),
+            ],
+            (90.0, 100.0, True, True),
+        ),
+        # With nothing in stock the cheapest variant still describes the listing.
+        (
+            [
+                _variant(price="60.00", compare_at_price="80.00", available=False),
+                _variant(price="50.00", compare_at_price="80.00", available=False),
+            ],
+            (50.0, 80.0, True, False),
+        ),
+        # Equally cheap variants: the one with the highest reference price.
+        (
+            [
+                _variant(price="50.00"),
+                _variant(price="50.00", compare_at_price="80.00"),
+                _variant(price="50.00", compare_at_price="70.00"),
+            ],
+            (50.0, 80.0, True, True),
+        ),
+    ],
+    ids=["mixed-discounts", "unreduced-cheapest", "sold-out-cheapest", "all-sold-out", "tie"],
+)
+def test_fetch_takes_price_and_reference_price_from_the_cheapest_variant_in_stock(
+    variants, expected
+):
+    connector = ShopifyCollectionConnector(
+        fetch_json=lambda url: _page([_product(variants=variants)])
+    )
     item = connector.fetch({"collection_url": _COLLECTION_URL})[0]
 
-    assert item.raw_metadata["price"] == 20.00
-    assert item.raw_metadata["compare_at_price"] == 50.00
-    assert item.raw_metadata["on_sale"] is True
-    assert item.external_id == "1001"
+    metadata = item.raw_metadata
+    assert (
+        metadata["price"],
+        metadata["compare_at_price"],
+        metadata["on_sale"],
+        metadata["available"],
+    ) == expected
 
 
 def test_fetch_ignores_compare_at_price_that_does_not_exceed_price():

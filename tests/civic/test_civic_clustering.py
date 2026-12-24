@@ -50,6 +50,73 @@ def test_documents_about_one_development_become_one_cluster():
         "nz_beehive_releases:a", "nz_stuff:b")
 
 
+@pytest.mark.parametrize("first, second", [
+    ("Crimes Amendment Bill passes first reading", "Crimes Amendment Bill passes third reading"),
+    ("Greens announce $10 million for Auckland hospital upgrade",
+     "Greens announce $10 million for Dunedin hospital upgrade"),
+    ("Free Press - 16 March 2026", "Free Press - 23 March 2026"),
+    ("Party newsletter March 2026", "Party newsletter April 2026"),
+    ("Crimes Amendment Bill introduced", "Crimes Amendment Bill passed"),
+    ("Minister supports the Crimes Amendment Bill", "Minister opposes the Crimes Amendment Bill"),
+    ("Crimes Amendment Bill passes", "Crimes Amendment Bill (No 2) passes"),
+    ("Reserve Bank cuts the official cash rate to 3.25%",
+     "Reserve Bank cuts the official cash rate to 3.00%"),
+    ("Crimes Amendment Bill passes first reading", "Crimes Amendment Bill passes final reading"),
+    ("NZ First bill on English language passes first reading",
+     "NZ First bill on English language passes third reading"),
+    ("Labour promises 2,000 new state homes", "Labour promises 3,000 new state homes"),
+    ("Labour announces candidate for Queenstown", "Labour announces candidate for Dunedin"),
+])
+def test_similar_titles_that_state_different_facts_stay_apart(first, second):
+    result = cluster_civic_documents([
+        _doc("a", first), _doc("b", second, minutes=5),
+        # Each story's own second report still joins it.
+        _doc("c", first, source="nz_stuff", minutes=10),
+        _doc("d", second, source="nz_stuff", minutes=15),
+    ])
+    assert sorted(cluster.item_keys for cluster in result.clusters) == [
+        ("nz_beehive_releases:a", "nz_stuff:c"), ("nz_beehive_releases:b", "nz_stuff:d")]
+
+
+@pytest.mark.parametrize("first, second", [
+    ("Crimes Amendment Bill third reading", "Crimes Amendment Bill passes third reading"),
+    ("Government funds ten new homes", "Government funds 10 new homes"),
+    ("Greens announce Auckland hospital upgrade", "Greens announce hospital upgrade"),
+    # Outlets add and drop figures, years and ordinals.
+    ("Greens announce plan to build homes", "Greens announce plan to build 35,000 homes"),
+    ("National to raise KiwiSaver contributions to 12 percent",
+     "National to raise KiwiSaver contributions to 12% by 2032"),
+    ("ACT wants to cut number of ministers to 20",
+     "ACT wants to cut number of ministers from 28 to 20"),
+    ("Te Pāti Māori MPs suspended for 21 days over haka",
+     "Te Pati Maori MPs suspended over haka"),
+    ("Election 2026: Labour announces free GP visits", "Labour announces three free GP visits"),
+    ("Reserve Bank cuts OCR to 3 percent", "Reserve Bank cuts OCR to 3.00 percent"),
+    ("Regulatory Standards Bill passes third reading", "Regulatory Standards Bill passes"),
+    ("Regulatory Standards Bill passes third reading",
+     "Regulatory Standards Bill passes final reading"),
+    ("NZ First announces candidate for Northland",
+     "New Zealand First announces candidate for Northland"),
+    ("Labour drops Dunedin candidate over old tweets",
+     "Labour drops Otago candidate over old tweets"),
+])
+def test_one_story_told_with_a_word_more_or_less_is_still_one_cluster(first, second):
+    result = cluster_civic_documents([
+        _doc("a", first), _doc("b", second, source="nz_stuff")])
+    assert len(result.clusters) == 1
+
+
+def test_two_parties_never_share_a_cluster():
+    party = {"labour": "labour-party", "national": "national-party"}
+    result = cluster_civic_documents(
+        [_doc("a", "Labour announces housing policy"),
+         _doc("b", "National announces housing policy", minutes=5),
+         _doc("c", "National announces housing policy", source="nz_stuff", minutes=10)],
+        party_of=lambda document: party[document.title.split()[0].lower()])
+    assert sorted(cluster.item_keys for cluster in result.clusters) == [
+        ("nz_beehive_releases:a",), ("nz_beehive_releases:b", "nz_stuff:c")]
+
+
 def test_unrelated_documents_each_become_their_own_cluster():
     result = cluster_civic_documents([
         _doc("a", "Government announces new housing policy"),

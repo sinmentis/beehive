@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from beehive.ai.untrusted_text import contain
 from beehive.localization import Language
 
 
@@ -73,20 +74,19 @@ def _render_votes(votes: list[VoteExample]) -> str:
     for v in votes:
         label = "[UP]  " if v.value == 1 else "[DOWN]"
         reason = f"   reason: {v.reason}" if v.reason else ""
-        lines.append(f'{label} "{v.title}"{reason}')
+        lines.append(f'{label} "{contain(v.title)}"{reason}')
     return "\n".join(lines)
 
 
 def _render_candidates(candidates: list[ItemCandidate]) -> str:
     blocks = []
     for i, c in enumerate(candidates, start=1):
-        blocks.append(
-            f'<item id="{i}">\n'
+        content = contain(
             f"title: {c.title}\n"
             f"score: {c.score} | comments: {c.num_comments}\n"
-            f"body: |\n  {c.body}\n"
-            f"</item>"
+            f"body: |\n  {c.body}"
         )
+        blocks.append(f'<item id="{i}">\n{content}\n</item>')
     return "\n".join(blocks)
 
 
@@ -160,10 +160,7 @@ def _render_product_candidates(candidates: list[ProductCandidate]) -> str:
     blocks = []
     for i, c in enumerate(candidates, start=1):
         tags = ", ".join(c.tags) if c.tags else "none"
-        lines = [
-            f'<item id="{i}">',
-            f"title: {c.title}",
-        ]
+        lines = [f"title: {c.title}"]
         if c.listing_kind == "auction_lot":
             current_bid = (
                 _format_money(c.current_bid, c.currency_code)
@@ -244,8 +241,8 @@ def _render_product_candidates(candidates: list[ProductCandidate]) -> str:
             lines.append(f"closes: {c.closing_at}")
         if c.description:
             lines.extend(("description: |", f"  {c.description}"))
-        lines.append("</item>")
-        blocks.append("\n".join(lines))
+        content = contain("\n".join(lines))
+        blocks.append(f'<item id="{i}">\n{content}\n</item>')
     return "\n".join(blocks)
 
 

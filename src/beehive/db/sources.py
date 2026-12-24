@@ -25,6 +25,11 @@ so it cannot delay the next automatic slot; any successful fetch clears it. cons
 follows the same rule: automatic failures increment it, manual ones do not, and any success resets
 it. last_fetch_error_kind classifies the latest failure (see source_health.py).
 
+baseline_pending says that a Monitor Source's stored listings do not belong to what it fetches
+now: its type or config was edited, or its first fetch returned nothing. The next complete snapshot
+with listings in it is then recorded silently, like a first fetch, instead of announcing a whole
+catalogue as new (see channels/collection.py, which clears it).
+
 paused_at and name are lifecycle/display state that outlive a fetch: paused_at, when set, takes a
 Source out of every collector cycle (see collector/run_cycle.py) and every warning summary without
 touching its config or history, and name is an optional Owner display label. Neither is cleared by
@@ -38,6 +43,7 @@ import sqlite3
 from beehive.channels import require_channel_kind
 from beehive.channels.source_policy import assert_source_allowed
 from beehive.db.connection import commit_unless_nested
+from beehive.domain.channels import ChannelKind
 
 FETCH_STATUS_OK = "ok"
 FETCH_STATUS_ERROR = "error"
@@ -74,8 +80,16 @@ def create_source(conn: sqlite3.Connection, channel_id: int, type: str, config: 
     cur = conn.execute(
         "INSERT INTO sources (channel_id, type, config, name, paused_at) VALUES (?, ?, ?, ?, ?)",
         (channel_id, type, json.dumps(config), _normalized_name(name), paused_at))
-    conn.commit()
+    commit_unless_nested(conn)
     return cur.lastrowid
+
+
+def _stored_config(text: str) -> object:
+    """A stored config decoded, or None when it is corrupt (editing the Source is the repair)."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
 
 
 def update_source(conn: sqlite3.Connection, source_id: int, type: str, config: dict,
@@ -83,15 +97,21 @@ def update_source(conn: sqlite3.Connection, source_id: int, type: str, config: d
     """Re-point an existing Source at a (possibly different but still compatible) type/config,
     re-running the same fail-closed compatibility gate as create_source against the Source's own
     Channel. Fetch bookkeeping is deliberately left untouched: an edit changes what a Source
-    fetches, not the record of what it last did."""
+    fetches, not the record of what it last did. A Monitor Source that now fetches something else
+    gets baseline_pending, so the stock it finds there is not announced as new."""
     row = conn.execute(
-        "SELECT channel_id FROM sources WHERE id = ?", (source_id,)).fetchone()
+        "SELECT sources.channel_id, sources.type, sources.config, channels.kind AS channel_kind "
+        "FROM sources JOIN channels ON channels.id = sources.channel_id WHERE sources.id = ?",
+        (source_id,)).fetchone()
     if row is None:
         raise ValueError(f"cannot update Source: Source {source_id} does not exist")
     _assert_source_allowed_for_channel(conn, row["channel_id"], type)
+    retargeted = row["channel_kind"] == ChannelKind.MONITOR.value and (
+        row["type"] != type or _stored_config(row["config"]) != config)
     conn.execute(
-        "UPDATE sources SET type = ?, config = ?, name = ? WHERE id = ?",
-        (type, json.dumps(config), _normalized_name(name), source_id))
+        "UPDATE sources SET type = ?, config = ?, name = ?, "
+        "baseline_pending = MAX(baseline_pending, ?) WHERE id = ?",
+        (type, json.dumps(config), _normalized_name(name), int(retargeted), source_id))
     conn.commit()
 
 
@@ -216,6 +236,23 @@ def clear_retire_hold(conn: sqlite3.Connection, source_id: int) -> None:
     conn.execute(
         "UPDATE sources SET retire_hold_at = NULL, retire_hold_count = NULL WHERE id = ?",
         (source_id,))
+    commit_unless_nested(conn)
+
+
+def require_baseline(conn: sqlite3.Connection, source_id: int) -> None:
+    """Record the Source's next snapshot with listings in it silently."""
+    conn.execute("UPDATE sources SET baseline_pending = 1 WHERE id = ?", (source_id,))
+    commit_unless_nested(conn)
+
+
+def clear_baseline(
+    conn: sqlite3.Connection, source_id: int, *, fetched_config: str | None = None
+) -> None:
+    """The Source has its baseline. fetched_config is the stored config that snapshot was fetched
+    with: a Source edited while the fetch ran still needs one for its new target."""
+    conn.execute(
+        "UPDATE sources SET baseline_pending = 0 WHERE id = ? AND config = COALESCE(?, config)",
+        (source_id, fetched_config))
     commit_unless_nested(conn)
 
 

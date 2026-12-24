@@ -10,7 +10,9 @@ resolution endpoint is exactly the kind of scraping fragility this project avoid
 Tests inject a fake fetch_rss and never touch the network."""
 from __future__ import annotations
 
+import logging
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode
 
@@ -19,6 +21,7 @@ from beehive.connectors.http import fetch_bytes
 from beehive.connectors.registry import register
 from beehive.domain.channels import ChannelKind
 
+_LOGGER = logging.getLogger(__name__)
 _FETCH_LIMIT = 50
 _USER_AGENT = "beehive/0.1 (by /u/sinmentis)"
 _GOOGLE_NEWS_HOSTS = frozenset({"news.google.com"})
@@ -33,17 +36,25 @@ def _default_fetch_rss(query: str, limit: int) -> bytes:
     return fetch_bytes(url, allowed_hosts=_GOOGLE_NEWS_HOSTS, user_agent=_USER_AGENT).body
 
 
+def _published_at(item) -> datetime | None:
+    try:
+        return parsedate_to_datetime(item.findtext("pubDate") or "")
+    except ValueError:
+        return None
+
+
 def _to_raw_item(item) -> RawItem:
-    pub_date_el = item.find("pubDate")
-    created_at = parsedate_to_datetime(pub_date_el.text) if pub_date_el is not None else None
+    guid, title, link = (item.findtext(tag) for tag in ("guid", "title", "link"))
+    if not guid or not title or not link:
+        raise ValueError("entry is missing a guid, title, or link")
     source_el = item.find("source")
     raw_metadata = {"source_name": source_el.text} if source_el is not None and source_el.text else {}
     return RawItem(
-        external_id=item.find("guid").text,
-        title=item.find("title").text,
-        url=item.find("link").text,
+        external_id=guid,
+        title=title,
+        url=link,
         body="",
-        created_at=created_at,
+        created_at=_published_at(item),
         raw_metadata=raw_metadata,
     )
 
@@ -63,8 +74,16 @@ class GoogleNewsQueryConnector:
         query = config["query"]
         raw_xml = self._fetch_rss(query, _FETCH_LIMIT)
         root = ET.fromstring(raw_xml)  # noqa: S314 (Google's own feed, not user input)
-        items = root.findall(".//item")[:_FETCH_LIMIT]
-        return [_to_raw_item(item) for item in items]
+        entries = root.findall(".//item")[:_FETCH_LIMIT]
+        items = []
+        for entry in entries:
+            try:
+                items.append(_to_raw_item(entry))
+            except ValueError as exc:
+                _LOGGER.warning("Skipping malformed Google News entry for %r: %s", query, exc)
+        if entries and not items:
+            raise ValueError("Google News returned no usable entries")
+        return items
 
 
 register(GoogleNewsQueryConnector())

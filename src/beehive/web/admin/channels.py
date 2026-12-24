@@ -70,6 +70,7 @@ from beehive.scheduling import (
     next_email_group_due_at,
 )
 from beehive.web.deps import (
+    RowId,
     get_db,
     get_localizer,
     require_admin_session,
@@ -81,6 +82,7 @@ from beehive.web.formatting import (
     relative_time,
 )
 from beehive.web.admin.common import (
+    MAX_INTERVAL_HOURS,
     _SCHEDULE_TIMEZONES,
     _URL_SOURCE_TYPES,
     _admin_source_label,
@@ -89,6 +91,8 @@ from beehive.web.admin.common import (
     _channel_next_fetch_label,
     _channel_next_fetch_short,
     _channel_schedule_short,
+    _confirm_error,
+    _confirmation_matches,
     _email_error_message,
     _email_group_schedule_label,
     _fetch_error_kind_label,
@@ -99,6 +103,7 @@ from beehive.web.admin.common import (
     _source_confirmation_value,
     _source_state,
     _source_summary,
+    _undo_left_out_notes,
 )
 from beehive.web.admin.home import (
     _render_admin_home_page,
@@ -193,7 +198,7 @@ def _split_source_label(source: dict, label: str) -> tuple[str, str]:
 
 @router.post("/channels/{channel_id}/trigger-fetch")
 def trigger_channel_fetch(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     csrf_token: str = Form(...),
     return_url: str | None = Form(None),
@@ -230,7 +235,7 @@ def trigger_channel_fetch(
 @router.post("/channels/trigger-fetch", response_class=HTMLResponse)
 def trigger_channel_fetch_batch(
     request: Request,
-    channel_ids: list[int] | None = Form(None),
+    channel_ids: list[RowId] | None = Form(None),
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -370,7 +375,7 @@ def new_channel_submit(
     request: Request,
     name: str = Form(...),
     profile: str = Form(""),
-    fetch_interval_hours: int = Form(..., ge=1),
+    fetch_interval_hours: int = Form(..., ge=1, le=MAX_INTERVAL_HOURS),
     highlight_count: int = Form(8, ge=1, le=50),
     minimum_score: int = Form(0, ge=0, le=100),
     kind: Literal["editorial", "monitor", "tracker"] = Form("editorial"),
@@ -386,6 +391,19 @@ def new_channel_submit(
     verify_csrf(session, csrf_token)
     if not setup and not profile:
         raise HTTPException(status_code=422, detail="Profile is required")
+    channel_name = name.strip()
+
+    def name_rejected(message_key: str) -> HTMLResponse:
+        return _render_new_channel_page(
+            request, session, t, name=name, profile=profile, kind=kind,
+            fetch_interval_hours=fetch_interval_hours, highlight_count=highlight_count,
+            minimum_score=minimum_score, fetch_schedule_mode=fetch_schedule_mode,
+            fetch_schedule_timezone=fetch_schedule_timezone, fetch_schedule_time=fetch_schedule_time,
+            name_error=t.text(message_key), status_code=400,
+        )
+
+    if not channel_name:
+        return name_rejected("web.admin.task.name_required")
     try:
         normalized_schedule = _normalize_channel_fetch_schedule(
             fetch_schedule_mode=fetch_schedule_mode,
@@ -411,7 +429,7 @@ def new_channel_submit(
         )
     try:
         channel_id = create_channel(
-            conn, name, profile, fetch_interval_hours=fetch_interval_hours,
+            conn, channel_name, profile, fetch_interval_hours=fetch_interval_hours,
             highlight_count=highlight_count, minimum_score=minimum_score, kind=kind,
             fetch_schedule_mode=normalized_schedule[0],
             fetch_schedule_timezone=normalized_schedule[1],
@@ -422,19 +440,13 @@ def new_channel_submit(
         conn.rollback()
         if "channels.name" not in str(exc):
             raise
-        return _render_new_channel_page(
-            request, session, t, name=name, profile=profile, kind=kind,
-            fetch_interval_hours=fetch_interval_hours, highlight_count=highlight_count,
-            minimum_score=minimum_score, fetch_schedule_mode=fetch_schedule_mode,
-            fetch_schedule_timezone=fetch_schedule_timezone, fetch_schedule_time=fetch_schedule_time,
-            name_error=t.text("web.admin.task.channel_name_taken"), status_code=400,
-        )
+        return name_rejected("web.admin.task.channel_name_taken")
     record_admin_action(
         conn,
         action_type="channel_created",
         target_type="channel",
         target_id=channel_id,
-        target_label=name,
+        target_label=channel_name,
     )
     return RedirectResponse(
         f"/admin/channels/{channel_id}/edit?created=1"
@@ -542,6 +554,8 @@ def _render_edit_channel_page(
     delivery_values: dict | None = None,
     activated: bool = False,
     force_dirty: bool | None = None,
+    undo_left_out: str = "",
+    confirm_error: dict | None = None,
 ) -> HTMLResponse:
     selected_section = section if section in _WORKSPACE_SECTIONS else "overview"
     if selected_section == "overview" and (error or schedule_error):
@@ -660,6 +674,8 @@ def _render_edit_channel_page(
             "source_removed": source_removed,
             "undo_action_id": undo_action_id,
             "undone": undone,
+            "undo_left_out": _undo_left_out_notes(undo_left_out.split(","), t),
+            "confirm_error": confirm_error,
             "fetch_requested": fetch_requested,
             "schedule_error": schedule_error,
             "fetch_interval_options": _fetch_interval_options(
@@ -717,7 +733,7 @@ def _render_edit_channel_page(
 
 @router.get("/channels/{channel_id}/edit", response_class=HTMLResponse)
 def edit_channel_form(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     cleared: int | None = None,
     recovered: int | None = None,
@@ -727,6 +743,7 @@ def edit_channel_form(
     source_removed: int | None = None,
     undo_action: int | None = None,
     undone: int | None = None,
+    left_out: str = "",
     fetch_requested: int | None = None,
     section: str = "overview",
     ranking_request: str | None = None,
@@ -747,6 +764,7 @@ def edit_channel_form(
         source_removed=source_removed == 1,
         undo_action_id=undo_action,
         undone=undone == 1,
+        undo_left_out=left_out,
         fetch_requested=fetch_requested == 1,
         section=section,
         ranking_request_id=ranking_request,
@@ -763,7 +781,7 @@ def _workspace_channel(conn: sqlite3.Connection, channel_id: int) -> dict:
 
 @router.get("/channels/{channel_id}/workspace-status")
 def channel_workspace_status(
-    channel_id: int,
+    channel_id: RowId,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
     t: Localizer = Depends(get_localizer),
@@ -789,7 +807,7 @@ def _workspace_error(t: Localizer, code: str) -> str:
 
 @router.post("/channels/{channel_id}/rules")
 def save_channel_rules(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     profile: str = Form(...),
     highlight_count: int = Form(..., ge=1, le=50),
@@ -821,10 +839,10 @@ def save_channel_rules(
 
 @router.post("/channels/{channel_id}/settings")
 async def save_channel_settings(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     name: str | None = Form(None),
-    fetch_interval_hours: int | None = Form(None, ge=1),
+    fetch_interval_hours: int | None = Form(None, ge=1, le=MAX_INTERVAL_HOURS),
     fetch_schedule_mode: str | None = Form(None),
     fetch_schedule_timezone: str | None = Form(None),
     fetch_schedule_time: str | None = Form(None),
@@ -840,7 +858,7 @@ async def save_channel_settings(
     submitted_form = await request.form()
     submitted = {
         **channel,
-        "name": name if name is not None else channel["name"],
+        "name": name.strip() if name is not None else channel["name"],
         "fetch_interval_hours": fetch_interval_hours if fetch_interval_hours is not None else channel["fetch_interval_hours"],
         "fetch_schedule_mode": fetch_schedule_mode if fetch_schedule_mode is not None else channel["fetch_schedule_mode"],
         "fetch_schedule_timezone": fetch_schedule_timezone if fetch_schedule_timezone is not None else channel["fetch_schedule_timezone"],
@@ -851,6 +869,16 @@ async def save_channel_settings(
             else channel["digest_email"]
         ),
     }
+    def name_rejected(message_key: str) -> HTMLResponse:
+        return _render_edit_channel_page(
+            request, conn, session, {**submitted, "name": submitted["name"] or channel["name"]},
+            t, effective_channel=channel, section="settings",
+            workspace_error=t.text(message_key), workspace_error_field="channel-name",
+            status_code=400,
+        )
+
+    if not submitted["name"]:
+        return name_rejected("web.admin.task.name_required")
     try:
         normalized = _normalize_channel_fetch_schedule(
             fetch_schedule_mode=submitted["fetch_schedule_mode"],
@@ -869,12 +897,18 @@ async def save_channel_settings(
             request, conn, session, submitted, t, effective_channel=channel, section="settings",
             error=_email_error_message(exc, t), status_code=400,
         )
-    update_channel(
-        conn, channel_id, submitted["name"], channel["profile"],
-        submitted["fetch_interval_hours"], email,
-        fetch_schedule_mode=normalized[0], fetch_schedule_timezone=normalized[1],
-        fetch_schedule_time=normalized[2],
-    )
+    try:
+        update_channel(
+            conn, channel_id, submitted["name"], channel["profile"],
+            submitted["fetch_interval_hours"], email,
+            fetch_schedule_mode=normalized[0], fetch_schedule_timezone=normalized[1],
+            fetch_schedule_time=normalized[2],
+        )
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        if "channels.name" not in str(exc):
+            raise
+        return name_rejected("web.admin.task.channel_name_taken")
     record_admin_action(
         conn, action_type="channel_updated", target_type="channel",
         target_id=channel_id, target_label=submitted["name"],
@@ -884,10 +918,10 @@ async def save_channel_settings(
 
 @router.post("/channels/{channel_id}/delivery")
 def save_channel_delivery(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     delivery_mode: Literal["none", "existing", "new"] = Form(...),
-    group_id: int | None = Form(None),
+    group_id: RowId | None = Form(None),
     group_name: str = Form(""),
     subject_template: str = Form(""),
     schedule_time: str = Form("09:00"),
@@ -1001,7 +1035,7 @@ def save_channel_delivery(
 
 @router.post("/channels/{channel_id}/activate")
 def activate_channel(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
@@ -1028,7 +1062,7 @@ def activate_channel(
 
 @router.post("/channels/{channel_id}/rules/preview")
 def preview_channel_rules(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     profile: str = Form(...),
     csrf_token: str = Form(...),
@@ -1052,7 +1086,7 @@ def preview_channel_rules(
 
 @router.post("/channels/{channel_id}/rules/apply")
 def apply_channel_rules(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     confirmation: bool = Form(False),
     csrf_token: str = Form(...),
@@ -1090,7 +1124,7 @@ def _channel_ranking_request(conn: sqlite3.Connection, channel_id: int, request_
 
 @router.get("/channels/{channel_id}/rules/requests/{request_id}")
 def ranking_request_status(
-    channel_id: int,
+    channel_id: RowId,
     request_id: str,
     request: Request,
     session: dict = Depends(require_admin_session),
@@ -1115,7 +1149,7 @@ def ranking_request_status(
 
 @router.post("/channels/{channel_id}/rules/requests/{request_id}/cancel")
 def cancel_channel_ranking(
-    channel_id: int,
+    channel_id: RowId,
     request_id: str,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
@@ -1131,11 +1165,11 @@ def cancel_channel_ranking(
 
 @router.post("/channels/{channel_id}/edit")
 def edit_channel_submit(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     name: str = Form(...),
     profile: str = Form(...),
-    fetch_interval_hours: int = Form(..., ge=1),
+    fetch_interval_hours: int = Form(..., ge=1, le=MAX_INTERVAL_HOURS),
     highlight_count: int | None = Form(None, ge=1, le=50),
     minimum_score: int | None = Form(None, ge=0, le=100),
     digest_email: str = Form(""),
@@ -1152,12 +1186,14 @@ def edit_channel_submit(
     if existing is None:
         raise HTTPException(status_code=404, detail="Channel not found")
 
+    channel_name = name.strip()
+
     def _submitted_channel() -> dict:
         """The row as the Owner just submitted it, for re-rendering a rejected save without
         losing their edits. Only ever used for display -- never written."""
         return {
             **existing,
-            "name": name,
+            "name": channel_name or existing["name"],
             "profile": profile,
             "fetch_interval_hours": fetch_interval_hours,
             "highlight_count": (
@@ -1174,6 +1210,15 @@ def edit_channel_submit(
             "fetch_schedule_time": fetch_schedule_time,
         }
 
+    def name_rejected(message_key: str) -> HTMLResponse:
+        return _render_edit_channel_page(
+            request, conn, session, _submitted_channel(), t, effective_channel=existing,
+            section="settings", workspace_error=t.text(message_key),
+            workspace_error_field="channel-name", status_code=400,
+        )
+
+    if not channel_name:
+        return name_rejected("web.admin.task.name_required")
     submitted_email = digest_email.strip()
     try:
         normalized_email = validate_email(submitted_email) if submitted_email else None
@@ -1205,25 +1250,31 @@ def edit_channel_submit(
             schedule_error=t.text(str(exc)),
             status_code=400,
         )
-    update_channel(
-        conn,
-        channel_id,
-        name,
-        profile,
-        fetch_interval_hours,
-        normalized_email,
-        highlight_count=highlight_count,
-        minimum_score=minimum_score,
-        fetch_schedule_mode=normalized_schedule[0],
-        fetch_schedule_timezone=normalized_schedule[1],
-        fetch_schedule_time=normalized_schedule[2],
-    )
+    try:
+        update_channel(
+            conn,
+            channel_id,
+            channel_name,
+            profile,
+            fetch_interval_hours,
+            normalized_email,
+            highlight_count=highlight_count,
+            minimum_score=minimum_score,
+            fetch_schedule_mode=normalized_schedule[0],
+            fetch_schedule_timezone=normalized_schedule[1],
+            fetch_schedule_time=normalized_schedule[2],
+        )
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        if "channels.name" not in str(exc):
+            raise
+        return name_rejected("web.admin.task.channel_name_taken")
     record_admin_action(
         conn,
         action_type="channel_updated",
         target_type="channel",
         target_id=channel_id,
-        target_label=name,
+        target_label=channel_name,
     )
     return RedirectResponse(
         f"/admin/channels/{channel_id}/edit?saved=1",
@@ -1233,18 +1284,23 @@ def edit_channel_submit(
 
 @router.post("/channels/{channel_id}/clear-data")
 def clear_channel_data_submit(
-    channel_id: int,
+    channel_id: RowId,
+    request: Request,
     csrf_token: str = Form(...),
     confirmation: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
+    t: Localizer = Depends(get_localizer),
 ):
     verify_csrf(session, csrf_token)
     channel = get_channel(conn, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Channel not found")
-    if confirmation.strip() != channel["name"]:
-        raise HTTPException(status_code=409, detail="Channel confirmation did not match")
+    if not _confirmation_matches(confirmation, channel["name"]):
+        return _render_edit_channel_page(
+            request, conn, session, channel, t, section="settings", force_dirty=False,
+            confirm_error=_confirm_error("clear-data", confirmation, t), status_code=409,
+        )
     action_id, cleared_count = clear_channel_with_undo(
         conn,
         channel_id,
@@ -1259,7 +1315,7 @@ def clear_channel_data_submit(
 
 @router.post("/channels/{channel_id}/recover-stale-fetch")
 def recover_stale_fetch_submit(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
@@ -1290,7 +1346,7 @@ def recover_stale_fetch_submit(
 
 @router.post("/channels/{channel_id}/duplicate")
 def duplicate_channel_submit(
-    channel_id: int,
+    channel_id: RowId,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -1319,18 +1375,23 @@ def duplicate_channel_submit(
 
 @router.post("/channels/{channel_id}/delete")
 def delete_channel_submit(
-    channel_id: int,
+    channel_id: RowId,
+    request: Request,
     csrf_token: str = Form(...),
     confirmation: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
+    t: Localizer = Depends(get_localizer),
 ):
     verify_csrf(session, csrf_token)
     channel = get_channel(conn, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Channel not found")
-    if confirmation.strip() != channel["name"]:
-        raise HTTPException(status_code=409, detail="Channel confirmation did not match")
+    if not _confirmation_matches(confirmation, channel["name"]):
+        return _render_edit_channel_page(
+            request, conn, session, channel, t, section="settings", force_dirty=False,
+            confirm_error=_confirm_error("delete-channel", confirmation, t), status_code=409,
+        )
     action_id = delete_channel_with_undo(
         conn,
         channel_id,

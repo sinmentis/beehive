@@ -108,6 +108,7 @@ title/text are ALL untrusted, externally-influenceable content -- delimited insi
 through `beehive.ai.llm_client.run_data_only_prompt` (available_tools=[]), never `run_prompt`."""
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -145,7 +146,9 @@ from beehive.research.structured_response import (StructuredResponseError,
                                                    extract_fenced_json_object, require_dict,
                                                    require_exact_keys, require_list,
                                                    require_string)
-from beehive.research.synthesis import EvidenceAlias
+from beehive.research.synthesis import EvidenceAlias, pin_prompt_aliases
+
+_LOGGER = logging.getLogger(__name__)
 
 # ============================================================================
 # Errors
@@ -238,11 +241,20 @@ def _pin_conversation_evidence(
     return revision, aliases
 
 
-def _bound_prompt_aliases(aliases: Sequence[EvidenceAlias]) -> tuple[EvidenceAlias, ...]:
+def _bound_prompt_aliases(
+        aliases: Sequence[EvidenceAlias],
+        synthesis: ResearchSynthesis) -> tuple[EvidenceAlias, ...]:
     """The single, explicit, bounded alias set one reply call actually uses -- see the module
     docstring's "Aliases, bounded once, threaded unchanged" section. Callers must thread this
-    SAME tuple into both rendering and citation resolution, never rebuild a second one."""
-    return tuple(aliases[:MAX_EVIDENCE_ITEMS_IN_CONVERSATION_PROMPT])
+    SAME tuple into both rendering and citation resolution, never rebuild a second one.
+
+    The items `synthesis` cites come first, then articles read in full, then the rest in
+    collection order: the Owner asks about the synthesis on the page, and the earliest-collected
+    items alone would hide most of what it is based on."""
+    cited = frozenset(
+        citation.evidence_item_id for claim in synthesis.claims for citation in claim.citations)
+    return pin_prompt_aliases(
+        aliases, limit=MAX_EVIDENCE_ITEMS_IN_CONVERSATION_PROMPT, preferred_item_ids=cited)
 
 
 # ============================================================================
@@ -644,7 +656,8 @@ async def process_claimed_chat_request(
     pinned owner message, Evidence State Revision, Research Synthesis, and Conversation Memory
     version before making a single AI call to draft candidate reply content (never persisted
     directly) and a second AI call to update Conversation Memory, then persists both together in
-    one claim-fenced transaction.
+    one claim-fenced transaction. When only the second call fails, the reply is persisted alone
+    and the previous Conversation Memory stays in place.
 
     Independently re-verifies that the pinned Research Synthesis's own
     evidence_state_revision_id still equals this request's pinned_evidence_state_revision_id --
@@ -655,8 +668,8 @@ async def process_claimed_chat_request(
     another.
 
     Raises ConversationError for any invalid pin, a request not currently claimed/processing, or
-    a malformed/invalid-alias AI response (zero database writes in every case -- both AI calls'
-    output is simply discarded), and ConversationClaimLostError if the request is no longer an
+    a malformed/invalid-alias reply (zero database writes in every case -- the output is simply
+    discarded), and ConversationClaimLostError if the request is no longer an
     active claim by the time persistence runs (also zero database writes).
 
     `client` (e.g. from `ai.llm_client.tool_free_client()`) is passed through, unchanged, to both
@@ -683,9 +696,6 @@ async def process_claimed_chat_request(
 
     _revision, all_aliases = _pin_conversation_evidence(
         conn, request.session_id, request.pinned_evidence_state_revision_id)
-    pinned_aliases = _bound_prompt_aliases(all_aliases)
-    alias_map = {entry.alias: entry for entry in pinned_aliases}
-
     if request.pinned_synthesis_id is None:
         raise ConversationError(f"chat request {request.id} has no pinned Research Synthesis")
     synthesis = get_synthesis(conn, request.pinned_synthesis_id)
@@ -700,6 +710,9 @@ async def process_claimed_chat_request(
             f"{request.pinned_synthesis_id} is pinned to Evidence State Revision "
             f"{synthesis.evidence_state_revision_id}, not this request's pinned Evidence State "
             f"Revision {request.pinned_evidence_state_revision_id}")
+
+    pinned_aliases = _bound_prompt_aliases(all_aliases, synthesis)
+    alias_map = {entry.alias: entry for entry in pinned_aliases}
 
     memory_row = get_conversation_memory(conn, request.session_id)
     actual_memory_version = memory_row.version if memory_row is not None else 0
@@ -728,8 +741,17 @@ async def process_claimed_chat_request(
     memory_prompt = build_memory_update_prompt(
         session.question, prior_memory_content, owner_message.content, reply_content,
         localizer.language)
-    memory_raw = await _call_data_only(memory_prompt, model=model, timeout=timeout, client=client)
-    new_memory_content = parse_memory_update_response(memory_raw)
+    new_memory_content: str | None = None
+    try:
+        memory_raw = await _call_data_only(
+            memory_prompt, model=model, timeout=timeout, client=client)
+        new_memory_content = parse_memory_update_response(memory_raw)
+    except Exception:
+        # The reply is complete and validated. Losing it over its hidden summary would cost the
+        # Owner the answer; memory simply stays one turn behind (None leaves it untouched).
+        _LOGGER.warning(
+            "chat request %s: Conversation Memory update failed; keeping the reply", request.id,
+            exc_info=True)
 
     result = complete_chat_request_with_reply(
         conn, request.id, request.claim_token, request.session_id, request.owner_message_id,

@@ -5,13 +5,21 @@ from __future__ import annotations
 
 import sqlite3
 
+from beehive.db.connection import commit_unless_nested
+
 
 def record_attempt(conn: sqlite3.Connection, ip: str | None, country: str | None,
-                   success: bool, attempted_at: str) -> None:
-    conn.execute(
+                   success: bool, attempted_at: str) -> int:
+    cursor = conn.execute(
         "INSERT INTO admin_login_attempts (ip, country, success, attempted_at) "
         "VALUES (?, ?, ?, ?)",
         (ip, country, int(success), attempted_at))
+    commit_unless_nested(conn)
+    return int(cursor.lastrowid)
+
+
+def mark_attempt_succeeded(conn: sqlite3.Connection, attempt_id: int) -> None:
+    conn.execute("UPDATE admin_login_attempts SET success = 1 WHERE id = ?", (attempt_id,))
     conn.commit()
 
 

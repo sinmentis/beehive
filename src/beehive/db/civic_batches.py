@@ -77,7 +77,7 @@ from beehive.domain.civic import (CivicBatch, CivicBatchStatus, CivicCandidate, 
                                    require_batch_transition, require_candidate_transition,
                                    require_candidate_publication_rejection,
                                    require_candidate_ai_refresh, require_candidate_ai_deferral,
-                                   require_candidate_refresh_adoption,
+                                   require_candidate_unfinished_adoption,
                                    require_candidate_source_refresh)
 
 _DEFAULT_MAX_ATTEMPTS = 5
@@ -150,10 +150,10 @@ DEADLINE_RELEASE_REASON = "run_deadline_exceeded"
 class CivicReleaseResult:
     """What a Run that ended without sealing handed back.
 
-    `released_candidate_ids` were publishable and are now waiting for a slot again.
-    `rejected_candidate_ids` never got a verdict at all: a Run that died is not a judgment, but
-    leaving them unsettled inside an envelope that can never seal would strand them somewhere no
-    later Run could reach, so they are settled with the Run's own terminal reason."""
+    `released_candidate_ids` are waiting for a slot again: publishable work for room, unfinished
+    work for the stage it had reached.
+    `rejected_candidate_ids` cannot wait any longer: they had already used every bounded
+    carryover, or had no stored evidence to resume from."""
 
     run_id: int
     batch_id: int | None = None
@@ -898,12 +898,17 @@ def _adopt_locked(
     Two kinds of carryover are adopted, and they resume in different states because they were
     held back for different reasons. A DEFERRED_CAPACITY Candidate was already VERIFIED and only
     the daily cap kept it out, so it comes back VERIFIED and is ready to seal. A DEFERRED_AI
-    Candidate never finished generating -- the Run ran out of AI budget, or a transient model
-    failure outlived its bounded retry -- so it comes back VERIFYING, resumes at the first stage
-    with no receipt, and still has to pass the independent verifier. Adopting it straight to
-    VERIFIED would publish a statement no verifier ever saw."""
+    Candidate never finished generating -- the Run ran out of AI budget or time, or a transient
+    model failure outlived its bounded retry -- so it comes back VERIFYING, resumes at the first
+    stage with no receipt, and still has to pass the independent verifier. Adopting it straight
+    to VERIFIED would publish a statement no verifier ever saw.
+
+    A Run can also end before a Candidate was qualified at all. The stored records, not the
+    deferral reason, say how far it got: no decision in the active revision means DRAFTED, and an
+    evidence deferral or an unrecorded research attempt means RESEARCHING. Adopting either as
+    VERIFYING would generate from evidence nobody had accepted."""
     sql = (
-        "SELECT id, status, ai_revision, ai_refresh_reason FROM civic_candidates "
+        "SELECT id, status, ai_revision FROM civic_candidates "
         "WHERE watch_id = ? AND status IN ('deferred_capacity', 'deferred_ai') "
         "AND batch_id != ? ORDER BY id")
     params: tuple = (watch_id, batch_id)
@@ -918,9 +923,7 @@ def _adopt_locked(
         target = (CivicCandidateStatus.VERIFYING
                   if source is CivicCandidateStatus.DEFERRED_AI
                   else CivicCandidateStatus.VERIFIED)
-        if source is CivicCandidateStatus.DEFERRED_AI and (
-                candidate["ai_revision"] > 0
-                or (candidate["ai_refresh_reason"] or "").startswith("source_refresh:")):
+        if source is CivicCandidateStatus.DEFERRED_AI:
             from beehive.db.civic_verifications import pending_research_attempt
 
             qualification = conn.execute(
@@ -934,7 +937,7 @@ def _adopt_locked(
             elif qualification["outcome"] == "deferred_evidence":
                 target = CivicCandidateStatus.RESEARCHING
         if target in {CivicCandidateStatus.DRAFTED, CivicCandidateStatus.RESEARCHING}:
-            require_candidate_refresh_adoption(get_candidate(conn, candidate_id), target)
+            require_candidate_unfinished_adoption(get_candidate(conn, candidate_id), target)
         else:
             require_candidate_transition(source, target)
         settled_at = "NULL" if target in {
@@ -952,6 +955,14 @@ def _adopt_locked(
             (run_id, batch_id, now_iso, candidate_id, batch_id))
         adopted.append(candidate_id)
     return adopted
+
+
+def _unfinished_deferral_reason(run_reason: str) -> str:
+    """The AI deferral reason for work a Run left unfinished. These count towards the Candidate's
+    bounded carryover, while the run_* reasons describe VERIFIED work and must not. The deferral
+    row's from_run_id still leads to the Run's exact error_code."""
+    return ("ai_budget_exhausted" if run_reason == DEADLINE_RELEASE_REASON
+            else "ai_transient_failed")
 
 
 def release_terminal_run_holds_locked(
@@ -975,10 +986,15 @@ def release_terminal_run_holds_locked(
         rather than being decided again.
       * **Refreshing work** -- an unsealed AI revision keeps its progress in DEFERRED_AI under
         the same bounded deferral policy, including when the Run fails before requalification.
-      * **Other unsettled work** (DRAFTED / RESEARCHING / VERIFYING) -- never verified, so there is nothing
-        publishable to preserve, but leaving it unsettled would park it in an envelope no seal
-        can ever close. It is settled REJECTED with the Run's own terminal reason as its code, so
-        the record says a Run ended rather than implying the material was judged and refused.
+      * **Other unsettled work** (DRAFTED / RESEARCHING / VERIFYING) -- a Run that ended is not a
+        judgment about it, and its source items can never form another Candidate. It moves to
+        DEFERRED_AI under the same bounded policy, and adoption resumes it from its own records.
+        `MAX_AI_DEFERRALS_PER_CANDIDATE` is what stops it from circling for ever: past it, the
+        Candidate is settled REJECTED.
+      * **Work with no stored evidence** -- the Run ended between creating the Candidate and
+        storing what it was created from, so there is nothing to resume. It is settled REJECTED
+        with the Run's own terminal reason, because leaving it unsettled would park it in an
+        envelope no seal can ever close.
 
     Deliberately *not* called when a Run is requeued: a Run whose lease expired but whose deadline
     is still ahead resumes with its work intact, and handing its Candidates back would turn a
@@ -1038,6 +1054,14 @@ def release_terminal_run_holds_locked(
                 max_deferrals=MAX_AI_DEFERRALS_PER_CANDIDATE)
             (rejected if result.exhausted else released).append(row["id"])
             continue
+        if list_candidate_evidence(conn, row["id"]):
+            result = _defer_candidate_for_ai_locked(
+                conn, candidate=get_candidate(conn, row["id"]),
+                batch=get_civic_batch(conn, batch["id"]),
+                reason=_unfinished_deferral_reason(reason), now=now,
+                max_deferrals=MAX_AI_DEFERRALS_PER_CANDIDATE)
+            (rejected if result.exhausted else released).append(row["id"])
+            continue
         require_candidate_transition(
             CivicCandidateStatus(row["status"]), CivicCandidateStatus.REJECTED)
         settled = conn.execute(
@@ -1092,7 +1116,7 @@ def release_terminal_run_holds(
 MAX_AI_DEFERRALS_PER_CANDIDATE = 3
 
 # The reasons an AI deferral can carry. None is an evidence finding or the daily
-# cap, which is exactly why they are their own values: recording an exhausted call budget as
+# cap, which is exactly why they are their own values: recording an exhausted budget as
 # `batch_cap_reached` would claim the Candidate was ready to publish, and recording it as a
 # rejection would destroy it.
 AI_DEFERRAL_REASONS = ("ai_budget_exhausted", "ai_transient_failed", "ai_provenance_stale")
@@ -1105,6 +1129,15 @@ def count_ai_deferrals(conn: sqlite3.Connection, candidate_id: int) -> int:
         f"SELECT COUNT(*) AS n FROM civic_capacity_deferrals "
         f"WHERE candidate_id = ? AND reason IN ({placeholders})",
         (candidate_id, *AI_DEFERRAL_REASONS)).fetchone()["n"])
+
+
+def count_broken_run_deferrals(conn: sqlite3.Connection, candidate_id: int) -> int:
+    """How many Runs that broke down with an error have already carried this Candidate over."""
+    return int(conn.execute(
+        "SELECT COUNT(*) AS n FROM civic_capacity_deferrals d "
+        "JOIN civic_runs r ON r.id = d.from_run_id "
+        "WHERE d.candidate_id = ? AND r.error_code = 'civic_worker_failed'",
+        (candidate_id,)).fetchone()["n"])
 
 
 def _defer_candidate_for_ai_locked(

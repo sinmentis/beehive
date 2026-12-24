@@ -24,7 +24,9 @@ from __future__ import annotations
 import json
 import re
 
-_FENCE_RE = re.compile(r"```json\s*(.*?)\s*```", re.DOTALL)
+_JSON_FENCE_RE = re.compile(r"```json\b\s*", re.IGNORECASE)
+_PLAIN_FENCE_RE = re.compile(r"```\s*(?=[{\[\"])")
+_BARE_JSON_RE = re.compile(r"(?=[{\[])")
 
 
 class StructuredResponseError(ValueError):
@@ -32,17 +34,38 @@ class StructuredResponseError(ValueError):
     this as a hard failure -- there is no silent fallback to a partial or default result."""
 
 
-def extract_fenced_json_object(raw_text: str, *, context: str) -> dict:
-    """Extracts the first fenced ```json ... ``` block and parses it as a JSON object.
+class NoJsonBlockError(ValueError):
+    """The reply holds neither a fenced block nor bare JSON."""
 
-    Rejects anything else: no fenced block at all, a fenced block that isn't valid JSON, and a
+
+def decode_json_block(raw_text: str) -> object:
+    """Reads the first ```json block, else the first plain ``` block that starts like JSON, else a
+    bare JSON object or list. The JSON itself decides where the block ends, so a string value may hold
+    backticks. Raises NoJsonBlockError when there is nothing to read and json.JSONDecodeError when
+    what is there is not one valid JSON value."""
+    fence = _JSON_FENCE_RE.search(raw_text) or _PLAIN_FENCE_RE.search(raw_text)
+    start = fence or _BARE_JSON_RE.search(raw_text)
+    if start is None:
+        raise NoJsonBlockError("no JSON block")
+    value, end = json.JSONDecoder().raw_decode(raw_text, start.end())
+    if fence:
+        rest = raw_text[end:].lstrip()
+        if rest and not rest.startswith("```"):
+            raise json.JSONDecodeError("extra data before the closing fence", raw_text, end)
+    return value
+
+
+def extract_fenced_json_object(raw_text: str, *, context: str) -> dict:
+    """Extracts the reply's JSON block (see decode_json_block) and requires a JSON object.
+
+    Rejects anything else: no JSON at all, a block that isn't valid JSON, and a
     valid-but-non-object top level (list, string, number, null) are all hard failures. Prose
-    before/after the fence is ignored -- never parsed as instructions."""
-    match = _FENCE_RE.search(raw_text)
-    if match is None:
-        raise StructuredResponseError(f"no fenced ```json block found in {context} response")
+    before/after the block is ignored -- never parsed as instructions."""
     try:
-        parsed = json.loads(match.group(1))
+        parsed = decode_json_block(raw_text)
+    except NoJsonBlockError as exc:
+        raise StructuredResponseError(
+            f"no fenced ```json block found in {context} response") from exc
     except json.JSONDecodeError as exc:
         raise StructuredResponseError(f"{context} fenced block is not valid JSON: {exc}") from exc
     if not isinstance(parsed, dict):

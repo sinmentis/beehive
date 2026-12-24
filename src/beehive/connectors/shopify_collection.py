@@ -10,9 +10,9 @@ product's stable Shopify id, so the same listing keeps one Item row across cycle
 price/availability live in raw_metadata and are refreshed in place by the mutable-snapshot
 persistence path (db/items.py's upsert_mutable_item), which is also where a price move or a
 return to stock is turned into a deliverable event. This connector's only job is
-fetch-and-normalize -- it does not itself decide what changed. The lowest current variant price,
-whether it is on sale, and whether any variant is available are captured for that downstream
-comparison, along with a best-effort image_url for presentation.
+fetch-and-normalize -- it does not itself decide what changed. The lowest variant price that is
+in stock, that variant's own reference price, and whether any variant is available are captured for
+that downstream comparison, along with a best-effort image_url for presentation.
 
 Optional config key 'vendors': a list of brand names to keep, matched case-insensitively
 against each product's 'vendor' field. This filtering happens locally, AFTER fetching every
@@ -65,9 +65,10 @@ def _parse_timestamp(value: Any) -> datetime | None:
 
 
 def _variant_summary(variants: list) -> dict[str, Any]:
-    prices: list[float] = []
-    compare_prices: list[float] = []
-    available = False
+    """The price a shopper can get today: the cheapest variant that is in stock, or the cheapest of
+    all once everything is sold out. The reference price belongs to that same variant, because
+    pairing one size's price with another's would show a discount nobody can buy."""
+    candidates: list[tuple[float, float | None, bool]] = []
     for variant in variants if isinstance(variants, list) else []:
         if not isinstance(variant, dict):
             continue
@@ -75,22 +76,24 @@ def _variant_summary(variants: list) -> dict[str, Any]:
             price = float(variant["price"])
         except (KeyError, TypeError, ValueError):
             continue
-        prices.append(price)
         try:
             compare_price = float(variant.get("compare_at_price") or 0)
         except (TypeError, ValueError):
             compare_price = 0.0
-        if compare_price > price:
-            compare_prices.append(compare_price)
-        if variant.get("available"):
-            available = True
-    if not prices:
+        candidates.append((
+            price,
+            compare_price if compare_price > price else None,
+            bool(variant.get("available")),
+        ))
+    if not candidates:
         raise ValueError("product has no variant with a usable price")
-    lowest_price = min(prices)
+    # Among equally cheap variants, the one with the highest reference price.
+    price, compare_at_price, available = min(
+        candidates, key=lambda variant: (not variant[2], variant[0], -(variant[1] or 0.0)))
     return {
-        "price": lowest_price,
-        "compare_at_price": max(compare_prices) if compare_prices else None,
-        "on_sale": bool(compare_prices),
+        "price": price,
+        "compare_at_price": compare_at_price,
+        "on_sale": compare_at_price is not None,
         "available": available,
     }
 

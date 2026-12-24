@@ -9,8 +9,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import beehive.connectors.builtin  # noqa: F401 (registers the tracker adapters)
+from beehive.channels.collection import ChannelCollection
 from beehive.connectors.base import RawItem
-from beehive.db.channels import create_channel
+from beehive.db.channels import create_channel, get_channel
 from beehive.db.connection import connect, init_schema
 from beehive.db.deep_reads import claim_deep_read, complete_deep_read_success, request_deep_read
 from beehive.db.email_groups import (
@@ -239,7 +241,7 @@ def test_all_ready_mail_below_the_current_cutoff_sends_nothing(conn):
     assert build_email_group_delivery_status(conn, get_email_group(conn, group_id), RUN_TIME) == {
         "current_item_count": 1, "unranked_count": 0, "eligible_count": 0,
         "below_cutoff_count": 1, "below_discount_count": 0, "expired_count": 0, "held_count": 0,
-        "capped_count": 0, "duplicate_count": 0, "warning_count": 0,
+        "unscored_count": 0, "capped_count": 0, "duplicate_count": 0, "warning_count": 0,
     }
     assert build_email_group_digest_preview(
         conn, get_email_group(conn, group_id), _EN, now=RUN_TIME,
@@ -269,7 +271,7 @@ def test_delivery_status_without_events_reports_counts_without_inventing_a_basel
     assert status == {
         "current_item_count": int(has_history), "unranked_count": 0, "eligible_count": 0,
         "below_cutoff_count": 0, "below_discount_count": 0, "expired_count": 0, "held_count": 0,
-        "capped_count": 0, "duplicate_count": 0, "warning_count": 0,
+        "unscored_count": 0, "capped_count": 0, "duplicate_count": 0, "warning_count": 0,
     }
     assert build_email_group_digest_preview(conn, group, _EN, now=RUN_TIME) is None
     assert get_email_group(conn, group_id) == group
@@ -325,7 +327,7 @@ def test_delivery_status_reuses_the_mail_policy_and_is_read_only(conn):
     assert status == {
         "current_item_count": 9, "unranked_count": 1, "eligible_count": 1,
         "below_cutoff_count": 1, "below_discount_count": 0, "expired_count": 1, "held_count": 1,
-        "capped_count": 1, "duplicate_count": 1, "warning_count": 1,
+        "unscored_count": 0, "capped_count": 1, "duplicate_count": 1, "warning_count": 1,
     }
     assert preview.event_count == status["eligible_count"]
     assert preview.warning_count == status["warning_count"]
@@ -1007,6 +1009,19 @@ def test_malformed_subject_template_falls_back_to_the_raw_template_text(conn):
     assert notifier.send.call_args.args[0] == "Oops {not_a_real_field}"
 
 
+@pytest.mark.parametrize("template", ["Deals {", "Deals {date:zz}", "Deals {date.x}", "} {}"])
+def test_a_stray_brace_in_the_subject_never_stops_the_email(conn, template):
+    channel_id = create_channel(conn, "NZ Finance", "profile")
+    source_id = create_source(conn, channel_id, *_REDDIT)
+    _stage_event(conn, source_id, "t1")
+    _make_group(conn, channel_id, subject_template=template + " | {date}")
+    notifier = MagicMock()
+
+    send_email_group_digests(conn, notifier, DEFAULT_RECIPIENT, _EN, now=RUN_TIME)
+
+    assert notifier.send.call_args.args[0] == f"{template} | 2026-07-14"
+
+
 def test_group_recipient_overrides_the_default(conn):
     channel_id = create_channel(conn, "NZ Finance", "profile")
     source_id = create_source(conn, channel_id, *_REDDIT)
@@ -1058,7 +1073,8 @@ def _event_state(conn, event_id):
 def test_an_expired_event_is_closed_even_when_nothing_is_sent(conn):
     channel_id = create_channel(conn, "NZ", "profile")
     source_id = create_source(conn, channel_id, *_REDDIT)
-    _, old_event = _stage_event(conn, source_id, "old", observed_at="2026-07-09T00:00:00")
+    _, old_event = _stage_event(conn, source_id, "old", observed_at="2026-07-09T00:00:00",
+                                ready_at="2026-07-09T01:00:00")
     _make_group(conn, channel_id)
     notifier = MagicMock()
 
@@ -1242,3 +1258,278 @@ def test_a_group_with_nothing_to_send_records_no_attempt(conn):
     group_id = _make_group(conn, channel_id)
     send_email_group_digests(conn, MagicMock(), DEFAULT_RECIPIENT, _EN, now=RUN_TIME)
     assert _send_attempts(conn, group_id) == 0
+
+
+# ---------------------------------------------------------------------------
+# Emails stay true to the listing: collection and delivery together
+# ---------------------------------------------------------------------------
+
+
+class _Shop:
+    """One monitor Channel with one Source in one Email Group, driven through the real ingest and
+    settle steps the collector uses."""
+
+    def __init__(self, conn, *, kind="monitor", source=_SHOPIFY, minimum_score=0, **group):
+        self.conn = conn
+        self.channel_id = create_channel(
+            conn, "Shop", "profile", kind=kind, minimum_score=minimum_score)
+        self.source_id = create_source(conn, self.channel_id, *source)
+        self.group_id = _make_group(conn, self.channel_id, **group)
+        self.collection = ChannelCollection.for_channel(get_channel(conn, self.channel_id))
+
+    def fetch(self, at, *listings, score=90):
+        """Ingest one snapshot of (external_id, metadata) pairs; score=None leaves the ranking
+        backlog alone, like an AI outage."""
+        self.collection.ingest_fetch(
+            self.conn, self.source_id,
+            [RawItem(external_id=external_id, title=f"Item {external_id}",
+                     url=f"https://s.example.com/{external_id}", raw_metadata=metadata)
+             for external_id, metadata in listings],
+            now_iso=at.isoformat())
+        record_fetch_success(self.conn, self.source_id, at.isoformat())
+        if score is not None:
+            self.rank(at, score)
+
+    def rank(self, at, score=90):
+        for row in self.conn.execute("SELECT id FROM items WHERE ai_score IS NULL").fetchall():
+            update_ai_ranking_by_id(self.conn, row["id"], score, "", "r")
+            self.collection.settle_item_events(self.conn, row["id"], score, now_iso=at.isoformat())
+
+    def close_open_events(self):
+        self.conn.execute("UPDATE item_events SET delivered_at = 'before'")
+        self.conn.commit()
+
+    def send(self, at, notifier=None):
+        """The plain text of the email sent at `at`, or None when nothing went out. The Source
+        counts as fetched until then: staleness has its own tests."""
+        record_fetch_success(self.conn, self.source_id, at.isoformat())
+        notifier = notifier or MagicMock()
+        send_email_group_digests(self.conn, notifier, DEFAULT_RECIPIENT, _EN, now=at)
+        return notifier.send.call_args.args[1] if notifier.send.called else None
+
+    def status(self, at):
+        return build_email_group_delivery_status(
+            self.conn, get_email_group(self.conn, self.group_id), at)
+
+
+_HOUR = timedelta(hours=1)
+_DAY = timedelta(days=1)
+
+
+def _listing(price=100.0, available=True, external_id="a", **metadata):
+    return external_id, {"price": price, "available": available, **metadata}
+
+
+def test_a_price_drop_undone_before_the_email_is_not_announced(conn):
+    shop = _Shop(conn)
+    shop.fetch(RUN_TIME - 9 * _HOUR, _listing(100.0))
+    shop.close_open_events()
+    shop.fetch(RUN_TIME - 6 * _HOUR, _listing(80.0))
+    shop.fetch(RUN_TIME - 3 * _HOUR, _listing(100.0))
+
+    assert shop.send(RUN_TIME) is None
+
+
+def test_a_restock_that_sold_out_again_is_not_announced(conn):
+    shop = _Shop(conn)
+    shop.fetch(RUN_TIME - 9 * _HOUR, _listing(available=False))
+    shop.close_open_events()
+    shop.fetch(RUN_TIME - 6 * _HOUR, _listing(available=True))
+    shop.fetch(RUN_TIME - 3 * _HOUR, _listing(available=False))
+
+    assert shop.send(RUN_TIME) is None
+
+
+@pytest.mark.parametrize(("prices", "expected"), [
+    ((100.0, 60.0, 55.0), "100 \u2192 55"),
+    ((100.0, 60.0, 70.0), "100 \u2192 70"),
+])
+def test_a_price_that_moves_twice_before_the_email_reports_the_whole_drop(conn, prices, expected):
+    shop = _Shop(conn)
+    shop.fetch(RUN_TIME - 9 * _HOUR, _listing(prices[0]))
+    shop.close_open_events()
+    shop.fetch(RUN_TIME - 6 * _HOUR, _listing(prices[1]))
+    shop.fetch(RUN_TIME - 3 * _HOUR, _listing(prices[2]))
+
+    assert expected in shop.send(RUN_TIME)
+
+
+def test_a_price_that_falls_while_the_email_is_sent_is_announced_next_time(conn):
+    shop = _Shop(conn)
+    shop.fetch(RUN_TIME - 9 * _HOUR, _listing(100.0))
+    shop.close_open_events()
+    shop.fetch(RUN_TIME - 3 * _HOUR, _listing(80.0))
+    notifier = MagicMock()
+    notifier.send.side_effect = lambda *args, **kwargs: shop.fetch(RUN_TIME, _listing(40.0))
+
+    assert "100 \u2192 80" in shop.send(RUN_TIME, notifier)
+
+    # The reader has been told about 80, so the next email continues from there.
+    assert "80 \u2192 40" in shop.send(RUN_TIME + _DAY)
+    assert shop.send(RUN_TIME + 2 * _DAY) is None
+
+
+def test_an_expired_price_drop_that_falls_further_while_the_email_is_sent_is_not_closed(conn):
+    shop = _Shop(conn)
+    shop.fetch(RUN_TIME - 12 * _DAY, _listing(100.0), _listing(external_id="b"))
+    shop.close_open_events()
+    shop.fetch(RUN_TIME - 10 * _DAY, _listing(80.0), _listing(external_id="b"))
+    shop.fetch(RUN_TIME - _HOUR, _listing(80.0), _listing(50.0, external_id="b"))
+    notifier = MagicMock()
+    notifier.send.side_effect = lambda *args, **kwargs: shop.fetch(
+        RUN_TIME, _listing(40.0), _listing(50.0, external_id="b"))
+
+    first = shop.send(RUN_TIME, notifier)
+    assert "/b" in first and "/a" not in first
+
+    assert "100 \u2192 40" in shop.send(RUN_TIME + _DAY)
+
+
+def test_a_price_that_rises_a_little_while_the_email_is_sent_is_not_mailed_again(conn):
+    shop = _Shop(conn)
+    shop.fetch(RUN_TIME - 9 * _HOUR, _listing(100.0))
+    shop.close_open_events()
+    shop.fetch(RUN_TIME - 3 * _HOUR, _listing(80.0))
+    notifier = MagicMock()
+    notifier.send.side_effect = lambda *args, **kwargs: shop.fetch(RUN_TIME, _listing(90.0))
+
+    assert "100 \u2192 80" in shop.send(RUN_TIME, notifier)
+    assert shop.send(RUN_TIME + _DAY) is None
+
+
+@pytest.mark.parametrize(("kind", "source"), [("monitor", _SHOPIFY), ("tracker", _AUCTIONS)])
+def test_a_new_listing_missing_from_one_fetch_is_announced_once_it_is_back(conn, kind, source):
+    shop = _Shop(conn, kind=kind, source=source)
+    shop.fetch(RUN_TIME - 9 * _HOUR, _listing(external_id="a"), _listing(external_id="b"))
+    shop.fetch(RUN_TIME - 6 * _HOUR, _listing(external_id="a"))
+
+    first = shop.send(RUN_TIME - 5 * _HOUR)
+    assert "/a" in first and "/b" not in first  # a listing that is gone is not mailed
+
+    shop.fetch(RUN_TIME + 9 * _HOUR, _listing(external_id="a"), _listing(external_id="b"))
+    second = shop.send(RUN_TIME + _DAY)
+    assert "/b" in second and "/a" not in second
+    assert shop.send(RUN_TIME + 2 * _DAY) is None
+
+
+def test_a_new_listing_that_dropped_in_price_takes_one_entry(conn):
+    shop = _Shop(conn)
+    shop.fetch(RUN_TIME - 9 * _HOUR, _listing(100.0))
+    shop.fetch(RUN_TIME - 3 * _HOUR, _listing(80.0))
+
+    assert shop.status(RUN_TIME)["eligible_count"] == 1
+    text = shop.send(RUN_TIME)
+    assert text.count("https://s.example.com/a") == 1
+    assert "100 \u2192 80" in text
+    assert shop.send(RUN_TIME + _DAY) is None
+
+
+def test_a_lot_that_closed_before_the_email_is_not_announced(conn):
+    shop = _Shop(conn, kind="tracker", source=_AUCTIONS)
+    shop.fetch(
+        RUN_TIME - 3 * _HOUR,
+        ("closed", {"closing_at": (RUN_TIME - _HOUR).isoformat()}),
+        ("withdrawn", {"closing_at": (RUN_TIME + _DAY).isoformat(), "status": "withdrawn"}),
+        ("open", {"closing_at": (RUN_TIME + _DAY).isoformat()}),
+        ("undated", {}),
+    )
+    preview = build_email_group_digest_preview(
+        conn, get_email_group(conn, shop.group_id), _EN, now=RUN_TIME)
+
+    assert shop.status(RUN_TIME)["expired_count"] == 2
+    text = shop.send(RUN_TIME)
+    assert text == preview.plain_text
+    assert "/open" in text and "/undated" in text
+    assert "/closed" not in text and "/withdrawn" not in text
+
+
+def test_an_item_waiting_for_a_new_score_is_held_for_the_next_email(conn):
+    shop = _Shop(conn, minimum_score=70)
+    shop.fetch(RUN_TIME - 9 * _HOUR, _listing(100.0))
+    # The listing changed and ranking has not caught up yet.
+    shop.fetch(RUN_TIME - _HOUR, _listing(100.0, vendor="Alpha"), score=None)
+
+    status = shop.status(RUN_TIME)
+    assert (status["unscored_count"], status["below_cutoff_count"]) == (1, 0)
+    assert shop.send(RUN_TIME) is None
+
+    shop.rank(RUN_TIME + _HOUR)
+    assert "/a" in shop.send(RUN_TIME + _DAY)
+
+
+@pytest.mark.parametrize(("outage_days", "mailed"), [(5, True), (16, False)])
+def test_an_ai_outage_does_not_expire_unseen_changes_unless_it_lasts(conn, outage_days, mailed):
+    shop = _Shop(conn, minimum_score=70)
+    start = RUN_TIME
+    shop.fetch(start - _DAY, _listing(100.0, external_id="held"))
+    shop.close_open_events()
+    shop.fetch(start, _listing(80.0, external_id="held"))
+    # AI goes down: one ready drop loses its score, and one new listing is never ranked at all.
+    current = [_listing(80.0, external_id="held", vendor="Alpha"), _listing(external_id="new")]
+    for day in range(outage_days):
+        now = start + _HOUR + day * _DAY
+        shop.fetch(now, *current, score=None)
+        assert shop.send(now + _HOUR) is None
+
+    recovered = start + outage_days * _DAY
+    shop.fetch(recovered, *current)
+    text = shop.send(recovered + 2 * _HOUR)
+
+    assert (text is not None and "/held" in text and "/new" in text) is mailed
+    if not mailed:
+        assert text is None
+        assert {row["suppressed_at"] is None for row in conn.execute(
+            "SELECT suppressed_at FROM item_events WHERE delivered_at IS NULL")} == {False}
+
+
+def test_a_failed_checkpoint_leaves_none_of_the_delivery_recorded(conn, monkeypatch):
+    channel_id = create_channel(conn, "News", "profile")
+    source_id = create_source(conn, channel_id, *_REDDIT)
+    _, event_id = _stage_event(conn, source_id, "a")
+    group_id = _make_group(conn, channel_id)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr("beehive.digest.send.mark_sent", fail)
+    with pytest.raises(ExceptionGroup):
+        send_email_group_digests(conn, MagicMock(), DEFAULT_RECIPIENT, _EN, now=RUN_TIME)
+
+    assert _delivered_at(conn, event_id) is None
+    assert conn.execute(
+        "SELECT last_digest_sent_at FROM channels WHERE id = ?", (channel_id,)
+    ).fetchone()[0] is None
+    assert _group_row(conn, group_id)["last_sent_at"] is None
+
+
+def test_the_email_after_an_abandoned_weekly_slot_still_carries_that_week(conn):
+    channel_id = create_channel(conn, "News", "profile")
+    source_id = create_source(conn, channel_id, *_REDDIT)
+    for day in range(1, 7):
+        observed = (RUN_TIME - day * _DAY).isoformat()
+        _stage_event(conn, source_id, f"day-{day}", summary=f"Story {day}.",
+                     observed_at=observed, ready_at=observed)
+    group_id = _make_group(conn, channel_id, send_interval_hours=7 * 24)
+    outage = MagicMock()
+    outage.send.side_effect = RuntimeError("provider down")
+    for attempt in range(3):
+        with pytest.raises(ExceptionGroup):
+            send_email_group_digests(
+                conn, outage, DEFAULT_RECIPIENT, _EN, now=RUN_TIME + attempt * _HOUR / 4)
+
+    next_slot = RUN_TIME + 7 * _DAY + _HOUR
+    # Still true after the next slot's own first attempt fails.
+    with pytest.raises(ExceptionGroup):
+        send_email_group_digests(conn, outage, DEFAULT_RECIPIENT, _EN, now=next_slot)
+    notifier = MagicMock()
+    send_email_group_digests(conn, notifier, DEFAULT_RECIPIENT, _EN, now=next_slot + _HOUR / 4)
+
+    text = notifier.send.call_args.args[1]
+    assert all(f"Story {day}." in text for day in range(1, 7))
+    # Once a slot succeeds, the ordinary limit applies again.
+    old = (RUN_TIME + 2 * _DAY).isoformat()
+    _, late = _stage_event(conn, source_id, "late", observed_at=old, ready_at=old)
+    send_email_group_digests(
+        conn, MagicMock(), DEFAULT_RECIPIENT, _EN, now=next_slot + 7 * _DAY + _HOUR)
+    assert _event_state(conn, late)["suppressed_at"] is not None
+    assert get_email_group(conn, group_id)["last_error"] is None

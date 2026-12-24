@@ -196,15 +196,18 @@ def test_submit_owner_message_rejects_when_synthesis_is_stale_after_exclusion(co
     assert list_messages(conn, session_id) == []
 
 
-def test_submit_owner_message_rejects_when_synthesis_is_stale_after_restore(conn):
+def test_submit_owner_message_accepts_the_synthesis_again_after_restore(conn):
+    """Excluding and restoring an item makes two new revisions with the evidence the synthesis was
+    written from. The request pins the synthesis's own revision, so the pair stays coherent."""
     session_id, revision_id, synthesis_id, items = _scenario(conn, n_items=2)
     synth.exclude_evidence_item(conn, session_id, items[0].id, T0 + timedelta(minutes=1))
     synth.restore_evidence_item(conn, session_id, items[0].id, T0 + timedelta(minutes=2))
 
-    with pytest.raises(conv.ConversationError, match="new Research Synthesis is needed"):
-        conv.submit_owner_message(conn, session_id, "What changed?", T0 + timedelta(minutes=3))
+    request = conv.submit_owner_message(
+        conn, session_id, "What changed?", T0 + timedelta(minutes=3))
 
-    assert list_messages(conn, session_id) == []
+    assert request.pinned_evidence_state_revision_id == revision_id
+    assert request.pinned_synthesis_id == synthesis_id
 
 
 def test_submit_owner_message_succeeds_once_a_matching_synthesis_is_generated(conn):
@@ -656,3 +659,45 @@ async def test_conversation_memory_is_never_rendered_as_a_message(conn):
     # exactly two messages exist for this turn: the Owner's question and the assistant's reply
     # -- Conversation Memory never becomes a third, separate message
     assert len(list_messages(conn, session_id)) == 2
+
+
+@pytest.mark.asyncio
+async def test_reply_prompt_shows_what_the_synthesis_cites_and_full_articles_first(conn):
+    session_id, revision_id, _, items = _scenario(
+        conn, n_items=MAX_EVIDENCE_ITEMS_IN_CONVERSATION_PROMPT + 20)
+    cited, read_in_full = items[-1], items[-2]
+    conn.execute("UPDATE research_evidence_items SET full_text = 'Whole article' WHERE id = ?",
+                 (read_in_full.id,))
+    conn.commit()
+    claim = SynthesisClaim(
+        text="Bottom line claim", section=SynthesisSection.BOTTOM_LINE,
+        provenance=ClaimProvenance.EVIDENCE,
+        citations=(EvidenceCitation(cited.id, cited.citation_number),))
+    create_synthesis(
+        conn, session_id, revision_id, SufficiencyState.PARTIAL, (claim,), "gpt-5", "en", T0)
+    claimed = _claimed_request(conn, session_id)
+
+    with _patch_ai() as mock:
+        await conv.process_claimed_chat_request(conn, claimed, _EN, T0)
+
+    prompt = mock.await_args_list[0].args[0]
+    assert cited.title in prompt
+    assert read_in_full.title in prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("memory_result", [TimeoutError("memory call timed out"), "no JSON"])
+async def test_reply_is_kept_when_only_the_memory_update_fails(conn, memory_result):
+    session_id, *_ = _scenario(conn)
+    with _patch_ai(memory_response=_good_memory_response("Compact v1")):
+        await conv.process_claimed_chat_request(
+            conn, _claimed_request(conn, session_id, "First?"), _EN, T0)
+    before = get_conversation_memory(conn, session_id)
+    claimed = _claimed_request(conn, session_id, "Second?")
+
+    with _patch_ai(side_effect=[_good_reply_response(), memory_result]):
+        reply = await conv.process_claimed_chat_request(conn, claimed, _EN, T0)
+
+    assert list_messages(conn, session_id)[-1].id == reply.id
+    assert get_chat_request(conn, claimed.id).status == ChatRequestStatus.COMPLETED
+    assert get_conversation_memory(conn, session_id) == before

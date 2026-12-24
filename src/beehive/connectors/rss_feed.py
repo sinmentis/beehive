@@ -21,6 +21,7 @@ Tests inject a fake fetch function and never touch the network.
 from __future__ import annotations
 
 import io
+import math
 from collections.abc import Callable
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -225,6 +226,15 @@ def _to_raw_item(entry: feedparser.FeedParserDict, feed_title: str) -> RawItem |
     )
 
 
+def _newest(items: list[RawItem], limit: int) -> list[RawItem]:
+    """The newest `limit` items, newest first. Most feeds list them that way already, but one that
+    lists its oldest entry first would otherwise never show a new one. Items without a date keep
+    their feed order after the dated ones."""
+    by_age = sorted(
+        items, key=lambda item: -item.created_at.timestamp() if item.created_at else math.inf)
+    return by_age[:limit]
+
+
 class RssFeedConnector:
     type_key = TYPE_KEY
     supported_channel_kinds = frozenset({ChannelKind.EDITORIAL})
@@ -288,14 +298,11 @@ class RssFeedConnector:
             raise ConnectorHttpError(
                 ConnectorHttpErrorKind.PROTOCOL, f"{url}: not an RSS or Atom feed")
         feed_title = _feed_title(parsed)
-        items: list[RawItem] = []
-        for entry in parsed.entries:
-            item = _to_raw_item(entry, feed_title)
-            if item is not None:
-                items.append(item)
-                if len(items) >= limit:
-                    break
-        return items
+        items = [
+            item for entry in parsed.entries
+            if (item := _to_raw_item(entry, feed_title)) is not None
+        ]
+        return items if len(items) <= limit else _newest(items, limit)
 
 
 def _feed_title(parsed: feedparser.FeedParserDict) -> str:

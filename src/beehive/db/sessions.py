@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from beehive.db.connection import commit_unless_nested
+
 
 def create_session(conn: sqlite3.Connection, session_id: str, csrf_token: str,
                     expires_at: str) -> None:
@@ -23,3 +25,9 @@ def get_session(conn: sqlite3.Connection, session_id: str) -> dict | None:
 def delete_session(conn: sqlite3.Connection, session_id: str) -> None:
     conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
     conn.commit()
+
+
+def delete_all_sessions(conn: sqlite3.Connection) -> None:
+    """Signs every device out, for when the password changes."""
+    conn.execute("DELETE FROM sessions")
+    commit_unless_nested(conn)

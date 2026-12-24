@@ -45,6 +45,7 @@
 {% if source_saved %}{{ ui.flash(t('web.admin.channel_edit.source_saved')) }}{% endif %}
 {% if source_removed %}{{ ui.flash(t('web.admin.channel_edit.source_removed')) }}{% endif %}
 {% if undone %}{{ ui.flash(t('web.admin.activity.undo_success')) }}{% endif %}
+{% for left_out in undo_left_out %}{{ ui.flash(left_out, 'caution') }}{% endfor %}
 {% if fetch_requested %}{{ ui.flash(t('web.admin.onboarding.fetch_requested')) }}{% endif %}
 {% if cleared_count is not none %}{{ ui.flash(t('web.admin.channel_edit.clear_data_success', count=cleared_count)) }}{% endif %}
 {% if recovered %}{{ ui.flash(t('web.admin.channel_edit.recover_stale_success')) }}{% endif %}
@@ -228,7 +229,7 @@
   <div class="params">
     {{ ui.params_head() }}
     {% call ui.param(t('web.admin.channel_new.name_label'), for_id="channel-name", note=t('web.admin.channel_edit.name_note')) %}
-    <input class="inp" id="channel-name" type="text" name="name" value="{{ channel.name }}" required autocomplete="off">
+    <input class="inp" id="channel-name" type="text" name="name" value="{{ channel.name }}" required autocomplete="off"{% if workspace_error_field == "channel-name" %} aria-invalid="true" aria-describedby="workspace-error" autofocus{% endif %}>
     {% endcall %}
     {% set kind_note %}<p>{{ t('web.admin.channel_edit.kind_note') }}</p><p>{{ kind_display.hint }}</p>{% endset %}
     {% call ui.param(t('web.admin.channel_new.kind_label'), note=kind_note, static=True, track=False) %}{{ kind_display.label }}{% endcall %}
@@ -324,7 +325,8 @@
 <div class="fn"><div class="legend">{% for state in ("ok", "paused", "error", "never") %}<span class="st st-{{ state }}">{{ t('web.admin.source_state.' ~ state) }}</span>{% endfor %}</div>
   {% if sources|selectattr('baseline')|list %}<p>{{ t('web.admin.sources.baseline_note') }}</p>{% endif %}</div>
 {% for source in sources %}
-<div class="pop" id="remove-source-{{ source.id }}" popover>
+{% set refused = confirm_error if confirm_error and confirm_error.id == "remove-source-" ~ source.id else None %}
+<div class="pop" id="remove-source-{{ source.id }}" popover{% if refused %} data-popover-open{% endif %}>
   <div class="pop-head">{{ t('web.admin.channel_edit.remove_source_heading') }}</div>
   <div class="pop-body">
     <p><b>{{ source.name or source.label }}</b></p>
@@ -333,9 +335,10 @@
     <form method="post" action="/admin/sources/{{ source.id }}/delete">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label class="confirm-label" for="remove-source-{{ source.id }}-confirm">{{ t('web.admin.channel_edit.type_to_confirm', value=source.confirmation_value) }}</label>
-      <div class="row"><input class="inp inp-grow" id="remove-source-{{ source.id }}-confirm" type="text" name="confirmation" required autocomplete="off" spellcheck="false">
+      <div class="row"><input class="inp inp-grow" id="remove-source-{{ source.id }}-confirm" type="text" name="confirmation" required autocomplete="off" spellcheck="false"{% if refused %} value="{{ refused.value }}" aria-invalid="true" aria-describedby="remove-source-{{ source.id }}-error" autofocus{% endif %}>
         <button class="btn btn-danger" type="submit">{{ t('web.admin.channel_edit.confirm_remove_source') }}</button>
         <button class="btn" type="button" popovertarget="remove-source-{{ source.id }}" popovertargetaction="hide">{{ t('web.admin.danger.cancel') }}</button></div>
+      {% if refused %}<p class="field-error" id="remove-source-{{ source.id }}-error">{{ refused.message }}</p>{% endif %}
     </form>
   </div>
 </div>

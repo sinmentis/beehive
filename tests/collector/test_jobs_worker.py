@@ -1,5 +1,6 @@
 import asyncio
 import functools
+import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -28,7 +29,7 @@ from beehive.db.ranking_requests import (
     prepare_ranking_batch,
     requeue_ranking_request,
 )
-from beehive.db.sources import create_source
+from beehive.db.sources import create_source, get_source, record_fetch_success, set_source_paused
 
 START = datetime(2026, 9, 30, 8, 1, tzinfo=timezone.utc)
 
@@ -53,6 +54,7 @@ class Runners:
         self.rankings = []
         self.digests = 0
         self.reminders = 0
+        self.retentions = 0
         self.block = {}
         self.fail = set()
         self.reminder_claim = None
@@ -73,6 +75,9 @@ class Runners:
 
     def digest(self, db_path):
         self.digests += 1
+
+    def retention(self, db_path):
+        self.retentions += 1
 
     def ranking(self, db_path, claimed):
         self.rankings.append(claimed)
@@ -114,6 +119,7 @@ def _worker(db_path, runners, clock, exits=None, *, ranking_runner=None, **confi
         ranking_runner=ranking_runner or runners.ranking,
         digest_runner=runners.digest,
         reminder_runner=runners.reminder,
+        retention_runner=runners.retention,
         exit_process=(exits.append if exits is not None else lambda code: None),
         log=lambda message: None,
     )
@@ -757,3 +763,153 @@ async def test_shutdown_hands_back_an_unfinished_ranking_without_consuming_an_at
         gate.set()
         await _drain(worker)
         worker.close()
+
+
+@pytest.mark.asyncio
+async def test_a_stall_longer_than_the_lease_does_not_cost_a_rule_job_a_try(db_path, conn):
+    item_id = _ranked_item(conn)
+    request = _ranking_request(conn, item_id)
+    runners, clock = Runners(), Clock(START)
+    runners.block["ranking"] = threading.Event()
+    worker = _worker(db_path, runners, clock)
+    await worker.poll_once()
+
+    clock.advance(seconds=200)
+    await worker.poll_once()
+
+    stored = conn.execute(
+        "SELECT status, attempts FROM ranking_requests WHERE id = ?", (request["id"],)).fetchone()
+    assert tuple(stored) == ("running", 1)
+    runners.block["ranking"].set()
+    await _drain(worker)
+    worker.close()
+
+
+@pytest.mark.asyncio
+async def test_a_channel_that_takes_the_worker_down_does_not_starve_the_later_ones(db_path, conn):
+    stuck, second, third = (create_channel(conn, name, "p") for name in ("A", "B", "C"))
+    clock = Clock(START)
+    lives = []
+    for _ in range(2):
+        runners, exits = Runners(), []
+        runners.block[stuck] = threading.Event()
+        worker = _worker(db_path, runners, clock, exits)
+        while not exits:
+            await worker.poll_once()
+            await _drain_lane(worker, "scheduled_fetch")
+            if "scheduled_fetch" in worker.busy_lanes():
+                clock.advance(minutes=61)
+        runners.block[stuck].set()
+        await _drain(worker)
+        worker.close()
+        lives.append([channel_id for channel_id, _ in runners.fetches])
+
+    assert lives == [[stuck], [second, third, stuck]]
+
+
+@pytest.mark.asyncio
+async def test_a_stuck_scheduled_fetch_is_recorded_on_the_source_it_was_working_on(db_path, conn):
+    channel = create_channel(conn, "Shops", "p")
+    fetched, not_due, paused, stuck, waiting = (
+        create_source(conn, channel, "reddit_subreddit", {"subreddit": name})
+        for name in ("fetched", "not_due", "paused", "stuck", "waiting")
+    )
+    record_fetch_success(conn, not_due, (START - timedelta(minutes=10)).isoformat())
+    set_source_paused(conn, paused, True, now_iso=START.isoformat())
+    runners, clock, exits = Runners(), Clock(START), []
+    runners.block[channel] = threading.Event()
+    worker = _worker(db_path, runners, clock, exits)
+    await worker.poll_once()
+    record_fetch_success(conn, fetched, (START + timedelta(seconds=5)).isoformat())
+
+    clock.advance(minutes=61)
+    await worker.poll_once()
+
+    assert exits == [EXIT_STUCK]
+    failed = get_source(conn, stuck)
+    assert "60-minute limit" in failed["last_fetch_error"]
+    assert (failed["consecutive_failures"], failed["last_fetch_error_kind"]) == (1, "transient")
+    assert failed["last_scheduled_error_at"] == clock.now.isoformat()
+    for other in (fetched, not_due, paused, waiting):
+        assert get_source(conn, other)["last_fetch_error"] is None
+    runners.block[channel].set()
+    await _drain(worker)
+    worker.close()
+
+
+@pytest.mark.asyncio
+async def test_a_write_lock_held_past_the_timeout_does_not_end_the_worker(db_path, conn):
+    item_id = _ranked_item(conn)
+    request_deep_read(conn, item_id, START)
+    runners, clock = Runners(), Clock(START)
+    polls = 0
+
+    def impatient_connection():
+        connection = connect(db_path)
+        connection.execute("PRAGMA busy_timeout=10")
+        return connection
+
+    async def sleep(_seconds):
+        nonlocal polls
+        polls += 1
+        if polls == 3:
+            conn.rollback()  # the other process is done
+        if polls == 5:
+            await worker.wait_idle()
+            worker.request_stop()
+
+    worker = _worker(db_path, runners, clock)
+    worker._connection_factory, worker._sleep = impatient_connection, sleep
+    conn.execute("BEGIN IMMEDIATE")
+
+    await worker.run()
+
+    assert runners.deep_reads == [item_id]
+
+
+@pytest.mark.asyncio
+async def test_a_permanent_database_fault_ends_the_worker_after_handing_back_its_claims(
+    db_path, conn, monkeypatch
+):
+    item_id = _ranked_item(conn)
+    request_deep_read(conn, item_id, START)
+    runners, clock = Runners(), Clock(START)
+    runners.block["deep_read"] = threading.Event()
+    worker = _worker(
+        db_path, runners, clock, database_failure_limit=3, poll_interval_seconds=0,
+        shutdown_grace_seconds=0.01)
+    await worker.poll_once()
+    assert get_deep_read(conn, item_id).status == "processing"
+    failures = 0
+
+    async def fail():
+        nonlocal failures
+        failures += 1
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(worker, "poll_once", fail)
+    with pytest.raises(sqlite3.OperationalError):
+        await worker.run()
+
+    assert failures == 3
+    handed_back = get_deep_read(conn, item_id)
+    assert (handed_back.status, handed_back.attempt_count) == ("pending", 0)
+    runners.block["deep_read"].set()
+    await asyncio.sleep(0.05)
+
+
+@pytest.mark.asyncio
+async def test_retention_runs_at_start_up_and_then_once_a_day(db_path, conn):
+    runners, clock = Runners(), Clock(START)
+    worker = _worker(db_path, runners, clock)
+    for _ in range(3):
+        await worker.poll_once()
+        await _drain(worker)
+        clock.advance(minutes=15)
+    assert runners.retentions == 1
+
+    clock.advance(days=1)
+    await worker.poll_once()
+    await _drain(worker)
+    assert runners.retentions == 2
+    worker.close()

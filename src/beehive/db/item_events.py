@@ -13,8 +13,8 @@ NULL) -> either marked ready (AI kept the Item) or suppressed (AI or a delivery 
 idx_item_events_open_unique guarantees at most one *open* (undelivered, unsuppressed) event per
 (item_id, event_type), so record_or_coalesce_event folds a fresh observation into that single open
 row instead of inserting a duplicate: a listing whose price ticks down repeatedly between two
-sends still delivers one up-to-date price_drop, while a delivered event never blocks the next
-genuinely new one.
+sends still delivers one up-to-date price_drop, from the price it had before the first of them,
+while a delivered event never blocks the next genuinely new one.
 
 Every *_at value is a caller-supplied timestamp string (the deep_reads / research convention), so
 ordering and readiness stay deterministic under frozen time in tests; this module never reads the
@@ -42,6 +42,12 @@ def _require_event_type(event_type: str) -> str:
     return event_type
 
 
+def _continues_price_drop(earlier: dict, later: dict) -> bool:
+    """Whether two price_drop payloads are quoted in the same currency, as far as both say."""
+    currencies = {earlier.get("currency_code"), later.get("currency_code")} - {None}
+    return "old_price" in earlier and len(currencies) < 2
+
+
 def record_or_coalesce_event(
     conn: sqlite3.Connection,
     item_id: int,
@@ -53,21 +59,26 @@ def record_or_coalesce_event(
 
     If an undelivered, unsuppressed event of this (item_id, event_type) already exists, its payload
     and observed_at are refreshed in place and ready_at is cleared, because the new observation is
-    ranking-relevant and must pass the Channel's AI gate again before delivery. Its id is returned.
-    Otherwise a fresh pending event is inserted. Returns the affected event id."""
+    ranking-relevant and must pass the Channel's AI gate again before delivery. A price_drop keeps
+    the old price of the open event, because the reader has not been told about that price yet.
+    Its id is returned. Otherwise a fresh pending event is inserted. Returns the affected event id."""
     _require_event_type(event_type)
-    payload_json = _serialize_payload(payload)
 
     existing = conn.execute(
-        "SELECT id FROM item_events "
+        "SELECT id, payload FROM item_events "
         "WHERE item_id = ? AND event_type = ? "
         "AND delivered_at IS NULL AND suppressed_at IS NULL",
         (item_id, event_type),
     ).fetchone()
     if existing is not None:
+        open_payload = json.loads(existing["payload"])
+        if event_type == EmailEventType.PRICE_DROP.value and _continues_price_drop(
+            open_payload, payload
+        ):
+            payload = {**payload, "old_price": open_payload["old_price"]}
         conn.execute(
             "UPDATE item_events SET payload = ?, observed_at = ?, ready_at = NULL WHERE id = ?",
-            (payload_json, observed_at, existing["id"]),
+            (_serialize_payload(payload), observed_at, existing["id"]),
         )
         commit_unless_nested(conn)
         return existing["id"]
@@ -75,22 +86,48 @@ def record_or_coalesce_event(
     cur = conn.execute(
         "INSERT INTO item_events (item_id, event_type, payload, observed_at) "
         "VALUES (?, ?, ?, ?)",
-        (item_id, event_type, payload_json, observed_at),
+        (item_id, event_type, _serialize_payload(payload), observed_at),
     )
     commit_unless_nested(conn)
     return cur.lastrowid
 
 
+def list_open_item_events(conn: sqlite3.Connection, item_id: int) -> list[dict]:
+    """An Item's undelivered, unsuppressed events, ready or not, with the payload decoded."""
+    rows = conn.execute(
+        "SELECT * FROM item_events "
+        "WHERE item_id = ? AND delivered_at IS NULL AND suppressed_at IS NULL ORDER BY id",
+        (item_id,),
+    ).fetchall()
+    return [_row_to_event_dict(row) for row in rows]
+
+
+def update_open_event_payload(conn: sqlite3.Connection, event_id: int, payload: dict) -> None:
+    """Correct an open event's numbers in place. Unlike record_or_coalesce_event this is not a new
+    observation, so its age and readiness stay as they are."""
+    conn.execute(
+        "UPDATE item_events SET payload = ? "
+        "WHERE id = ? AND delivered_at IS NULL AND suppressed_at IS NULL",
+        (_serialize_payload(payload), event_id),
+    )
+    commit_unless_nested(conn)
+
+
 def mark_item_events_ready(
-    conn: sqlite3.Connection, item_id: int, ready_at: str
+    conn: sqlite3.Connection, item_id: int, ready_at: str, *, rescored: bool = False
 ) -> int:
     """Promote every still-pending event for an Item to ready (AI scoring kept it). Only events
     that are unready, unsuppressed, and undelivered are touched, so this never revives a suppressed
-    or already-delivered event. Returns how many events became ready."""
+    or already-delivered event. Returns how many events became ready.
+
+    `rescored` says the Item had no score until now. An event that was already ready was held while
+    the score was missing, so its ready_at moves too: delivery (digest/selection.py) does not count
+    the time an event waited for ranking against its age."""
     cur = conn.execute(
         "UPDATE item_events SET ready_at = ? "
-        "WHERE item_id = ? AND ready_at IS NULL "
-        "AND suppressed_at IS NULL AND delivered_at IS NULL",
+        "WHERE item_id = ? "
+        + ("" if rescored else "AND ready_at IS NULL ")
+        + "AND suppressed_at IS NULL AND delivered_at IS NULL",
         (ready_at, item_id),
     )
     commit_unless_nested(conn)
@@ -115,7 +152,8 @@ def suppress_item_events(
 def suppress_events(
     conn: sqlite3.Connection, event_ids: list[int], suppressed_at: str
 ) -> int:
-    """Suppress selected open events that a delivery policy has intentionally excluded."""
+    """Suppress selected open events, because they are no longer true of their listing or a
+    delivery policy has intentionally excluded them."""
     if not event_ids:
         return 0
     placeholders = ", ".join("?" for _ in event_ids)
@@ -252,3 +290,64 @@ def mark_events_delivered(
     )
     commit_unless_nested(conn)
     return cur.rowcount
+
+
+def _unchanged_since(conn: sqlite3.Connection, event: dict) -> bool:
+    """Whether a stored event still reads as it did when it was listed for an email. A fetch can
+    fold a new observation into the same row while that email is being sent."""
+    row = conn.execute(
+        "SELECT payload, observed_at FROM item_events WHERE id = ?", (event["id"],)
+    ).fetchone()
+    return (
+        row is not None
+        and row["observed_at"] == event["observed_at"]
+        and json.loads(row["payload"]) == event["payload"]
+    )
+
+
+def settle_mailed_events(
+    conn: sqlite3.Connection, events: list[dict], delivered_at: str
+) -> None:
+    """Record that an email carrying exactly `events` (as list_ready_events_for_channels returned
+    them) went out.
+
+    An event that changed while the email was being sent stays open, because the reader only knows
+    its earlier state. A price_drop then continues from the price that was mailed, and is delivered
+    after all when the price has not fallen below it."""
+    delivered: list[int] = []
+    for event in events:
+        if _unchanged_since(conn, event):
+            delivered.append(event["id"])
+        elif event["event_type"] == EmailEventType.PRICE_DROP.value:
+            _continue_from_mailed_price(conn, event, delivered)
+    mark_events_delivered(conn, delivered, delivered_at)
+
+
+def _continue_from_mailed_price(
+    conn: sqlite3.Connection, mailed: dict, delivered: list[int]
+) -> None:
+    row = conn.execute(
+        "SELECT payload FROM item_events WHERE id = ?", (mailed["id"],)
+    ).fetchone()
+    if row is None:
+        return
+    current, mailed_price = json.loads(row["payload"]), mailed["payload"].get("new_price")
+    if (
+        mailed_price is None
+        or current.get("new_price") is None
+        or not _continues_price_drop(mailed["payload"], current)
+    ):
+        return
+    if current["new_price"] >= mailed_price:
+        delivered.append(mailed["id"])
+    else:
+        update_open_event_payload(conn, mailed["id"], {**current, "old_price": mailed_price})
+
+
+def suppress_excluded_events(
+    conn: sqlite3.Connection, events: list[dict], suppressed_at: str
+) -> int:
+    """Close the events a delivery policy excluded (expired, or a repeated headline), except any
+    that a fetch has refreshed since they were listed."""
+    return suppress_events(
+        conn, [event["id"] for event in events if _unchanged_since(conn, event)], suppressed_at)

@@ -33,7 +33,8 @@ fetch. The design follows defense in depth:
 6. Only HTML-compatible content types are accepted by default, checked from the response
    headers before any body is read; a caller such as the RSS connector widens the list.
 7. Every failure is a typed `FetchFailure(reason, detail)` -- callers branch on
-   `FetchFailureReason`, never on parsing exception strings.
+   `FetchFailureReason`, never on parsing exception strings. That covers a connection that
+   stalls or drops in the middle of the body, and a redirect to an address nothing can parse.
 
 The default transport is real httpx/network I/O; both DNS resolution and the httpx
 transport are constructor parameters so tests exercise this whole pipeline (validation,
@@ -42,7 +43,9 @@ without any network access. Environment proxies are always disabled (`trust_env=
 regardless of what the test or deployment environment sets."""
 from __future__ import annotations
 
+import codecs
 import ipaddress
+import re
 import signal
 import socket
 import threading
@@ -55,6 +58,8 @@ from enum import Enum
 from urllib.parse import urljoin, urlsplit
 
 import httpx
+
+from beehive.url_safety import ascii_hostname
 
 _ALLOWED_SCHEMES = ("http", "https")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -244,7 +249,10 @@ def _resolve_within(resolve_host, hostname: str, seconds: float) -> list[str]:
 
 
 def _validate_and_resolve(url: str, resolve_host, deadline: float) -> _Endpoint | FetchFailure:
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError as exc:
+        return FetchFailure(FetchFailureReason.MALFORMED_URL, f"not a parseable URL: {url!r}: {exc}")
 
     if not parts.scheme or not parts.hostname:
         return FetchFailure(FetchFailureReason.MALFORMED_URL, f"not an absolute URL: {url!r}")
@@ -254,11 +262,19 @@ def _validate_and_resolve(url: str, resolve_host, deadline: float) -> _Endpoint 
     if parts.username is not None or parts.password is not None:
         return FetchFailure(FetchFailureReason.CREDENTIALS_IN_URL, "URL contains embedded userinfo credentials")
 
-    port = parts.port if parts.port is not None else _DEFAULT_PORTS[scheme]
+    try:
+        port = parts.port if parts.port is not None else _DEFAULT_PORTS[scheme]
+    except ValueError as exc:
+        return FetchFailure(FetchFailureReason.INVALID_PORT, str(exc))
     if port not in _ALLOWED_PORTS:
         return FetchFailure(FetchFailureReason.INVALID_PORT, f"port {port} is not 80 or 443")
 
-    hostname = parts.hostname
+    try:
+        # DNS, the Host header and TLS all need the IDNA form of a non-ASCII name.
+        hostname = ascii_hostname(parts.hostname)
+    except ValueError as exc:
+        return FetchFailure(
+            FetchFailureReason.MALFORMED_URL, f"{parts.hostname!r} is not a valid host name: {exc}")
     try:
         addresses = _resolve_within(resolve_host, hostname, deadline - time.monotonic())
     except _ResolveTimeout:
@@ -320,6 +336,53 @@ def _verify_peer(response: httpx.Response, expected_ip: str) -> bool:
     return peer_ip == pinned_ip
 
 
+_META_CHARSET_RE = re.compile(rb"""<meta\b[^>]*?\bcharset\s*=\s*["']?\s*([\w.:-]+)""", re.IGNORECASE)
+_META_SEARCH_BYTES = 4096
+_BOMS = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+# Names pages use for a smaller character set than the one they are written in. Browsers decode
+# them as the larger one too.
+_WIDER_CHARSETS = {
+    "gb2312": "gb18030",
+    "gbk": "gb18030",
+    "shift_jis": "cp932",
+    "euc-kr": "cp949",
+    "iso-8859-1": "cp1252",
+}
+
+
+def _undeclared_charset(body: bytes, *, truncated: bool) -> str:
+    """The charset of a page whose Content-Type names none. Text that is valid UTF-8 is UTF-8
+    whatever its own <meta> claims; only then does the <meta> decide."""
+    for bom, charset in _BOMS:
+        if body.startswith(bom):
+            return charset
+    try:
+        # A body cut at the size cap may end in the middle of a character.
+        codecs.getincrementaldecoder("utf-8")().decode(body, final=not truncated)
+        return "utf-8"
+    except UnicodeDecodeError:
+        pass
+    match = _META_CHARSET_RE.search(body[:_META_SEARCH_BYTES])
+    if match is None:
+        return "utf-8"
+    name = match.group(1).decode("ascii", errors="replace").lower()
+    # A <meta> that could be read as ASCII is not in UTF-16, whatever it says.
+    return "utf-8" if name.startswith("utf-16") else _WIDER_CHARSETS.get(name, name)
+
+
+def decode_body(body: bytes, declared_charset: str | None, *, truncated: bool) -> str:
+    """The text of one fetched page. `declared_charset` is the one its Content-Type names."""
+    charset = declared_charset or _undeclared_charset(body, truncated=truncated)
+    try:
+        return body.decode(charset, errors="replace")
+    except (LookupError, ValueError):  # an unknown charset, or a codec that is not for text
+        return body.decode("utf-8", errors="replace")
+
+
 @dataclass(frozen=True)
 class _RawBody:
     text: str
@@ -328,7 +391,7 @@ class _RawBody:
 
 
 def _read_capped_body(
-    response: httpx.Response, charset: str, max_response_bytes: int, max_decompressed_bytes: int,
+    response: httpx.Response, declared_charset: str | None, max_response_bytes: int, max_decompressed_bytes: int,
     deadline: float,
 ) -> _RawBody | FetchFailure:
     encoding = (response.headers.get("content-encoding") or "identity").strip().lower()
@@ -382,6 +445,15 @@ def _read_capped_body(
             out_total += len(tail)
             if out_total > max_decompressed_bytes:
                 truncated = True
+            elif not decompressor.eof:
+                return FetchFailure(
+                    FetchFailureReason.CONNECTION_FAILED,
+                    "the body ended before its compressed data did")
+    except httpx.TimeoutException as exc:
+        return FetchFailure(FetchFailureReason.TIMEOUT, f"timed out while reading the body: {exc}")
+    except httpx.TransportError as exc:
+        return FetchFailure(
+            FetchFailureReason.CONNECTION_FAILED, f"connection lost while reading the body: {exc}")
     finally:
         response.close()
 
@@ -389,10 +461,7 @@ def _read_capped_body(
     if truncated and out_total > max_decompressed_bytes:
         body = body[:max_decompressed_bytes]
 
-    try:
-        text = body.decode(charset, errors="replace")
-    except LookupError:
-        text = body.decode("utf-8", errors="replace")
+    text = decode_body(body, declared_charset, truncated=truncated)
     return _RawBody(text=text, truncated=truncated, raw=body)
 
 
@@ -548,7 +617,11 @@ class ArticleFetcher:
                     if not location:
                         return FetchFailure(FetchFailureReason.REDIRECT_MISSING_LOCATION,
                                              f"{status_code} response had no Location header")
-                    current_url = urljoin(current_url, location)
+                    try:
+                        current_url = urljoin(current_url, location)
+                    except ValueError as exc:
+                        return FetchFailure(FetchFailureReason.MALFORMED_URL,
+                                             f"redirect to an unusable URL {location!r}: {exc}")
                     continue
 
                 if status_code != 200:
@@ -569,7 +642,7 @@ class ArticleFetcher:
 
                 body = _read_capped_body(
                     response,
-                    declared_charset or "utf-8",
+                    declared_charset,
                     self._max_response_bytes,
                     self._max_decompressed_bytes,
                     deadline,
@@ -591,7 +664,10 @@ class ArticleFetcher:
         self, endpoint: _Endpoint, timeout: float, watchdog: _SocketWatchdog,
     ) -> tuple[int, httpx.Headers, httpx.Response] | FetchFailure:
         ip_for_url = f"[{endpoint.ip}]" if ":" in endpoint.ip else endpoint.ip
-        url = httpx.URL(f"{endpoint.scheme}://{ip_for_url}:{endpoint.port}{endpoint.path_and_query}")
+        try:
+            url = httpx.URL(f"{endpoint.scheme}://{ip_for_url}:{endpoint.port}{endpoint.path_and_query}")
+        except httpx.InvalidURL as exc:
+            return FetchFailure(FetchFailureReason.MALFORMED_URL, str(exc))
         request = self._client.build_request(
             "GET", url,
             headers={

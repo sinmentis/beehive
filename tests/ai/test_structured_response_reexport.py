@@ -53,3 +53,22 @@ def test_ai_module_parses_a_fenced_object_identically():
 
 def test_research_shim_exports_exactly_the_shared_names():
     assert sorted(research_module.__all__) == sorted(_SHARED_NAMES)
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ('```JSON\n{"a": "b"}\n```', {"a": "b"}),
+    ('```\n{"a": "b"}\n```', {"a": "b"}),
+    ('{"a": "b"}', {"a": "b"}),
+    ('```json\n{"a": "run ```ls``` now"}\n```', {"a": "run ```ls``` now"}),
+    ('```\n{"example": 1}\n```\n```json\n{"a": "b"}\n```', {"a": "b"}),
+])
+def test_the_json_block_is_found_whatever_its_fence(text, expected):
+    assert ai_module.extract_fenced_json_object(text, context="test") == expected
+
+
+@pytest.mark.parametrize("text", [
+    '```json\n{"a": 1} {"a": 2}\n```', '[{"a": 1}]', '```json\n{"a": ',
+])
+def test_ambiguous_or_cut_off_json_is_rejected(text):
+    with pytest.raises(ai_module.StructuredResponseError):
+        ai_module.extract_fenced_json_object(text, context="test")

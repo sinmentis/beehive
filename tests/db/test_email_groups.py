@@ -216,3 +216,17 @@ def test_mark_checked_does_not_claim_an_email_was_sent(conn):
     group = get_email_group(conn, group_id)
     assert group["last_checked_at"] == "2026-07-13T20:00:00+00:00"
     assert group["last_sent_at"] is None
+
+
+def test_reassigning_a_channel_to_its_own_group_keeps_the_discount_policy(conn):
+    """Taking the group's only Monitor Channel out and putting it back fired the trigger that
+    drops the policy, so saving an unchanged delivery form reset the discount."""
+    channel_id = create_channel(conn, "Deals", "deals", kind="monitor")
+    group_id = create_email_group(conn, "Weekly")
+    assign_channel(conn, group_id, channel_id)
+    set_monitor_minimum_discount(conn, group_id, 30)
+
+    assign_channel(conn, group_id, channel_id)
+
+    assert get_monitor_minimum_discount(conn, group_id) == 30
+    assert [row["id"] for row in list_member_channels(conn, group_id)] == [channel_id]

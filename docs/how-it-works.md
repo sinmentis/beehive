@@ -28,14 +28,19 @@ watched auction lots get their own time-sensitive reminders.
 A fetch failure in one source doesn't stop the others, and an AI failure only skips that channel's
 ranking ([ADR-0002](adr/0002-per-source-per-channel-failure-isolation.md)). Unscored items are
 retried on the next fetch, and a channel whose ranking keeps failing sends at most one failure
-alert every six hours.
+alert every six hours. When the AI works but rejects one group of stories, they are scored one by
+one, so a single bad story doesn't block the rest. A story that fails this way five times is left
+unscored until its content changes or you apply new rules.
 
 Two always-on workers do everything that doesn't answer a web request. The jobs worker fetches
 every active channel on its schedule, runs **Fetch now**, rule operations and deep reads, and sends
-email and reminders; the research worker runs research sessions. Both poll their queues in SQLite,
-so a restart loses nothing and local runs behave like a server
-([ADR-0012](adr/0012-one-jobs-worker.md)). When it scores news stories, the AI reads your
-**Relevant** and **Not relevant** votes as examples
+email and reminders. About once a day it also deletes what nothing reads any more, in small batches:
+expired sessions, undo data past its seven days and the item copies of rule operations that
+finished over 30 days ago. The research worker runs research sessions. Both poll their queues in
+SQLite, so a restart loses nothing and local runs behave like a server
+([ADR-0012](adr/0012-one-jobs-worker.md)). If a fetch hung until the jobs worker had to exit, the
+source gets a visible failure and the next round starts with the channels after it. When it scores
+news stories, the AI reads your **Relevant** and **Not relevant** votes as examples
 ([ADR-0001](adr/0001-vote-feedback-as-fewshot-prompt-context.md)).
 
 ## Channel types
@@ -49,17 +54,21 @@ scheduled collection refuse to run until explicit activation. Existing channels 
 when the schema is upgraded. Source preflight uses submitted connection values without persisting
 the source, content, events or health state.
 
+The first complete, non-empty snapshot of a Monitor source is its baseline and reports nothing as
+new. Pointing the source at another store or changing its settings starts a new baseline.
+
 ## Rule previews and reprocessing
 
 Saving a channel profile changes future ranking only. Preview and reprocessing are separate
-durable requests in SQLite, executed by a sixth jobs-worker lane. A preview uses draft rules on up
+durable requests in SQLite, executed by their own jobs-worker lane. A preview uses draft rules on up
 to five recent eligible items and stores comparison results without changing the saved profile or
-items. An apply request snapshots eligible unread news items or current listings and uses the
-saved rules to update their scores and summaries in place.
+items. An apply request snapshots eligible unread news items or current listings and uses the saved
+rules to update their scores and summaries in place.
 
 Claims have leases and recover after interruption. Each result is checked against the saved
 profile, current item content and eligibility before it is applied. Changed, read or retired items
-are skipped rather than overwritten. Cancellation preserves completed results. IDs, interactions,
+are skipped rather than overwritten, and so is a single item the AI cannot score while it scores
+others. Cancellation preserves completed results. IDs, interactions,
 timestamps and source state stay intact; reprocessing creates no discovery events and does not
 revive delivered or suppressed notifications.
 
@@ -70,6 +79,11 @@ processing never run concurrently for the same channel, while other channels con
 Email selection reapplies the current channel score cutoff to pending events. The HTML preview,
 delivery diagnostics and actual send use the same selection policy. Preview and test send are
 non-consuming; an empty test sends a diagnostic message instead of pretending there is a digest.
+
+An update is checked against the item as it is now: closed lots are left out, and an item with
+several pending updates appears once. An update the AI hasn't scored yet is neither sent nor
+treated as below the cutoff. It waits for the next email, and up to seven days of that wait don't
+count towards its age limit.
 
 Email return links use the explicitly validated `site_url` setting in `app_state`, shared by
 preview and delivery. Saved-brief links include their channel context and can point to a retained
@@ -97,7 +111,8 @@ waits on fetching or the AI. The jobs worker picks it up within a few seconds
 ([ADR-0012](adr/0012-one-jobs-worker.md)). It fetches the article safely,
 extracts its text and caches the brief. When the source text is partial or paywalled, the brief
 says so instead of presenting it as complete. Reddit blocks automated page access, so a Reddit
-brief falls back to the stored post text and says what may be missing.
+brief falls back to the stored post text and says what may be missing. A request that keeps being
+interrupted stops as failed after three tries.
 
 The latest attempt and the last successful result share one row but have separate completion
 timestamps. Regeneration resets the attempt's lease/error state without clearing the saved result,

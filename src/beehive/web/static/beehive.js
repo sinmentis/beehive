@@ -245,6 +245,9 @@
     });
   });
 
+  // A removal whose typed name did not match comes back with its confirmation open again.
+  document.querySelectorAll("[data-popover-open]").forEach((popover) => popover.showPopover?.());
+
   document.querySelectorAll("[data-source-test-form]").forEach((form) => {
     form.addEventListener("submit", () => {
       const button = form.querySelector("button[type='submit']");
@@ -369,6 +372,7 @@
   const pendingDraftKey = "beehive:draft:submitted";
   const previewDraftKey = "beehive:draft:previewed";
   let previewedDraft = "";
+  let submittedDraft = "";
   try {
     previewedDraft = window.sessionStorage.getItem(previewDraftKey) || "";
     window.sessionStorage.removeItem(previewDraftKey);
@@ -377,6 +381,7 @@
       && !document.querySelector("form[data-dirty-force]")) {
       window.sessionStorage.removeItem(pending);
     }
+    submittedDraft = pending || "";
     window.sessionStorage.removeItem(pendingDraftKey);
   } catch (error) {
     console.warn("Could not finish saving the form draft", error);
@@ -466,10 +471,12 @@
         const draft = stored ? JSON.parse(stored) : null;
         const matchesBaseline = draft?.baseline
           && JSON.stringify(draft.baseline) === JSON.stringify(baseline);
-        const returnedSubmission = draft?.values && (
+        // A form shown again after its own submission was refused holds what the Owner just sent.
+        // Its defaults differ from the draft's baseline, but nothing was changed elsewhere.
+        const returnedSubmission = draft?.values && (submittedDraft === storageKey || (
           form.hasAttribute("data-dirty-force") || previewedDraft === storageKey
         )
-          && JSON.stringify(draft.values) === JSON.stringify(readDraftValues(form));
+          && JSON.stringify(draft.values) === JSON.stringify(readDraftValues(form)));
         const values = matchesBaseline || returnedSubmission
           ? draft.values
           : reauth && draft && !draft.baseline ? draft : null;

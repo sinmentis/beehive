@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -18,6 +19,7 @@ from beehive.db.admin_actions import (
 from beehive.db.channels import (
     list_channels,
 )
+from beehive.db.connection import write_transaction
 from beehive.db.email_groups import (
     assign_channel,
     create_email_group,
@@ -45,6 +47,7 @@ from beehive.scheduling import (
     next_email_group_due_at,
 )
 from beehive.web.deps import (
+    RowId,
     get_db,
     get_localizer,
     require_admin_session,
@@ -54,9 +57,12 @@ from beehive.web.formatting import (
     short_time_label,
 )
 from beehive.web.admin.common import (
+    MAX_INTERVAL_HOURS,
     _EMAIL_WEEKDAYS,
     _SCHEDULE_TIMEZONES,
     _channel_kind_label,
+    _confirm_error,
+    _confirmation_matches,
     _email_error_message,
     _email_group_schedule_label,
     _render_admin,
@@ -64,6 +70,7 @@ from beehive.web.admin.common import (
 )
 
 router = APIRouter()
+_LOGGER = logging.getLogger(__name__)
 
 
 def _schedule_preview_label(group: dict, t: Localizer) -> str:
@@ -99,7 +106,7 @@ def preview_email_schedule(
     schedule_timezone: str = "Pacific/Auckland",
     schedule_time: str = "09:00",
     schedule_weekdays: str = "0,1,2,3,4,5,6",
-    group_id: int | None = None,
+    group_id: RowId | None = None,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
     t: Localizer = Depends(get_localizer),
@@ -109,8 +116,8 @@ def preview_email_schedule(
         raise HTTPException(status_code=404, detail="Email group not found")
     try:
         hours = int(send_interval_hours)
-        if hours < 1:
-            raise ValueError("web.admin.email_group.schedule_error_time")
+        if not 1 <= hours <= MAX_INTERVAL_HOURS:
+            raise ValueError("web.admin.task.interval_range")
         normalized = _normalize_email_schedule(
             schedule_mode=schedule_mode, schedule_timezone=schedule_timezone,
             schedule_time=schedule_time,
@@ -230,6 +237,25 @@ def _includes_monitor_channel(conn: sqlite3.Connection, channel_ids: list[int] |
     ).fetchone() is not None
 
 
+def _group_conflict(exc: sqlite3.IntegrityError, t: Localizer) -> dict[str, str]:
+    """What stopped a group from being saved, as the form field error to show for it."""
+    if "email_groups.name" in str(exc):
+        return {"name_error": t.text("web.admin.task.group_name_taken")}
+    if "FOREIGN KEY" in str(exc):
+        return {"members_error": t.text("web.admin.task.group_channel_gone")}
+    raise exc
+
+
+def _provider_error(exc: Exception) -> str:
+    """The first line of a failed send, short enough for the page and without the credential."""
+    message = next(iter(str(exc).splitlines()), "") or type(exc).__name__
+    for part in os.environ.get("ACS_CONNECTION_STRING", "").split(";"):
+        key, _, value = part.partition("=")
+        if key.strip().lower() == "accesskey" and value.strip():
+            message = message.replace(value.strip(), "***")
+    return message[:300]
+
+
 def _render_new_email_group_page(
     request: Request,
     conn: sqlite3.Connection,
@@ -249,6 +275,8 @@ def _render_new_email_group_page(
     error: str | None = None,
     schedule_error: str | None = None,
     policy_error: str | None = None,
+    name_error: str | None = None,
+    members_error: str | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
     default_recipient, default_error = _resolve_default_for_admin(conn, t)
@@ -262,6 +290,7 @@ def _render_new_email_group_page(
             "subject_template": subject_template,
             "recipient_email": recipient_email,
             "send_interval_hours": send_interval_hours,
+            "max_interval_hours": MAX_INTERVAL_HOURS,
             "minimum_discount_percent": minimum_discount_percent,
             "schedule_mode": schedule_mode,
             "schedule_timezone": schedule_timezone,
@@ -276,6 +305,8 @@ def _render_new_email_group_page(
             "error": error,
             "schedule_error": schedule_error,
             "policy_error": policy_error,
+            "name_error": name_error,
+            "members_error": members_error,
             "initial_send_label": _schedule_preview_label({
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "schedule_mode": schedule_mode, "send_interval_hours": send_interval_hours,
@@ -307,23 +338,22 @@ def new_email_group_submit(
     name: str = Form(...),
     subject_template: str = Form(...),
     recipient_email: str = Form(""),
-    send_interval_hours: int = Form(24, ge=1),
+    send_interval_hours: int = Form(24, ge=1, le=MAX_INTERVAL_HOURS),
     minimum_discount_percent: int = Form(0, ge=0, le=100),
     schedule_mode: str = Form("interval"),
     schedule_timezone: str = Form("Pacific/Auckland"),
     schedule_time: str = Form("09:00"),
     schedule_weekdays: list[int] | None = Form(None),
-    channel_ids: list[int] | None = Form(None),
+    channel_ids: list[RowId] | None = Form(None),
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
     t: Localizer = Depends(get_localizer),
 ):
     verify_csrf(session, csrf_token)
-    submitted_email = recipient_email.strip()
-    try:
-        normalized_email = validate_email(submitted_email) if submitted_email else None
-    except EmailConfigurationError as exc:
+
+    def rejected(**errors: str) -> HTMLResponse:
+        """The form again, as the Owner submitted it, with what was wrong."""
         return _render_new_email_group_page(
             request,
             conn,
@@ -339,9 +369,18 @@ def new_email_group_submit(
             schedule_time=schedule_time,
             schedule_weekdays=set(schedule_weekdays or []),
             selected_channel_ids=set(channel_ids or []),
-            error=_email_error_message(exc, t),
             status_code=400,
+            **errors,
         )
+
+    group_name = name.strip()
+    if not group_name:
+        return rejected(name_error=t.text("web.admin.task.name_required"))
+    submitted_email = recipient_email.strip()
+    try:
+        normalized_email = validate_email(submitted_email) if submitted_email else None
+    except EmailConfigurationError as exc:
+        return rejected(error=_email_error_message(exc, t))
     try:
         normalized_schedule = _normalize_email_schedule(
             schedule_mode=schedule_mode,
@@ -350,65 +389,35 @@ def new_email_group_submit(
             schedule_weekdays=schedule_weekdays,
         )
     except ValueError as exc:
-        return _render_new_email_group_page(
-            request,
-            conn,
-            session,
-            t,
-            name=name,
-            subject_template=subject_template,
-            recipient_email=recipient_email,
-            send_interval_hours=send_interval_hours,
-            minimum_discount_percent=minimum_discount_percent,
-            schedule_mode=schedule_mode,
-            schedule_timezone=schedule_timezone,
-            schedule_time=schedule_time,
-            schedule_weekdays=set(schedule_weekdays or []),
-            selected_channel_ids=set(channel_ids or []),
-            schedule_error=t.text(str(exc)),
-            status_code=400,
-        )
+        return rejected(schedule_error=t.text(str(exc)))
     if minimum_discount_percent and not _includes_monitor_channel(conn, channel_ids):
-        return _render_new_email_group_page(
-            request,
-            conn,
-            session,
-            t,
-            name=name,
-            subject_template=subject_template,
-            recipient_email=recipient_email,
-            send_interval_hours=send_interval_hours,
-            minimum_discount_percent=minimum_discount_percent,
-            schedule_mode=schedule_mode,
-            schedule_timezone=schedule_timezone,
-            schedule_time=schedule_time,
-            schedule_weekdays=set(schedule_weekdays or []),
-            selected_channel_ids=set(channel_ids or []),
-            policy_error=t.text("web.admin.task.monitor_policy_requires_monitor"),
-            status_code=400,
-        )
-    group_id = create_email_group(
-        conn,
-        name,
-        subject_template,
-        normalized_email,
-        send_interval_hours,
-        schedule_mode=normalized_schedule[0],
-        schedule_timezone=normalized_schedule[1],
-        schedule_time=normalized_schedule[2],
-        schedule_weekdays=normalized_schedule[3],
-    )
-    for channel_id in dict.fromkeys(channel_ids or []):
-        assign_channel(conn, group_id, channel_id)
-    set_monitor_minimum_discount(conn, group_id, minimum_discount_percent)
-    record_admin_action(
-        conn,
-        action_type="email_group_created",
-        target_type="email_group",
-        target_id=group_id,
-        target_label=name,
-        detail={"channels": len(set(channel_ids or []))},
-    )
+        return rejected(policy_error=t.text("web.admin.task.monitor_policy_requires_monitor"))
+    try:
+        with write_transaction(conn):
+            group_id = create_email_group(
+                conn,
+                group_name,
+                subject_template,
+                normalized_email,
+                send_interval_hours,
+                schedule_mode=normalized_schedule[0],
+                schedule_timezone=normalized_schedule[1],
+                schedule_time=normalized_schedule[2],
+                schedule_weekdays=normalized_schedule[3],
+            )
+            for channel_id in dict.fromkeys(channel_ids or []):
+                assign_channel(conn, group_id, channel_id)
+            set_monitor_minimum_discount(conn, group_id, minimum_discount_percent)
+            record_admin_action(
+                conn,
+                action_type="email_group_created",
+                target_type="email_group",
+                target_id=group_id,
+                target_label=group_name,
+                detail={"channels": len(set(channel_ids or []))},
+            )
+    except sqlite3.IntegrityError as exc:
+        return rejected(**_group_conflict(exc, t))
     return RedirectResponse(
         f"/admin/email-groups/{group_id}/edit?created=1",
         status_code=303,
@@ -435,9 +444,14 @@ def _render_edit_email_group_page(
     error: str | None = None,
     schedule_error: str | None = None,
     policy_error: str | None = None,
+    name_error: str | None = None,
+    members_error: str | None = None,
     saved: bool = False,
     created: bool = False,
     test_sent: bool = False,
+    test_error: str | None = None,
+    confirm_error: dict | None = None,
+    unsaved_submission: bool = False,
     status_code: int = 200,
 ) -> HTMLResponse:
     default_recipient, default_error = _resolve_default_for_admin(conn, t)
@@ -467,6 +481,7 @@ def _render_edit_email_group_page(
                 if send_interval_hours is None
                 else send_interval_hours
             ),
+            "max_interval_hours": MAX_INTERVAL_HOURS,
             "minimum_discount_percent": (
                 (get_monitor_minimum_discount(conn, group["id"]) or 0)
                 if minimum_discount_percent is None
@@ -503,9 +518,13 @@ def _render_edit_email_group_page(
             "error": error,
             "schedule_error": schedule_error,
             "policy_error": policy_error,
+            "name_error": name_error,
+            "members_error": members_error,
             "saved": saved,
             "created": created,
             "test_sent": test_sent,
+            "test_error": test_error,
+            "confirm_error": confirm_error,
             "channel_rows": channel_rows,
             "member_count": sum(row["is_member"] for row in channel_rows),
             "schedule_label": _email_group_schedule_label(group, t),
@@ -520,7 +539,7 @@ def _render_edit_email_group_page(
                 datetime.now(timezone.utc),
                 t,
             ),
-            "unsaved_submission": status_code >= 400,
+            "unsaved_submission": unsaved_submission,
             "initial_send_label": _schedule_preview_label(group, t),
         },
         status_code=status_code,
@@ -529,7 +548,7 @@ def _render_edit_email_group_page(
 
 @router.get("/email-groups/{group_id}/edit", response_class=HTMLResponse)
 def edit_email_group_form(
-    group_id: int,
+    group_id: RowId,
     request: Request,
     saved: int | None = None,
     created: int | None = None,
@@ -555,18 +574,18 @@ def edit_email_group_form(
 
 @router.post("/email-groups/{group_id}/edit")
 def edit_email_group_submit(
-    group_id: int,
+    group_id: RowId,
     request: Request,
     name: str = Form(...),
     subject_template: str = Form(...),
     recipient_email: str = Form(""),
-    send_interval_hours: int = Form(..., ge=1),
+    send_interval_hours: int = Form(..., ge=1, le=MAX_INTERVAL_HOURS),
     minimum_discount_percent: int = Form(0, ge=0, le=100),
     schedule_mode: str = Form("interval"),
     schedule_timezone: str = Form("Pacific/Auckland"),
     schedule_time: str = Form("09:00"),
     schedule_weekdays: list[int] | None = Form(None),
-    channel_ids: list[int] | None = Form(None),
+    channel_ids: list[RowId] | None = Form(None),
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -576,10 +595,9 @@ def edit_email_group_submit(
     group = get_email_group(conn, group_id)
     if group is None:
         raise HTTPException(status_code=404, detail="Email group not found")
-    submitted_email = recipient_email.strip()
-    try:
-        normalized_email = validate_email(submitted_email) if submitted_email else None
-    except EmailConfigurationError as exc:
+
+    def rejected(**errors: str) -> HTMLResponse:
+        """The form again, as the Owner submitted it, with what was wrong."""
         return _render_edit_email_group_page(
             request,
             conn,
@@ -596,9 +614,19 @@ def edit_email_group_submit(
             schedule_time=schedule_time,
             schedule_weekdays=set(schedule_weekdays or []),
             selected_channel_ids=set(channel_ids or []),
-            error=_email_error_message(exc, t),
+            unsaved_submission=True,
             status_code=400,
+            **errors,
         )
+
+    group_name = name.strip()
+    if not group_name:
+        return rejected(name_error=t.text("web.admin.task.name_required"))
+    submitted_email = recipient_email.strip()
+    try:
+        normalized_email = validate_email(submitted_email) if submitted_email else None
+    except EmailConfigurationError as exc:
+        return rejected(error=_email_error_message(exc, t))
     try:
         normalized_schedule = _normalize_email_schedule(
             schedule_mode=schedule_mode,
@@ -607,72 +635,40 @@ def edit_email_group_submit(
             schedule_weekdays=schedule_weekdays,
         )
     except ValueError as exc:
-        return _render_edit_email_group_page(
-            request,
-            conn,
-            session,
-            group,
-            t,
-            name=name,
-            subject_template=subject_template,
-            recipient_email=recipient_email,
-            send_interval_hours=send_interval_hours,
-            minimum_discount_percent=minimum_discount_percent,
-            schedule_mode=schedule_mode,
-            schedule_timezone=schedule_timezone,
-            schedule_time=schedule_time,
-            schedule_weekdays=set(schedule_weekdays or []),
-            selected_channel_ids=set(channel_ids or []),
-            schedule_error=t.text(str(exc)),
-            status_code=400,
-        )
+        return rejected(schedule_error=t.text(str(exc)))
     if minimum_discount_percent and not _includes_monitor_channel(conn, channel_ids):
-        return _render_edit_email_group_page(
-            request,
-            conn,
-            session,
-            group,
-            t,
-            name=name,
-            subject_template=subject_template,
-            recipient_email=recipient_email,
-            send_interval_hours=send_interval_hours,
-            minimum_discount_percent=minimum_discount_percent,
-            schedule_mode=schedule_mode,
-            schedule_timezone=schedule_timezone,
-            schedule_time=schedule_time,
-            schedule_weekdays=set(schedule_weekdays or []),
-            selected_channel_ids=set(channel_ids or []),
-            policy_error=t.text("web.admin.task.monitor_policy_requires_monitor"),
-            status_code=400,
-        )
-    update_email_group(
-        conn,
-        group_id,
-        name,
-        subject_template,
-        normalized_email,
-        send_interval_hours,
-        schedule_mode=normalized_schedule[0],
-        schedule_timezone=normalized_schedule[1],
-        schedule_time=normalized_schedule[2],
-        schedule_weekdays=normalized_schedule[3],
-    )
-    selected_ids = set(dict.fromkeys(channel_ids or []))
-    current_member_ids = {c["id"] for c in list_member_channels(conn, group_id)}
-    for channel_id in selected_ids - current_member_ids:
-        assign_channel(conn, group_id, channel_id)
-    for channel_id in current_member_ids - selected_ids:
-        unassign_channel(conn, channel_id)
-    set_monitor_minimum_discount(conn, group_id, minimum_discount_percent)
-    record_admin_action(
-        conn,
-        action_type="email_group_updated",
-        target_type="email_group",
-        target_id=group_id,
-        target_label=name,
-        detail={"channels": len(selected_ids)},
-    )
+        return rejected(policy_error=t.text("web.admin.task.monitor_policy_requires_monitor"))
+    selected_ids = set(channel_ids or [])
+    try:
+        with write_transaction(conn):
+            update_email_group(
+                conn,
+                group_id,
+                group_name,
+                subject_template,
+                normalized_email,
+                send_interval_hours,
+                schedule_mode=normalized_schedule[0],
+                schedule_timezone=normalized_schedule[1],
+                schedule_time=normalized_schedule[2],
+                schedule_weekdays=normalized_schedule[3],
+            )
+            current_member_ids = {c["id"] for c in list_member_channels(conn, group_id)}
+            for channel_id in selected_ids - current_member_ids:
+                assign_channel(conn, group_id, channel_id)
+            for channel_id in current_member_ids - selected_ids:
+                unassign_channel(conn, channel_id)
+            set_monitor_minimum_discount(conn, group_id, minimum_discount_percent)
+            record_admin_action(
+                conn,
+                action_type="email_group_updated",
+                target_type="email_group",
+                target_id=group_id,
+                target_label=group_name,
+                detail={"channels": len(selected_ids)},
+            )
+    except sqlite3.IntegrityError as exc:
+        return rejected(**_group_conflict(exc, t))
     return RedirectResponse(
         f"/admin/email-groups/{group_id}/edit?saved=1",
         status_code=303,
@@ -681,7 +677,7 @@ def edit_email_group_submit(
 
 @router.get("/email-groups/{group_id}/preview", response_class=HTMLResponse)
 def preview_email_group(
-    group_id: int,
+    group_id: RowId,
     request: Request,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -717,7 +713,8 @@ def preview_email_group(
 
 @router.post("/email-groups/{group_id}/test-send")
 def test_send_email_group(
-    group_id: int,
+    group_id: RowId,
+    request: Request,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -727,23 +724,33 @@ def test_send_email_group(
     group = get_email_group(conn, group_id)
     if group is None:
         raise HTTPException(status_code=404, detail="Email group not found")
-    preview = build_email_group_digest_preview(conn, group, t)
-    default_recipient = resolve_default_email(
-        conn,
-        os.environ.get("DIGEST_EMAIL_TO"),
-    )
-    recipient = resolve_group_email(group, default_recipient)
+
+    def not_sent(message: str, status_code: int) -> HTMLResponse:
+        return _render_edit_email_group_page(
+            request, conn, session, group, t, test_error=message, status_code=status_code)
+
+    try:
+        default_recipient = resolve_default_email(conn, os.environ.get("DIGEST_EMAIL_TO"))
+        recipient = resolve_group_email(group, default_recipient)
+    except EmailConfigurationError as exc:
+        return not_sent(_email_error_message(exc, t), 409)
     if recipient.address is None:
-        raise HTTPException(status_code=409, detail="Email recipient is not configured")
+        return not_sent(t.text("web.admin.task.recipient_required"), 409)
     notifier = build_notifier(os.environ, default_to_addr=default_recipient.address)
     if isinstance(notifier, LogNotifier):
-        raise HTTPException(status_code=409, detail=t.text("web.admin.task.transport_missing"))
-    notifier.send(
-        f"[Test] {preview.subject if preview else group['name']}",
-        preview.plain_text if preview else t.text("web.admin.task.test_email_body", group=group["name"]),
-        preview.html if preview else None,
-        to_addr=recipient.address,
-    )
+        return not_sent(t.text("web.admin.task.transport_missing"), 409)
+    preview = build_email_group_digest_preview(conn, group, t)
+    try:
+        notifier.send(
+            f"[Test] {preview.subject if preview else group['name']}",
+            preview.plain_text if preview else t.text("web.admin.task.test_email_body", group=group["name"]),
+            preview.html if preview else None,
+            to_addr=recipient.address,
+        )
+    except Exception as exc:
+        # Whatever the provider or its SDK raises is the answer this button exists to show.
+        _LOGGER.warning("Test email for group %s failed", group_id, exc_info=True)
+        return not_sent(t.text("web.admin.task.test_send_failed", error=_provider_error(exc)), 502)
     record_admin_action(
         conn,
         action_type="email_group_test_sent",
@@ -763,18 +770,23 @@ def test_send_email_group(
 
 @router.post("/email-groups/{group_id}/delete")
 def delete_email_group_submit(
-    group_id: int,
+    group_id: RowId,
+    request: Request,
     csrf_token: str = Form(...),
     confirmation: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
+    t: Localizer = Depends(get_localizer),
 ):
     verify_csrf(session, csrf_token)
     group = get_email_group(conn, group_id)
     if group is None:
         raise HTTPException(status_code=404, detail="Email group not found")
-    if confirmation.strip() != group["name"]:
-        raise HTTPException(status_code=409, detail="Email group confirmation did not match")
+    if not _confirmation_matches(confirmation, group["name"]):
+        return _render_edit_email_group_page(
+            request, conn, session, group, t, status_code=409,
+            confirm_error=_confirm_error("delete-group", confirmation, t),
+        )
     action_id = delete_email_group_with_undo(
         conn,
         group_id,

@@ -22,8 +22,9 @@ multiple matches settle that Candidate as unsupported before any AI call, while 
 Run continues.
 
 Before scheduling or consuming candidates, the command checks the live Copilot account model
-list for both pinned models. Missing or disabled models fail explicitly and trigger the unit's
-existing failure notification. There is no automatic downgrade or same-family verifier fallback.
+list for both pinned models. Missing or disabled models fail the job and queue a
+[failure notice](#failure-notices). There is no automatic downgrade or same-family verifier
+fallback.
 
 After correcting an operational failure, an operator can authorize one catch-up slot:
 
@@ -127,8 +128,28 @@ still identify internal work. Review them before sharing outside the operations 
 
 ## Notices and source holds
 
-Civic Runs queue operational notices: source failures, clusters whose detail pages could not be
-fetched, and cluster overflow. The jobs worker emails them to the default recipient as one
+### Failure notices
+
+A failed Run queues one notice with its error code, whichever process notices the failure: the
+Run itself, the five-minute maintenance job, or the next daily job. The daily job also queues one
+when it fails before a Run exists (a missing model, a wrong Watch schedule), when an older Run
+blocks the slot, when the model provider keeps failing, and when the inbox cannot be written.
+
+Notices live in the database and the jobs worker sends them, so some failures cannot produce one:
+the image is missing, the database cannot be opened (`SchemaTooNewError` after a release that did
+not update the Civic image), there is no active Watch, or the jobs worker itself is stopped. Those
+show only on the host, and Beehive installs no `OnFailure=` unit for them. Check after a release
+and when PartyMap stops updating:
+
+```bash
+systemctl --user --failed
+journalctl --user -u beehive-civic.service -u beehive-civic-maintenance.service -n 100 --no-pager
+```
+
+### Delivery and holds
+
+Civic Runs also queue operational notices: source failures, clusters whose detail pages could not
+be fetched, and cluster overflow. The jobs worker emails them to the default recipient as one
 combined message, at most once every six hours. Notices older than 48 hours are suppressed
 instead of sent.
 

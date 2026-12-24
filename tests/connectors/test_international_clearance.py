@@ -786,3 +786,84 @@ def test_yoox_slice_tolerates_live_hit_count_drift_between_pages():
     )
 
     assert len(hits) == 1002
+
+
+def _retailer_fetch(retailer, products):
+    """The complete fetch of one retailer whose sale holds exactly `products`."""
+
+    def get_json(url, **kwargs):
+        # YOOX reads many price bands and departments; the products live in one of them.
+        facets = parse_qs(urlparse(url).query)["facetFilters"][0]
+        hits = products if "Clearance_M" in facets else []
+        return {"hits": hits, "nbHits": len(hits), "nbPages": 1 if hits else 0}
+
+    def post(url, payload, **kwargs):
+        if retailer == "the_outnet":
+            return _outnet_response(products)
+        return {"results": [{"hits": products, "nbPages": 1, "nbHits": len(products)}]}
+
+    def post_browser(url, payload, **kwargs):
+        listed = products if kwargs["extra_headers"]["X-Section"] == "men" else []
+        return _mytheresa_response(listed)
+
+    return InternationalClearanceConnector(
+        get_json=get_json,
+        get_text=lambda url, **kwargs: _end_bootstrap_html(),
+        post=post,
+        post_browser=post_browser,
+    ).fetch({"retailer": retailer, "minimum_discount_percent": 70})
+
+
+def _retailer_product(retailer, number, *, readable=True, deep=True):
+    """One sale product: unreadable after a currency or field change, or below the discount."""
+    key = f"P{number:03d}"
+    if retailer == "the_outnet":
+        price = "100.0" if deep else "900.0"
+        variant = _outnet_variant(price=price)
+        if not readable:
+            variant["price"]["currencyCode"] = variant["compareAtPrice"]["currencyCode"] = "USD"
+        return _outnet_product(key, variants=[variant])
+    if retailer == "end":
+        hit = _end_hit(key, price=30 if deep else 90)
+        if not readable:
+            hit["final_price_nz"] = hit.pop("final_price_16")
+        return hit
+    if retailer == "mytheresa":
+        product = _mytheresa_product(key, price=3000 if deep else 9000)
+        if not readable:
+            product["price"]["currencyCode"] = "USD"
+        return product
+    hit = _yoox_hit(key, price=30 if deep else 100)
+    if not readable:
+        hit["modelBestOfferByPrice"]["currency"] = "EUR"
+    return hit
+
+
+_RETAILERS = ("the_outnet", "mytheresa", "end", "yoox")
+
+
+@pytest.mark.parametrize("retailer", _RETAILERS)
+def test_a_catalogue_of_unreadable_products_fails_instead_of_looking_empty(retailer):
+    products = [_retailer_product(retailer, n, readable=False) for n in range(3)]
+
+    with pytest.raises(RuntimeError, match="3 unreadable products out of 3"):
+        _retailer_fetch(retailer, products)
+
+
+@pytest.mark.parametrize("retailer", _RETAILERS)
+def test_a_catalogue_below_the_minimum_discount_is_genuinely_empty(retailer):
+    products = [_retailer_product(retailer, n, deep=False) for n in range(3)]
+
+    assert _retailer_fetch(retailer, products) == []
+
+
+@pytest.mark.parametrize("retailer", _RETAILERS)
+def test_a_mostly_unreadable_catalogue_fails_instead_of_retiring_the_rest(retailer):
+    readable = [_retailer_product(retailer, n) for n in range(5)]
+    unreadable = [_retailer_product(retailer, 100 + n, readable=False) for n in range(6)]
+
+    with pytest.raises(RuntimeError, match="6 unreadable products out of 11"):
+        _retailer_fetch(retailer, readable + unreadable)
+    # Half of the candidates, or a small catalogue, still counts as a few bad products.
+    assert len(_retailer_fetch(retailer, readable + unreadable[:5])) == 5
+    assert len(_retailer_fetch(retailer, readable[:1] + unreadable[:4])) == 1

@@ -63,6 +63,7 @@ _FAILURE_TRANSLATION_KEYS = {
         "web.deep_read.failure_next_open_source",
     ),
     "llm": ("web.deep_read.failure_llm", "web.deep_read.failure_next_retry"),
+    "interrupted": ("web.deep_read.failure_unavailable", "web.deep_read.failure_next_retry"),
     "unavailable": (
         "web.deep_read.failure_unavailable",
         "web.deep_read.failure_next_open_source",

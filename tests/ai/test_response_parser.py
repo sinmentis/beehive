@@ -60,3 +60,41 @@ def test_overlong_summary_is_truncated_not_failed():
                                   '"summary": "' + "x" * 400 + '"')
     result = parse_ranking_response(bad, candidate_item_keys=["t1", "t2"])
     assert len(result[0].summary) == 300
+
+
+_ENTRY = '{"id": "1", "score": 91, "summary": "s", "rationale": "r"}'
+
+
+def _reply(*entries):
+    return '{"ranked": [' + ", ".join(entries) + "]}"
+
+
+@pytest.mark.parametrize("raw", [
+    pytest.param(f"```json\n{_reply(_ENTRY.replace(chr(34) + '1' + chr(34), '1'))}\n```", id="numeric-id"),
+    pytest.param(f"```\n{_reply(_ENTRY)}\n```", id="plain-fence"),
+    pytest.param(f"```JSON\n{_reply(_ENTRY)}\n```", id="upper-case-fence"),
+    pytest.param(_reply(_ENTRY), id="bare-json"),
+    pytest.param(f"Here you go: {_reply(_ENTRY)} Done.", id="bare-json-in-prose"),
+])
+def test_harmless_formatting_differences_are_accepted(raw):
+    [result] = parse_ranking_response(raw, candidate_item_keys=["t1"])
+    assert (result.item_key, result.score, result.summary) == ("t1", 91, "s")
+
+
+def test_a_summary_may_contain_a_code_fence():
+    entry = _ENTRY.replace('"s"', '"Use ```json fences``` for code"')
+    [result] = parse_ranking_response(f"```json\n{_reply(entry)}\n```", ["t1"])
+    assert result.summary == "Use ```json fences``` for code"
+
+
+@pytest.mark.parametrize(("entries", "message"), [
+    ([_ENTRY, _ENTRY.replace("91", "3")], "more than once"),
+    ([_ENTRY.replace("91", "true")], "score"),
+    ([_ENTRY.replace('"score": 91, ', "")], "score"),
+    ([_ENTRY.replace('"s"', '" "')], "empty summary"),
+    ([_ENTRY.replace('"s"', "null")], "empty summary"),
+    ([_ENTRY, '"stray"'], "list of JSON objects"),
+])
+def test_unusable_entries_raise_a_parse_error(entries, message):
+    with pytest.raises(ResponseParseError, match=message):
+        parse_ranking_response(f"```json\n{_reply(*entries)}\n```", candidate_item_keys=["t1"])

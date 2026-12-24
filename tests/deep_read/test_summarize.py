@@ -520,3 +520,31 @@ def test_summarize_module_imports_the_tool_free_data_only_entry_point():
     import beehive.ai.llm_client as llm_client_module
 
     assert summarize_module.run_data_only_prompt is llm_client_module.run_data_only_prompt
+
+
+@pytest.mark.asyncio
+async def test_every_part_of_a_long_article_reaches_the_final_prompt():
+    """The conclusions sit at the end, so a cap on the notes must not cut the last excerpts."""
+    article = "\n\n".join(f"Paragraph {i}. " + ("word " * 600) for i in range(_MAX_CHUNKS))
+    prompts = []
+
+    async def fake_run(prompt: str, model: str = "claude-haiku-4.5") -> str:
+        prompts.append(prompt)
+        if "producing the FINAL" in prompt:
+            return _good_response("1")
+        chunk = len(prompts)
+        notes = ", ".join(f'"note {chunk}-{i}"' for i in range(12))
+        figures = ", ".join(f'{{"value": "{chunk}{i}", "label": "figure"}}' for i in range(8))
+        return f'```json\n{{"notes": [{notes}], "figures": [{figures}]}}\n```'
+
+    with patch("beehive.deep_read.summarize.run_data_only_prompt", new=fake_run):
+        await generate_deep_read(
+            item_id=1, item_context=_CONTEXT, article_text=article,
+            partial_content=_NOT_PARTIAL, localizer=_EN)
+
+    final = prompts[-1]
+    assert len(prompts) == _MAX_CHUNKS + 1
+    positions = [final.index(f"- note {chunk}-0\n") for chunk in range(1, _MAX_CHUNKS + 1)]
+    assert positions == sorted(positions)
+    assert all(f"- {chunk}0: figure" in final for chunk in range(1, _MAX_CHUNKS + 1))
+    assert final.count("\n- note ") == 40

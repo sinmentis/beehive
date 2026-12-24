@@ -19,18 +19,19 @@ because a lower layer must not import web/" comment, and the fetch rule existed 
 `deep_read/fetch.py` -- which is why `connectors/reddit.py` could `urlopen` a stored feed URL with
 no validation at all.
 
-Note on `assert_fetchable_url` vs `deep_read/fetch.py`: this function answers "is this URL an
-eligible target at all", which is what a simple `urlopen`-based connector needs. It does NOT
-provide `deep_read`'s DNS pinning (resolve once, connect to that literal IP, verify the peer),
-which additionally closes the DNS-rebinding window between validation and connection. A caller
-that follows redirects or fetches genuinely arbitrary owner-supplied URLs wants
-`deep_read.fetch.ArticleFetcher`; a caller hitting a known provider over a fixed path wants this.
+Note on `assert_fetchable_url`: it answers "is this URL an eligible target at all" and nothing
+more. A caller that goes on to connect wants `resolve_fetchable_url`, which also returns the
+addresses it checked: connecting to those, instead of resolving the name again, closes the
+DNS-rebinding window between validation and connection. `connectors/http.py` does that, and
+`deep_read/fetch.py` has its own pinned pipeline for article pages and feeds.
 """
 from __future__ import annotations
 
 import ipaddress
 import socket
-from urllib.parse import urlsplit, urlparse
+import string
+from dataclasses import dataclass
+from urllib.parse import quote, urlsplit, urlparse, urlunsplit
 
 SAFE_RENDER_SCHEMES = frozenset({"http", "https"})
 _FETCH_DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -40,6 +41,11 @@ _FETCH_ALLOWED_PORTS = frozenset(_FETCH_DEFAULT_PORTS.values())
 class UnsafeUrlError(ValueError):
     """A URL is not an eligible target for a server-side fetch. Raised (never returned as a
     falsy value) so a caller cannot accidentally ignore it by forgetting to check a bool."""
+
+
+class UnresolvableHostError(UnsafeUrlError):
+    """The host has no address right now. Not a verdict on the URL: a resolver outage looks the
+    same as a name that does not exist, so a caller that can retry should."""
 
 
 # ============================================================================
@@ -99,14 +105,14 @@ def _resolve(hostname: str) -> list[str]:
         infos = socket.getaddrinfo(
             hostname, None, family=socket.AF_UNSPEC, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
-        raise UnsafeUrlError(f"could not resolve {hostname!r}: {exc}") from exc
+        raise UnresolvableHostError(f"could not resolve {hostname!r}: {exc}") from exc
     addresses: list[str] = []
     for *_unused, sockaddr in infos:
         ip = sockaddr[0]
         if ip not in addresses:
             addresses.append(ip)
     if not addresses:
-        raise UnsafeUrlError(f"resolver returned no addresses for {hostname!r}")
+        raise UnresolvableHostError(f"resolver returned no addresses for {hostname!r}")
     return addresses
 
 
@@ -118,15 +124,29 @@ def host_is_within(hostname: str, allowed_hosts: frozenset[str]) -> bool:
     return any(host == allowed or host.endswith(f".{allowed}") for allowed in allowed_hosts)
 
 
-def assert_fetchable_url(url: str, *, allowed_hosts: frozenset[str] | None = None) -> str:
-    """Raises UnsafeUrlError unless `url` is an eligible server-side fetch target. Returns the
-    URL unchanged on success so it can be used inline at the call site.
+def ascii_hostname(hostname: str) -> str:
+    """The IDNA form of a host name ("münchen.example" -> "xn--mnchen-3ya.example"), which is what
+    DNS, the `Host` header and TLS all need. Raises ValueError for a name no host can have, such
+    as one with an empty or overlong label."""
+    return hostname.encode("idna").decode("ascii")
 
-    When `allowed_hosts` is given, the URL's host must equal or be a subdomain of one of them.
-    Pass it whenever the caller knows which provider the URL belongs to: it is a far tighter
-    control than the address check alone, because it also stops a compromised or malicious feed
-    from redirecting the app at an unrelated third party.
-    """
+
+@dataclass(frozen=True)
+class FetchTarget:
+    """A URL that passed every fetch rule, and the addresses its host resolved to while it did.
+
+    `url` is ready to send: a non-ASCII host is in its IDNA form, and non-ASCII characters and
+    spaces elsewhere are percent-encoded. A URL that needs neither is left exactly as given."""
+
+    url: str
+    addresses: tuple[str, ...]
+
+
+def resolve_fetchable_url(
+    url: str, *, allowed_hosts: frozenset[str] | None = None,
+) -> FetchTarget:
+    """`assert_fetchable_url` for a caller that will connect: it also returns the addresses that
+    were checked, so the connection can go to one of them rather than to a second DNS answer."""
     try:
         parts = urlsplit(url)
     except ValueError as exc:
@@ -148,13 +168,37 @@ def assert_fetchable_url(url: str, *, allowed_hosts: frozenset[str] | None = Non
     if port not in _FETCH_ALLOWED_PORTS:
         raise UnsafeUrlError(f"port {port} is not 80 or 443: {url!r}")
 
-    if allowed_hosts is not None and not host_is_within(parts.hostname, allowed_hosts):
+    try:
+        hostname = ascii_hostname(parts.hostname)
+    except ValueError as exc:
+        raise UnsafeUrlError(f"{parts.hostname!r} is not a valid host name: {url!r}") from exc
+    if allowed_hosts is not None and not host_is_within(hostname, allowed_hosts):
         raise UnsafeUrlError(
-            f"host {parts.hostname!r} is not one of the allowed hosts "
+            f"host {hostname!r} is not one of the allowed hosts "
             f"{sorted(allowed_hosts)!r}: {url!r}")
 
-    prohibited = [ip for ip in _resolve(parts.hostname) if is_prohibited_address(ip)]
+    addresses = _resolve(hostname)
+    prohibited = [ip for ip in addresses if is_prohibited_address(ip)]
     if prohibited:
         raise UnsafeUrlError(
-            f"{parts.hostname!r} resolves to a prohibited address ({prohibited[0]}): {url!r}")
+            f"{hostname!r} resolves to a prohibited address ({prohibited[0]}): {url!r}")
+
+    if not url.isascii() or " " in url:
+        netloc = f"[{hostname}]" if ":" in hostname else hostname
+        if parts.port is not None:
+            netloc = f"{netloc}:{parts.port}"
+        url = quote(urlunsplit(parts._replace(netloc=netloc)), safe=string.punctuation)
+    return FetchTarget(url=url, addresses=tuple(addresses))
+
+
+def assert_fetchable_url(url: str, *, allowed_hosts: frozenset[str] | None = None) -> str:
+    """Raises UnsafeUrlError unless `url` is an eligible server-side fetch target. Returns the
+    URL unchanged on success so it can be used inline at the call site.
+
+    When `allowed_hosts` is given, the URL's host must equal or be a subdomain of one of them.
+    Pass it whenever the caller knows which provider the URL belongs to: it is a far tighter
+    control than the address check alone, because it also stops a compromised or malicious feed
+    from redirecting the app at an unrelated third party.
+    """
+    resolve_fetchable_url(url, allowed_hosts=allowed_hosts)
     return url

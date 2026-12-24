@@ -8,7 +8,7 @@ pairs and get back groups of their own keys. That keeps the one similarity rule 
 place (transparent, reproducible in tests, and free of any LLM round-trip) while letting each
 feature keep its own persistence rules where they belong.
 
-The signal is a plain Jaccard overlap of lower-cased alphanumeric title tokens. Grouping is
+The signal is a plain Jaccard overlap of lower-cased, accent-folded alphanumeric title tokens. Grouping is
 greedy and first-seen ordered: each title joins the already-open group it overlaps *best*, and a
 joined group absorbs the new title's tokens, so a later title can match the group through any of
 its members rather than only through its founder.
@@ -16,6 +16,7 @@ its members rather than only through its founder.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from typing import TypeVar
 
@@ -31,10 +32,13 @@ K = TypeVar("K")
 
 
 def tokenize_title(title: str) -> frozenset[str]:
-    """The lower-cased alphanumeric tokens of one title. ASCII-only by construction: a title with
-    no matchable tokens yields an empty set, which `jaccard_similarity` always scores 0.0 rather
-    than treating as a match against everything."""
-    return frozenset(_TOKEN_RE.findall(title.lower()))
+    """The lower-cased alphanumeric tokens of one title, with accents and macrons removed, so
+    "Te Pāti Māori" and "Te Pati Maori" are the same words. ASCII-only by construction: a title
+    with no matchable tokens yields an empty set, which `jaccard_similarity` always scores 0.0
+    rather than treating as a match against everything."""
+    decomposed = unicodedata.normalize("NFKD", title.lower())
+    folded = "".join(char for char in decomposed if not unicodedata.combining(char))
+    return frozenset(_TOKEN_RE.findall(folded))
 
 
 def jaccard_similarity(left: frozenset[str], right: frozenset[str]) -> float:

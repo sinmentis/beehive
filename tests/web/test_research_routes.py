@@ -4,6 +4,7 @@ validation, no web-side AI/network call, refresh/cancel, archive restrictions, h
 cascade, evidence exclude/restore (incl. empty-evidence state), one-pending-chat enforcement,
 first-chat-disabled-until-synthesis, latest synthesis staying visible during a refresh, and the
 exact HTMX poll/termination contract."""
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -16,7 +17,8 @@ from beehive.db.evidence_state import create_evidence_state_revision
 from beehive.db.research_chat_requests import claim_chat_request, fail_chat_request
 from beehive.db.research_runs import claim_research_run, enqueue_research_run
 from beehive.db.research_snapshots import add_snapshot_items, create_snapshot, seal_snapshot
-from beehive.db.research_sessions import archive_research_session, create_research_session
+from beehive.db.research_sessions import (archive_research_session, create_research_session,
+                                           unread_completed_research_session_ids)
 from beehive.db.research_sources import create_research_source
 from beehive.db.research_syntheses import create_synthesis
 from beehive.db.sessions import create_session
@@ -1014,3 +1016,100 @@ def test_error_pages_never_render_raw_exception_text(authed_client, conn):
 def test_unknown_session_returns_404(authed_client):
     resp = authed_client.get("/research/999999")
     assert resp.status_code == 404
+
+
+# ============================================================================
+# Failed sources, source edits and long questions
+# ============================================================================
+
+_SOURCE_FAILURE = {
+    "round_number": 1, "connector_type": "google_news_query", "error_code": "RuntimeError",
+    "detail": "secret feed detail"}
+
+
+def _add_failed_source(c, session_id: int, run_id: int) -> None:
+    source_id = create_research_source(
+        c, session_id, "google_news_query", {"query": "mortgage rates"},
+        ResearchSourceOrigin.PLAN, T0).id
+    failures = [_SOURCE_FAILURE | {"research_source_id": source_id, "round_number": number}
+                for number in (1, 2)]
+    c.execute("UPDATE research_runs SET source_failures_json = ? WHERE id = ?",
+              (json.dumps(failures), run_id))
+    c.commit()
+
+
+def test_sources_with_errors_are_named_on_the_conclusion_and_in_the_history(authed_client, conn):
+    _, c = conn
+    session_id, _, run_id, *_ = _create_session_with_evidence(c)
+    _mark_run_completed(c, run_id)
+    assert "had errors" not in authed_client.get(f"/research/{session_id}").text
+    _add_failed_source(c, session_id, run_id)
+
+    conclusion = authed_client.get(f"/research/{session_id}").text
+    history = authed_client.get(f"/research/{session_id}?tab=history").text
+
+    assert "Some sources had errors" in conclusion
+    assert "Sources with errors:" in history
+    for page in (conclusion, history):
+        assert page.count("mortgage rates") == 1
+        assert "secret feed detail" not in page
+
+
+def test_refresh_in_which_every_source_failed_says_so_and_is_not_unread(authed_client, conn):
+    _, c = conn
+    session_id, _, run_id, *_ = _create_session_with_evidence(c)
+    _mark_run_completed(c, run_id)
+    authed_client.get(f"/research/{session_id}")
+    refresh_id = enqueue_research_run(c, session_id, T0).id
+    c.execute(
+        "UPDATE research_runs SET status = 'failed', error_code = 'all_sources_failed', "
+        "completed_at = '2099-01-01T00:00:00+00:00' WHERE id = ?", (refresh_id,))
+    c.commit()
+
+    assert session_id not in unread_completed_research_session_ids(c)
+    page = authed_client.get(f"/research/{session_id}").text
+    assert "Every source failed" in page
+    assert "Rates held steady" in page
+
+
+def test_editing_a_source_does_not_rename_the_evidence_it_collected(authed_client, conn):
+    _, c = conn
+    session_id, _, run_id, _, item_id = _create_session_with_evidence(c)
+    source_id = create_research_source(
+        c, session_id, "reddit_subreddit", {"subreddit": "newzealand"},
+        ResearchSourceOrigin.OWNER, T0).id
+    c.execute("UPDATE research_evidence_items SET research_source_id = ? WHERE id = ?",
+              (source_id, item_id))
+    _mark_run_completed(c, run_id)
+
+    response = authed_client.post(
+        f"/research/{session_id}/sources/{source_id}/edit",
+        data={"value": "wellington", "csrf_token": "csrf1"})
+
+    assert response.status_code == 303
+    evidence = authed_client.get(f"/research/{session_id}?tab=evidence").text
+    assert "r/newzealand" in evidence
+    assert "r/wellington" not in evidence
+    assert "r/wellington" in authed_client.get(f"/research/{session_id}?tab=plan").text
+
+
+@pytest.mark.parametrize("question", [
+    "How will the loan rules affect first home buyers? " * 6,
+    "利率上升会怎样影响首次购房者的贷款能力" * 15,
+])
+def test_a_long_question_without_a_keyword_searches_for_its_beginning(
+        authed_client, conn, question):
+    _, c = conn
+    question = question.strip()
+    assert 200 < len(question) <= 500
+
+    response = authed_client.post("/research/new", data={
+        "question": question, "connectors": ["google_news_query"], "csrf_token": "csrf1"})
+
+    assert response.status_code == 303
+    assert c.execute("SELECT question FROM research_sessions").fetchone()[0] == question
+    query = json.loads(c.execute("SELECT config FROM research_sources").fetchone()[0])["query"]
+    assert 100 < len(query) <= 200
+    assert question.startswith(query)
+    if " " in question:
+        assert question[len(query)] == " "

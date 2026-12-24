@@ -6,14 +6,20 @@ on the old shape, because init_schema skips the reconcile once user_version matc
 from __future__ import annotations
 
 import hashlib
+import itertools
+import multiprocessing
+import shutil
 import sqlite3
+import threading
 
 import pytest
 
 from beehive.db.connection import (
     COMPATIBLE_SCHEMA_VERSION,
     SCHEMA_VERSION,
+    BeehiveConnection,
     SchemaTooNewError,
+    _exclusive_setup,
     connect,
     init_schema,
     schema_version,
@@ -33,6 +39,7 @@ _FINGERPRINTS = {
     8: "b580791410dfe47a1c26b6b04777d4b1f984662efd02bf0eb39031b4e74a273f",
     9: "7ec8f3b2f484860a4a3f45c3049ba549a657a97088591d592da11d5a7c5522b8",
     10: "8be0eefa68564ff9f760b453cb57555be857b291e385f9adb73cabc3bf4e35e3",
+    11: "b79ab6c0bd792579196f674e1ef9aaaef304a5f0dccbdb816369b48bf467d8fe",
 }
 
 
@@ -104,9 +111,8 @@ def test_current_database_skips_the_reconcile(conn):
     ).fetchone() is None
 
 
-def test_upgrade_moves_discount_threshold_into_monitor_policy(conn):
-    """Schema 9 stored the threshold on every group. Schema 10 keeps it only where a Monitor
-    channel can use it, and drops the column so no news-only group carries it again."""
+def _make_schema_9(conn) -> None:
+    """A database as release 1.3 left it, with a threshold on three groups."""
     init_schema(conn)
     conn.execute("DROP TABLE email_group_monitor_policies")
     conn.execute(
@@ -124,8 +130,15 @@ def test_upgrade_moves_discount_threshold_into_monitor_policy(conn):
         "SELECT g.id, c.id FROM email_groups g, channels c "
         "WHERE (g.name, c.name) IN (VALUES ('Deals', 'Store'), ('Daily', 'News'))"
     )
+    conn.execute("DELETE FROM app_state WHERE key = 'schema_compatible_version'")
     conn.execute("PRAGMA user_version = 9")
     conn.commit()
+
+
+def test_upgrade_moves_discount_threshold_into_monitor_policy(conn):
+    """Schema 9 stored the threshold on every group. Schema 10 keeps it only where a Monitor
+    channel can use it, and drops the column so no news-only group carries it again."""
+    _make_schema_9(conn)
 
     init_schema(conn)
 
@@ -220,3 +233,180 @@ def test_newer_incompatible_database_is_refused_without_writing(conn):
 
     assert conn.total_changes == changes_before
     assert schema_version(conn) == SCHEMA_VERSION + 1
+
+
+class _Killed(BaseException):
+    """The process dies here."""
+
+
+class _DyingConnection(BeehiveConnection):
+    """Runs a given number of statements and commits, then dies."""
+
+    steps_left: int | None = None
+
+    def _step(self) -> None:
+        if self.steps_left is None:
+            return
+        if self.steps_left == 0:
+            raise _Killed
+        self.steps_left -= 1
+
+    def execute(self, *args):
+        self._step()
+        return super().execute(*args)
+
+    def executescript(self, *args):
+        self._step()
+        return super().executescript(*args)
+
+    def commit(self):
+        self._step()
+        super().commit()
+
+
+def test_a_killed_upgrade_never_leaves_a_file_schema_9_code_would_accept(tmp_path, monkeypatch):
+    original = str(tmp_path / "v9.db")
+    conn = connect(original)
+    _make_schema_9(conn)
+    conn.close()
+    monkeypatch.setattr("beehive.db.connection.BeehiveConnection", _DyingConnection)
+
+    dropped_early = 0
+    for steps in itertools.count():
+        path = str(tmp_path / "copy.db")
+        shutil.copy(original, path)
+        conn = connect(path)
+        conn.steps_left = steps
+        try:
+            init_schema(conn)
+        except _Killed:
+            finished = False
+        else:
+            finished = True
+        conn.close()
+
+        conn = sqlite3.connect(path)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(email_groups)")}
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if "minimum_discount_percent" not in columns:
+            # Schema 9 code refuses a file with a higher version and compatible version.
+            assert version > 9, f"killed after {steps} steps"
+            assert int(conn.execute(
+                "SELECT value FROM app_state WHERE key = 'schema_compatible_version'"
+            ).fetchone()[0]) == COMPATIBLE_SCHEMA_VERSION
+            dropped_early += not finished
+        conn.close()
+        # Whatever the kill left behind, the next start finishes the upgrade.
+        conn = connect(path)
+        init_schema(conn)
+        assert schema_version(conn) == SCHEMA_VERSION
+        conn.close()
+        if finished:
+            break
+
+    assert dropped_early  # some kill points do lie between the drop and the end of the upgrade
+
+
+# ---------------------------------------------------------------------------
+# Several processes starting together
+# ---------------------------------------------------------------------------
+
+
+def _start_on_each(paths, barrier, errors) -> None:
+    for path in paths:
+        barrier.wait(timeout=30)
+        try:
+            connection = connect(path)
+            init_schema(connection)
+            connection.close()
+        except Exception as exc:  # noqa: BLE001 -- reported to the test
+            errors.put(f"{type(exc).__name__}: {exc}")
+    errors.put(None)
+
+
+def test_processes_starting_together_on_a_new_or_old_database_all_succeed(tmp_path):
+    paths = [str(tmp_path / f"{n}.db") for n in range(12)]
+    for path in paths[6:]:
+        old = connect(path)
+        init_schema(old)
+        old.execute("ALTER TABLE items DROP COLUMN ranking_failures")
+        old.execute("ALTER TABLE deep_reads DROP COLUMN attempt_count")
+        old.execute("PRAGMA user_version = 10")
+        old.commit()
+        old.close()
+    context = multiprocessing.get_context("spawn")
+    barrier, errors = context.Barrier(3), context.Queue()
+    processes = [
+        context.Process(target=_start_on_each, args=(paths, barrier, errors)) for _ in range(3)
+    ]
+    for process in processes:
+        process.start()
+    reported = [errors.get(timeout=60) for _ in processes]
+    while reported.count(None) < len(processes):
+        reported.append(errors.get(timeout=60))
+    for process in processes:
+        process.join(timeout=30)
+
+    assert [error for error in reported if error is not None] == []
+    for path in paths:
+        connection = connect(path)
+        assert schema_version(connection) == SCHEMA_VERSION
+        connection.close()
+
+
+def test_a_current_database_needs_no_setup_lock(tmp_path):
+    path = tmp_path / "current.db"
+    first = connect(str(path))
+    init_schema(first)
+    lock = tmp_path / "current.db.setup.lock"
+    lock.unlink()
+
+    second = connect(str(path))
+    init_schema(second)
+
+    assert not lock.exists()
+
+
+def test_the_process_holding_the_setup_lock_can_open_more_connections(tmp_path):
+    path = str(tmp_path / "new.db")
+    done = threading.Event()
+
+    def open_nested():
+        outer = sqlite3.connect(path)
+        with _exclusive_setup(outer):
+            init_schema(connect(path))
+        done.set()
+
+    threading.Thread(target=open_nested, daemon=True).start()
+    assert done.wait(timeout=20)
+
+
+def test_a_setup_lock_that_cannot_be_created_does_not_stop_the_start(tmp_path):
+    (tmp_path / "test.db.setup.lock").mkdir()
+
+    connection = connect(str(tmp_path / "test.db"))
+    init_schema(connection)
+
+    assert schema_version(connection) == SCHEMA_VERSION
+
+
+def test_a_file_system_without_locks_does_not_stop_the_start(tmp_path, monkeypatch):
+    def refuse(*args):
+        raise OSError("no locks available")
+
+    monkeypatch.setattr("beehive.db.connection.fcntl.flock", refuse)
+
+    connection = connect(str(tmp_path / "test.db"))
+    init_schema(connection)
+
+    assert schema_version(connection) == SCHEMA_VERSION
+
+
+def test_a_database_that_cannot_be_opened_is_reported_at_once(tmp_path, monkeypatch):
+    def no_waiting(seconds):
+        raise AssertionError("waiting does not make a missing volume appear")
+
+    monkeypatch.setattr("beehive.db.connection.time.sleep", no_waiting)
+
+    with pytest.raises(sqlite3.OperationalError, match="unable to open"):
+        connect(str(tmp_path / "missing" / "test.db"))

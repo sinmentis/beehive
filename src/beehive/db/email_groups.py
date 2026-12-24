@@ -87,7 +87,7 @@ def update_email_group(conn: sqlite3.Connection, group_id: int, name: str,
             group_id,
         ),
     )
-    conn.commit()
+    commit_unless_nested(conn)
 
 
 def group_has_monitor_channels(conn: sqlite3.Connection, group_id: int) -> bool:
@@ -142,7 +142,14 @@ def delete_email_group(conn: sqlite3.Connection, group_id: int) -> None:
 
 def assign_channel(conn: sqlite3.Connection, group_id: int, channel_id: int) -> None:
     """Moves channel_id into group_id, leaving whatever group (if any) it previously belonged
-    to -- a Channel is only ever a member of one group at a time."""
+    to -- a Channel is only ever a member of one group at a time. A Channel already in the group
+    is left alone: taking its membership out and putting it back would drop the discount policy
+    of a group whose only Monitor Channel it is (see the schema trigger)."""
+    if conn.execute(
+        "SELECT 1 FROM email_group_channels WHERE email_group_id = ? AND channel_id = ?",
+        (group_id, channel_id),
+    ).fetchone() is not None:
+        return
     conn.execute("DELETE FROM email_group_channels WHERE channel_id = ?", (channel_id,))
     conn.execute(
         "INSERT INTO email_group_channels (email_group_id, channel_id) VALUES (?, ?)",
@@ -152,7 +159,7 @@ def assign_channel(conn: sqlite3.Connection, group_id: int, channel_id: int) -> 
 
 def unassign_channel(conn: sqlite3.Connection, channel_id: int) -> None:
     conn.execute("DELETE FROM email_group_channels WHERE channel_id = ?", (channel_id,))
-    conn.commit()
+    commit_unless_nested(conn)
 
 
 def list_member_channels(conn: sqlite3.Connection, group_id: int) -> list[dict]:
@@ -186,7 +193,7 @@ def mark_sent(conn: sqlite3.Connection, group_id: int, sent_at: str) -> None:
         """,
         (sent_at, sent_at, group_id),
     )
-    conn.commit()
+    commit_unless_nested(conn)
 
 
 def mark_checked(conn: sqlite3.Connection, group_id: int, checked_at: str) -> None:
@@ -201,7 +208,7 @@ def mark_checked(conn: sqlite3.Connection, group_id: int, checked_at: str) -> No
         """,
         (checked_at, group_id),
     )
-    conn.commit()
+    commit_unless_nested(conn)
 
 
 def record_send_attempt(conn: sqlite3.Connection, group_id: int) -> int:

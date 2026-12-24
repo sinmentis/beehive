@@ -1,6 +1,7 @@
 # src/beehive/ai/response_parser.py
 """Pure function, no I/O, with a strict-raise discipline: a missing/extra id is a hard failure
-(the model lost track of the set, treated as an LLM failure per ADR-0002 by the caller), but an
+(the model lost track of the set, treated as an LLM failure per ADR-0002 by the caller), as is a
+repeated id, a missing or non-numeric score or an empty summary, but an
 overlong summary is soft-truncated rather than sinking the whole batch.
 
 The "id" a response entry is keyed by is the small 1-based position number from that
@@ -14,10 +15,10 @@ removes this failure mode instead of just tolerating it."""
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 
-_FENCE_RE = re.compile(r"```json\s*(.*?)\s*```", re.DOTALL)
+from beehive.ai.structured_response import NoJsonBlockError, decode_json_block
+
 _SUMMARY_CAP = 300
 
 
@@ -33,13 +34,16 @@ class RankedItem:
     rationale: str
 
 
-def parse_ranking_response(raw_text: str, candidate_item_keys: list[str]) -> list[RankedItem]:
-    match = _FENCE_RE.search(raw_text)
-    if match is None:
-        raise ResponseParseError("no fenced ```json block found in LLM response")
+def _storable(text: str) -> str:
+    """Replaces half emoji ("\\ud83d"), which JSON can carry but the database cannot store."""
+    return text.encode("utf-8", "replace").decode("utf-8")
 
+
+def parse_ranking_response(raw_text: str, candidate_item_keys: list[str]) -> list[RankedItem]:
     try:
-        parsed = json.loads(match.group(1))
+        parsed = decode_json_block(raw_text)
+    except NoJsonBlockError as exc:
+        raise ResponseParseError("no fenced ```json block found in LLM response") from exc
     except json.JSONDecodeError as exc:
         raise ResponseParseError(f"fenced block is not valid JSON: {exc}") from exc
 
@@ -53,7 +57,11 @@ def parse_ranking_response(raw_text: str, candidate_item_keys: list[str]) -> lis
     expected_indices = set(index_to_item_key)
 
     entries = parsed["ranked"]
-    seen_indices = {e.get("id") for e in entries if isinstance(e, dict)}
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise ResponseParseError("'ranked' must be a list of JSON objects")
+    # A model may write the position as a number instead of a string; it is the same position.
+    indices = [str(entry.get("id")).strip() for entry in entries]
+    seen_indices = set(indices)
 
     missing = expected_indices - seen_indices
     if missing:
@@ -62,13 +70,20 @@ def parse_ranking_response(raw_text: str, candidate_item_keys: list[str]) -> lis
     if unexpected:
         raise ResponseParseError(f"response has unexpected ids not in the batch: {sorted(unexpected)}")
 
+    if len(indices) != len(seen_indices):
+        raise ResponseParseError("response has the same id more than once")
+
     results = []
-    for entry in entries:
-        score = entry["score"]
-        if not isinstance(score, (int, float)) or not (0 <= score <= 100):
-            raise ResponseParseError(f"score out of 0-100 range for id {entry.get('id')!r}: {score!r}")
-        summary = str(entry.get("summary", ""))[:_SUMMARY_CAP]
+    for index, entry in zip(indices, entries, strict=True):
+        score = entry.get("score")
+        if (isinstance(score, bool) or not isinstance(score, (int, float))
+                or not (0 <= score <= 100)):
+            raise ResponseParseError(f"score out of 0-100 range for id {index!r}: {score!r}")
+        summary = entry.get("summary")
+        if not isinstance(summary, str) or not summary.strip():
+            raise ResponseParseError(f"empty summary for id {index!r}")
         results.append(RankedItem(
-            item_key=index_to_item_key[entry["id"]], score=float(score),
-            summary=summary, rationale=str(entry.get("rationale", ""))))
+            item_key=index_to_item_key[index], score=float(score),
+            summary=_storable(summary.strip()[:_SUMMARY_CAP]),
+            rationale=_storable(str(entry.get("rationale") or ""))))
     return results

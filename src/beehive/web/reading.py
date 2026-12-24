@@ -67,6 +67,14 @@ def reading_nav(t: Localizer, *, channels: list[dict], featured_unread: int | No
     }
 
 
+def reading_channels(conn: sqlite3.Connection, *, is_owner: bool) -> list[dict]:
+    """The Channels a reading page lists, in rail order. One the Owner is still setting up is a
+    draft: only the Owner sees it until it is started."""
+    return [
+        channel for channel in list_channels(conn) if is_owner or not channel["setup_stage"]
+    ]
+
+
 def featured_unread_count(conn: sqlite3.Connection, now: datetime) -> int:
     """The Owner's unread stories in the featured window: the number beside 1 Featured."""
     published_from, published_to = featured_utc_bounds(now, load_featured_window_days(conn))
@@ -106,7 +114,7 @@ def render_reading(
     list or the Owner's featured count pass them in; otherwise they are read here."""
     conn = request.state.db
     if channels is None:
-        channels = list_channels(conn)
+        channels = reading_channels(conn, is_owner=is_owner)
     if is_owner and featured_unread is None:
         featured_unread = featured_unread_count(conn, datetime.now(timezone.utc))
     return request.app.state.templates.TemplateResponse(

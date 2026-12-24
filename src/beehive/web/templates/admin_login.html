@@ -21,7 +21,6 @@
       <button class="btn btn-primary btn-block" type="submit">{{ t('web.admin.login.submit') }}</button>
     </form>
     <div class="fn">
-      {% if last_login %}<p>{{ t('web.admin.login.last_login', time=last_login.time, ip=last_login.ip, country=last_login.country, result=(t('web.admin.login.result_success') if last_login.success else t('web.admin.login.result_failure'))) }}</p>{% endif %}
       {% if not reading_private %}<p><a class="lnk" href="/">{{ t('web.admin.login.back_home') }}</a></p>{% endif %}
     </div>
   </section>

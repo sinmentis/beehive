@@ -5,18 +5,40 @@ from html.parser import HTMLParser
 
 
 class _PlainTextExtractor(HTMLParser):
-    _BLOCK_TAGS = {"p", "li", "blockquote", "pre", "br"}
+    _BLOCK_TAGS = frozenset({
+        "p", "li", "blockquote", "pre", "br", "hr", "div", "section", "article", "header", "footer",
+        "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "dl", "dt", "dd", "table", "caption", "tr",
+        "figure", "figcaption",
+    })
+    _CELL_TAGS = frozenset({"td", "th"})
+    _SKIP_CONTENT_TAGS = frozenset({"script", "style"})
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self._parts: list[str] = []
+        self._skipped_tag: str | None = None
 
-    def handle_starttag(self, tag, attrs):
+    def _separate(self, tag):
+        """Text on either side of a block tag, opening or closing, is on different lines; the
+        cells of one table row share a line."""
         if tag in self._BLOCK_TAGS:
             self._parts.append("\n")
+        elif tag in self._CELL_TAGS:
+            self._parts.append(" ")
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._SKIP_CONTENT_TAGS:
+            self._skipped_tag = tag
+        self._separate(tag)
+
+    def handle_endtag(self, tag):
+        if tag == self._skipped_tag:
+            self._skipped_tag = None
+        self._separate(tag)
 
     def handle_data(self, data):
-        self._parts.append(data)
+        if self._skipped_tag is None:
+            self._parts.append(data)
 
     def text(self) -> str:
         raw = "".join(self._parts)

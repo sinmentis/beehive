@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 
+from beehive.db.connection import write_transaction
 from beehive.domain.research import ResearchSource, ResearchSourceOrigin
 
 
@@ -104,33 +105,64 @@ def update_research_source(
     conn: sqlite3.Connection,
     source_id: int,
     config: dict,
+    now: datetime | None = None,
 ) -> ResearchSource:
-    row = conn.execute(
-        """
-        SELECT session_id, connector_type
-        FROM research_sources
-        WHERE id = ? AND is_active = 1
-        """,
-        (source_id,),
-    ).fetchone()
-    if row is None:
-        raise ValueError("Research Source not found")
-    duplicates = conn.execute(
-        """
-        SELECT id, config
-        FROM research_sources
-        WHERE session_id = ? AND connector_type = ? AND id != ?
-        """,
-        (row["session_id"], row["connector_type"], source_id),
-    ).fetchall()
-    if any(json.loads(candidate["config"]) == config for candidate in duplicates):
-        raise ValueError("Research Source already exists")
-    conn.execute(
-        "UPDATE research_sources SET config = ? WHERE id = ? AND is_active = 1",
-        (json.dumps(config), source_id),
-    )
-    conn.commit()
-    return get_research_source(conn, source_id)
+    """Changes what an active source searches. Returns the source that now has this config, which
+    is another row in two cases: a source with this config was removed earlier (it comes back,
+    with its evidence), or the edited source already has evidence. Evidence names its source, so
+    the old row then stays as history and a new one takes its place."""
+    with write_transaction(conn):
+        source = conn.execute(
+            """
+            SELECT session_id, connector_type, config, origin
+            FROM research_sources
+            WHERE id = ? AND is_active = 1
+            """,
+            (source_id,),
+        ).fetchone()
+        if source is None:
+            raise ValueError("Research Source not found")
+        if json.loads(source["config"]) == config:
+            return get_research_source(conn, source_id)
+        same_config = [
+            row for row in conn.execute(
+                """
+                SELECT id, config, is_active
+                FROM research_sources
+                WHERE session_id = ? AND connector_type = ? AND id != ?
+                ORDER BY id
+                """,
+                (source["session_id"], source["connector_type"], source_id),
+            )
+            if json.loads(row["config"]) == config
+        ]
+        if any(row["is_active"] for row in same_config):
+            raise ValueError("Research Source already exists")
+        has_evidence = conn.execute(
+            "SELECT 1 FROM research_evidence_items WHERE research_source_id = ? LIMIT 1",
+            (source_id,),
+        ).fetchone() is not None
+        if not same_config and not has_evidence:
+            conn.execute(
+                "UPDATE research_sources SET config = ? WHERE id = ?",
+                (json.dumps(config), source_id),
+            )
+            return get_research_source(conn, source_id)
+        conn.execute("UPDATE research_sources SET is_active = 0 WHERE id = ?", (source_id,))
+        if same_config:
+            replacement_id = same_config[0]["id"]
+            conn.execute(
+                "UPDATE research_sources SET origin = ?, is_active = 1 WHERE id = ?",
+                (source["origin"], replacement_id),
+            )
+        else:
+            replacement_id = conn.execute(
+                "INSERT INTO research_sources "
+                "(session_id, connector_type, config, origin, created_at) VALUES (?, ?, ?, ?, ?)",
+                (source["session_id"], source["connector_type"], json.dumps(config),
+                 source["origin"], (now or datetime.now(timezone.utc)).isoformat()),
+            ).lastrowid
+        return get_research_source(conn, replacement_id)
 
 
 def deactivate_research_source(conn: sqlite3.Connection, source_id: int) -> bool:

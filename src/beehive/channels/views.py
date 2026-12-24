@@ -18,6 +18,7 @@ import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from enum import Enum
 from typing import Mapping
 from urllib.parse import urlencode
@@ -39,6 +40,7 @@ from beehive.featured import (
 )
 from beehive.localization import Localizer
 from beehive.scheduling import HOST_TZ
+from beehive.text_search import fold
 from beehive.url_safety import is_safe_external_href, safe_external_href
 
 Row = Mapping[str, object]
@@ -215,12 +217,15 @@ def _editorial_byline(item: Row, source_label: str, engagement_label: str) -> tu
 
 def _discount_percent(price: float | None, compare_at_price: float | None, on_sale: bool) -> int | None:
     """Currency-agnostic percent-off, the only discount signal these storefront feeds expose
-    (no feed carries a currency code)."""
+    (no feed carries a currency code). Rounded down, so a listing shown as 30% off passes a 30%
+    filter here and in the digest, and one at 29.6% passes neither."""
     if not on_sale or price is None or compare_at_price is None:
         return None
     if compare_at_price <= 0 or price < 0 or compare_at_price <= price:
         return None
-    return round((compare_at_price - price) / compare_at_price * 100)
+    # Decimal, as in the digest's rule: binary fractions would show 7% off 10.00 as 6%.
+    original = Decimal(str(compare_at_price))
+    return math.floor((original - Decimal(str(price))) * 100 / original)
 
 
 # --------------------------------------------------------------------------------------------
@@ -267,10 +272,10 @@ class Pagination:
 
 
 def _matches_search(query: str | None, *fields: str | None) -> bool:
-    wanted = (query or "").strip().casefold()
+    wanted = fold((query or "").strip())
     if not wanted:
         return True
-    return wanted in " ".join(field for field in fields if field).casefold()
+    return wanted in fold(" ".join(field for field in fields if field))
 
 
 @dataclass(frozen=True, slots=True)
@@ -479,6 +484,35 @@ def build_editorial_item_views(
     )
 
 
+def _story_matches(item: Row, search: str | None, t: Localizer) -> bool:
+    return _matches_search(
+        search,
+        _req_str(item, "title"),
+        _opt_str(item, "ai_summary"),
+        _opt_str(item, "ai_rationale"),
+        _opt_str(item, "body"),
+        _source_label(item, t),
+    )
+
+
+def _reaches_score(item: Row, minimum_score: int) -> bool:
+    score = _raw_number(item, "ai_score")
+    return score is None or score >= minimum_score
+
+
+def editorial_search_ids(
+    conn: sqlite3.Connection, channel: Row, *, search: str, show_below_score: bool, t: Localizer
+) -> list[int]:
+    """The ids of every story an Editorial Channel's page counts as a result of `search`."""
+    minimum_score = _req_int(channel, "minimum_score")
+    return [
+        _req_int(item, "id")
+        for item in list_by_channel(conn, _req_int(channel, "id"))
+        if (show_below_score or _reaches_score(item, minimum_score))
+        and _story_matches(item, search, t)
+    ]
+
+
 def _build_editorial_page(
     conn: sqlite3.Connection,
     items: list[Row],
@@ -498,18 +532,7 @@ def _build_editorial_page(
 ) -> EditorialPage:
     unread_count = sum(1 for item in items if not bool(_req_int(item, "is_read")))
     read_count = len(items) - unread_count
-    matching_rows = [
-        item
-        for item in items
-        if _matches_search(
-            query.search,
-            _req_str(item, "title"),
-            _opt_str(item, "ai_summary"),
-            _opt_str(item, "ai_rationale"),
-            _opt_str(item, "body"),
-            _source_label(item, t),
-        )
-    ]
+    matching_rows = [item for item in items if _story_matches(item, query.search, t)]
     matching_unread = sum(not bool(_req_int(item, "is_read")) for item in matching_rows)
     filtered_rows = matching_rows if show_read else [
         item for item in matching_rows
@@ -1739,7 +1762,7 @@ def build_watchlist_page(
     all_items = [_watchlist_item(row, t, now) for row in list_tracker_watches(conn, now)]
     active_count = sum(item.is_active and not item.is_closed for item in all_items)
     closed_count = len(all_items) - active_count
-    search = selected_query.search.strip().casefold()
+    search = fold(selected_query.search.strip())
     filtered = [
         item
         for item in all_items
@@ -1761,8 +1784,8 @@ def build_watchlist_page(
         )
         and (
             not search
-            or search in item.title.casefold()
-            or search in item.context.casefold()
+            or search in fold(item.title)
+            or search in fold(item.context)
         )
     ]
     # Stopping the only watch on the last page must not leave an empty view of a page that no
@@ -1829,9 +1852,7 @@ def build_channel_page(
         publication_bounds = {"published_from": published_from, "published_to": published_to}
     all_items: list[Row] = list_by_channel(conn, channel_id, **publication_bounds)
     matched_items: list[Row] = [
-        item
-        for item in all_items
-        if (score := _raw_number(item, "ai_score")) is None or score >= minimum_score
+        item for item in all_items if _reaches_score(item, minimum_score)
     ]
     criteria = ChannelCriteriaView(
         minimum_score=minimum_score,

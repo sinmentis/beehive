@@ -1,8 +1,12 @@
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+
+import httpx
 import pytest
 
 from beehive.connectors.http import ConnectorHttpError, ConnectorHttpErrorKind
 from beehive.connectors.rss_feed import NOT_A_FEED, UNREACHABLE, URL_REQUIRED, RssFeedConnector
-from beehive.deep_read.fetch import FetchedArticle, FetchFailure, FetchFailureReason
+from beehive.deep_read.fetch import ArticleFetcher, FetchedArticle, FetchFailure, FetchFailureReason
 
 _RSS = b"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel>
@@ -101,6 +105,42 @@ def test_preview_honours_its_limit():
     assert [item.title for item in items] == ["Winter boots reviewed"]
 
 
+def _dated_feed(numbers):
+    entries = "".join(
+        f"<item><title>Post {n}</title><link>https://trail.example/{n}</link>"
+        f"<pubDate>{format_datetime(datetime(2026, 7, 1, tzinfo=timezone.utc) + timedelta(hours=n))}"
+        "</pubDate></item>"
+        for n in numbers
+    )
+    return f'<rss version="2.0"><channel><title>t</title>{entries}</channel></rss>'.encode()
+
+
+@pytest.mark.parametrize("order", [range(60), range(59, -1, -1)], ids=["oldest-first", "newest-first"])
+def test_a_long_feed_keeps_its_newest_entries_in_either_order(order):
+    url = "https://trail.example/feed"
+    connector = _connector({url: _fetched(url, _dated_feed(order))})
+
+    assert [item.title for item in connector.fetch({"feed_url": url})] == [
+        f"Post {n}" for n in range(59, 9, -1)
+    ]
+    assert [item.title for item in connector.fetch_preview({"feed_url": url}, limit=2)] == [
+        "Post 59", "Post 58",
+    ]
+
+
+def test_a_long_feed_without_dates_keeps_its_first_entries():
+    url = "https://trail.example/feed"
+    entries = "".join(
+        f"<item><title>Post {n}</title><link>https://trail.example/{n}</link></item>"
+        for n in range(60)
+    )
+    feed = f'<rss version="2.0"><channel><title>t</title>{entries}</channel></rss>'.encode()
+
+    items = _connector({url: _fetched(url, feed)}).fetch({"feed_url": url})
+
+    assert [item.title for item in items] == [f"Post {n}" for n in range(50)]
+
+
 def test_encoding_named_only_in_the_xml_prolog_is_respected():
     url = "https://cn.example/feed"
     raw = (
@@ -181,6 +221,21 @@ def test_resolve_says_when_there_is_no_feed():
     connector = _connector({page: _fetched(page, b"<html><head></head></html>", "text/html")})
     with pytest.raises(ValueError, match=NOT_A_FEED):
         connector.resolve_config({"feed_url": page})
+
+
+def test_a_site_that_stalls_mid_page_is_reported_as_unreachable():
+    """The admin only expects ValueError here; anything else reached the Owner as a 500."""
+    def stalls():
+        yield b"<p>half a page"
+        raise httpx.ReadTimeout("timed out")
+
+    fetcher = ArticleFetcher(
+        resolve_host=lambda host: ["93.184.216.34"],
+        transport=httpx.MockTransport(lambda request: httpx.Response(
+            200, headers={"content-type": "text/html"}, content=stalls())))
+
+    with pytest.raises(ValueError, match=UNREACHABLE):
+        RssFeedConnector(fetch=fetcher.fetch).resolve_config({"feed_url": "https://trail.example/"})
 
 
 def test_resolve_reports_an_unreachable_address_in_owner_terms():

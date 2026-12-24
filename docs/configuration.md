@@ -18,8 +18,11 @@ Secrets and paths come from the environment. Everything else is set in the web a
 | `DIGEST_EMAIL_TO` | Sending email | The default recipient. The **Default email address** in the admin overrides it. |
 | `DB_SYNCHRONOUS` | Tuning | SQLite's `synchronous` mode: `OFF`, `NORMAL`, `FULL` or `EXTRA`. Defaults to `NORMAL`: a crash loses nothing, and a power cut can undo the last few writes. |
 | `TRUSTED_PROXY_IPS` | A reverse proxy | Your proxy's addresses, so the sign-in rate limit sees each visitor's real address. See [Reverse proxy and client addresses](../deploy/README.md#reverse-proxy-and-client-addresses). |
+| `TRUST_CLOUDFLARE_HEADERS` | Cloudflare in front of the proxy | `1` takes the visitor's address and country from Cloudflare's headers. Set it only when every request comes through Cloudflare, because any other proxy passes on whatever the visitor sent. Needs `TRUSTED_PROXY_IPS`. Off by default. |
 | `CIVIC_SPOOL_ROOT` | Civic commands | The PartyMap inbox/outcome root. Defaults to `/spool`; the Quadlet units bind it to `%h/.local/share/partymap-intake` on the host. See [PartyMap Civic automation](civic.md). |
 | `CIVIC_SPOOL_SHADOW` | Civic commands | `1` writes and validates envelopes and outcomes without consuming outcomes or writing receipts. Defaults to `0`. |
+| `CIVIC_LEGISLATION_API_KEY` | Civic commands | Optional key for the New Zealand Legislation API. Without it, that one source is left out and Civic reads legislation from the public sitemap only. The daily Civic unit passes it only if you add it there. |
+| `BEEHIVE_REVISION` | Tracing a build | The commit an image was built from. `deploy/release.sh build` sets it; don't set it yourself. |
 | `RESEARCH_WORKER_*` | The research worker | Pool sizes, polling and lease timing. See [Environment overrides](../deploy/README.md#environment-overrides). |
 
 Keep credentials out of the repository. The server setup passes them in as Podman secrets.
@@ -68,7 +71,7 @@ them for you.
 
 | Command | What it does | On a server |
 | --- | --- | --- |
-| `python -m scripts.set_admin_password` | Sets or changes the admin password, and creates the database if it doesn't exist. | Once |
+| `python -m scripts.set_admin_password` | Sets or changes the admin password, signs every device out, and creates the database if it doesn't exist. | Once |
 | `python -m scripts.run_web` | Runs the web app on port 8000, on all network interfaces. | Always on |
 | `python -m scripts.run_jobs` | Runs active channels' scheduled fetches, **Fetch now**, rule previews/reprocessing, deep reads, email and reminders. Draft channels wait for activation. | Always on |
 | `python -m scripts.run_research_worker` | Runs research sessions and chat replies, and loads the model list. | Always on |

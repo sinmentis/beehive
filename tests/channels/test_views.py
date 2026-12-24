@@ -415,7 +415,7 @@ def test_monitor_active_history_split_and_price_presentation(conn):
     assert active.price == 199.0
     assert active.price_label == "199"
     assert active.compare_at_price == 299.0
-    assert active.discount_percent == 33  # round((299-199)/299*100)
+    assert active.discount_percent == 33  # (299-199)/299, rounded down
     assert active.is_on_sale is True
     assert active.is_present is True
     assert active.is_available is True

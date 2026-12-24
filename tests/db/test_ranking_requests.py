@@ -112,6 +112,18 @@ def test_apply_snapshots_only_eligible_existing_ids(conn, kind):
     assert {item["id"] for item in batch} == expected
 
 
+@pytest.mark.parametrize(("mode", "expected"), [("preview", 5), ("apply", 0)])
+def test_only_applying_the_rules_gives_unrankable_items_another_chance(conn, mode, expected):
+    channel_id, [item_id] = _channel(conn, count=1)
+    conn.execute("UPDATE items SET ai_score = NULL, ranking_failures = 5")
+    conn.commit()
+
+    _queue(conn, channel_id, mode=mode)
+
+    assert conn.execute(
+        "SELECT ranking_failures FROM items WHERE id = ?", (item_id,)).fetchone()[0] == expected
+
+
 def test_public_errors_are_stable_and_only_one_active_operation_can_exist(conn):
     empty = create_channel(conn, "Empty", "")
     with pytest.raises(RankingRequestError, match="^no_candidates$"):
@@ -194,7 +206,7 @@ def test_known_stale_inputs_are_skipped_before_requesting_ai_work(conn):
     assert (stored["status"], stored["skipped_count"]) == ("completed", 1)
 
 
-@pytest.mark.parametrize("loss", ["cancelled", "wrong_token", "expired"])
+@pytest.mark.parametrize("loss", ["cancelled", "wrong_token", "recovered"])
 def test_cancelled_and_lost_claims_cannot_write_or_renew(conn, loss):
     channel_id, _ = _channel(conn)
     request = _queue(conn, channel_id)
@@ -207,11 +219,26 @@ def test_cancelled_and_lost_claims_cannot_write_or_renew(conn, loss):
         claim = replace(claim, claim_token="not-the-owner")
     else:
         now += timedelta(seconds=181)
+        assert recover_expired_ranking_requests(conn, now) == 1
 
     assert not complete_ranking_batch(conn, claim, _results(batch), now)
     assert not heartbeat_ranking_request(conn, claim, now, lease_seconds=180)
     assert {row[0] for row in conn.execute("SELECT ai_score FROM items")} == {40}
     assert get_ranking_request(conn, request["id"])["processed_count"] == 0
+
+
+def test_a_worker_back_from_a_stall_keeps_a_claim_nobody_recovered(conn):
+    channel_id, _ = _channel(conn)
+    request = _queue(conn, channel_id)
+    claim = _claim(conn)
+    batch = prepare_ranking_batch(conn, claim, NOW, limit=1)
+    later = NOW + timedelta(seconds=200)
+
+    assert heartbeat_ranking_request(conn, claim, later, lease_seconds=180)
+    assert recover_expired_ranking_requests(conn, later) == 0
+    # The job's own thread may wake up before the worker renews the lease.
+    assert complete_ranking_batch(conn, claim, _results(batch), later + timedelta(seconds=200))
+    assert get_ranking_request(conn, request["id"])["processed_count"] == 1
 
 
 def test_recovery_keeps_atomic_batch_progress_and_fences_old_claims(conn):

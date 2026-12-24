@@ -56,3 +56,17 @@ def test_main_sets_password_on_matching_input(tmp_path, monkeypatch):
     conn = connect(db_path)
     hashed = app_state.get(conn, "admin_password_hash")
     assert verify_password(hashed, "good-pw") is True
+
+
+def test_a_new_password_ends_every_session(tmp_path):
+    """Someone who changes the password because it leaked must not leave the other device in."""
+    from beehive.db.sessions import create_session, get_session
+    from scripts.set_admin_password import set_admin_password
+    db_path = str(tmp_path / "t.db")
+    set_admin_password(db_path, "old")
+    conn = connect(db_path)
+    create_session(conn, "stolen", "csrf", "2099-01-01T00:00:00")
+
+    set_admin_password(db_path, "new")
+
+    assert get_session(conn, "stolen") is None

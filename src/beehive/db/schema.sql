@@ -167,7 +167,8 @@ CREATE TABLE IF NOT EXISTS sources (
     consecutive_failures INTEGER NOT NULL DEFAULT 0,
     last_fetch_error_kind TEXT,
     retire_hold_at TEXT,
-    retire_hold_count INTEGER
+    retire_hold_count INTEGER,
+    baseline_pending INTEGER NOT NULL DEFAULT 0 CHECK (baseline_pending IN (0, 1))
 );
 
 -- external_id is the connector's stable identity for a listing. For an editorial (APPEND) feed
@@ -201,6 +202,7 @@ CREATE TABLE IF NOT EXISTS items (
     last_seen_at TEXT,
     inactive_at TEXT,
     superseded_at TEXT,
+    ranking_failures INTEGER NOT NULL DEFAULT 0 CHECK (ranking_failures >= 0),
     UNIQUE(source_id, external_id)
 );
 
@@ -364,7 +366,8 @@ CREATE TABLE IF NOT EXISTS deep_reads (
     requested_at TEXT NOT NULL,
     started_at TEXT,
     completed_at TEXT,
-    result_completed_at TEXT
+    result_completed_at TEXT,
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0)
 );
 
 -- Append-only audit trail for db/summary_rewrites.py + collector/summary_rewrite.py's
@@ -386,6 +389,10 @@ CREATE TABLE IF NOT EXISTS summary_rewrite_log (
     migrated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%S', 'now')),
     UNIQUE(run_id, item_id)
 );
+
+-- Deleting an Item cascades here by item_id, which the (run_id, item_id) key cannot serve: without
+-- this index clearing a large Channel scans the whole log once per Item while holding the write lock.
+CREATE INDEX IF NOT EXISTS idx_summary_rewrite_log_item ON summary_rewrite_log(item_id);
 
 -- Research Session persistence (ADR-0006..0010). A dedicated, prefixed table family kept
 -- entirely separate from the feed data model above: Research Sessions never become
@@ -476,6 +483,7 @@ CREATE TABLE IF NOT EXISTS research_runs (
     completed_at TEXT,
     error_code TEXT,
     error_detail TEXT,
+    source_failures_json TEXT,
     CHECK (
         (
             status = 'processing' AND phase IS NOT NULL AND claim_token IS NOT NULL
@@ -502,7 +510,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_research_runs_one_active_per_session
 CREATE TABLE IF NOT EXISTS research_completion_notifications (
     run_id INTEGER PRIMARY KEY REFERENCES research_runs(id) ON DELETE CASCADE,
     attempted_at TEXT,
-    sent_at TEXT
+    sent_at TEXT,
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0)
 );
 
 -- Visible, persisted Research Plan revisions for a run. Append-only: a revision is never

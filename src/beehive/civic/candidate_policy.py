@@ -44,7 +44,8 @@ from beehive.civic.calendar_text import evidence_dates, full_dates, without_date
 from beehive.civic.candidate_parser import (CivicGenerationResult, CivicLocaleContent,
                                             CivicPolicyStatus, CivicScreeningDecision,
                                             CivicScreeningVerdict)
-from beehive.civic.generation import CivicCandidateSnapshot, numeric_tokens
+from beehive.civic.generation import (CivicCandidateSnapshot, join_digit_groups,
+                                      numeric_tokens)
 from beehive.civic.language_fidelity import language_fidelity_issues
 from beehive.civic.limits import (BASE_LOCALE, MAX_CITATIONS_PER_CANDIDATE, REQUIRED_LOCALES,
                                   CivicLocale)
@@ -99,7 +100,7 @@ _RECURRING_MONEY_PERIODS = (
 def _recurring_amounts(text: str) -> set[tuple[str, int]]:
     """Conservative recurrence evidence, tied to the nearest amount in one sentence."""
     amounts = set()
-    for sentence in re.split(r"[.!?。！？]\s+|\n", text):
+    for sentence in re.split(r"[.!?。！？]\s+|\n", join_digit_groups(text)):
         money = list(_MONEY_AMOUNT.finditer(sentence))
         for index, period in enumerate(_RECURRING_MONEY_PERIODS):
             for match in period.finditer(sentence):

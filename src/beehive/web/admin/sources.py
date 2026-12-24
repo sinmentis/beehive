@@ -36,6 +36,7 @@ from beehive.localization import (
     Localizer,
 )
 from beehive.web.deps import (
+    RowId,
     get_db,
     get_localizer,
     require_admin_session,
@@ -46,16 +47,15 @@ from beehive.source_labels import parse_source_config, source_display_name
 from beehive.web.admin.common import (
     _admin_source_label,
     _channel_kind_label,
+    _confirm_error,
+    _confirmation_matches,
     _render_admin,
     _safe_return_path,
     _source_confirmation_value,
 )
+from beehive.web.admin.channels import _render_edit_channel_page
 
 router = APIRouter()
-
-
-def _confirmation_matches(submitted: str, expected: str) -> bool:
-    return submitted.strip().casefold() == expected.strip().casefold()
 
 
 def _source_type_options(t: Localizer) -> tuple[dict, ...]:
@@ -577,7 +577,7 @@ def _render_edit_source_page(
 
 @router.get("/channels/{channel_id}/sources/new", response_class=HTMLResponse)
 def new_source_form(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -591,7 +591,7 @@ def new_source_form(
 
 @router.post("/channels/{channel_id}/sources/new")
 def new_source_submit(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     type: str = Form(""),
     subreddit: str = Form(""),
@@ -682,7 +682,7 @@ def new_source_submit(
 
 @router.get("/sources/{source_id}/edit", response_class=HTMLResponse)
 def edit_source_form(
-    source_id: int,
+    source_id: RowId,
     request: Request,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -707,7 +707,7 @@ def edit_source_form(
 
 @router.post("/sources/{source_id}/edit")
 def edit_source_submit(
-    source_id: int,
+    source_id: RowId,
     request: Request,
     type: str = Form(""),
     subreddit: str = Form(""),
@@ -807,7 +807,8 @@ def edit_source_submit(
 
 @router.post("/sources/{source_id}/delete")
 def delete_source_submit(
-    source_id: int,
+    source_id: RowId,
+    request: Request,
     csrf_token: str = Form(...),
     confirmation: str = Form(...),
     session: dict = Depends(require_admin_session),
@@ -820,7 +821,13 @@ def delete_source_submit(
         raise HTTPException(status_code=404, detail="Source not found")
     channel_id = source["channel_id"]
     if not _confirmation_matches(confirmation, _source_confirmation_value(source, t)):
-        raise HTTPException(status_code=409, detail="Source confirmation did not match")
+        channel = get_channel(conn, channel_id)
+        confirm_error = _confirm_error(f"remove-source-{source_id}", confirmation, t)
+        return _render_edit_channel_page(
+            request, conn, session, channel, t, section="sources", force_dirty=False,
+            workspace_error=confirm_error["message"], confirm_error=confirm_error,
+            status_code=409,
+        )
     action_id = delete_source_with_undo(
         conn,
         source_id,
@@ -835,7 +842,7 @@ def delete_source_submit(
 
 @router.post("/sources/{source_id}/test", response_class=HTMLResponse)
 def test_source_submit(
-    source_id: int,
+    source_id: RowId,
     request: Request,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
@@ -871,7 +878,7 @@ def test_source_submit(
 
 @router.post("/sources/{source_id}/pause")
 def pause_source_submit(
-    source_id: int,
+    source_id: RowId,
     csrf_token: str = Form(...),
     return_url: str | None = Form(None),
     session: dict = Depends(require_admin_session),
@@ -902,7 +909,7 @@ def pause_source_submit(
 
 @router.post("/sources/{source_id}/resume")
 def resume_source_submit(
-    source_id: int,
+    source_id: RowId,
     csrf_token: str = Form(...),
     return_url: str | None = Form(None),
     session: dict = Depends(require_admin_session),

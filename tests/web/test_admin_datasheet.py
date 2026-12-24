@@ -623,7 +623,8 @@ def test_table_cells_break_between_units_never_inside_one(client, db_path):
     assert re.search(r'<small title="Next fetch [^"]+">Next: <span class="nw">[^<]+</span></small>', channels)
 
     groups = client.get("/admin/?tab=groups").text
-    assert '<td class="c-wrap" data-label="Recipient"><span class="nw">personal-finance-nz@example.com</span></td>' in groups
+    # An address is the exception: a long one would push the row's links out of the table.
+    assert '<td class="c-wrap" data-label="Recipient">personal-finance-nz@example.com</td>' in groups
 
     edit = client.get(f"/admin/channels/{channel_id}/edit").text
     assert "<b>www.furtherfaster.co.nz</b><wbr>/collections<wbr>/clearance</span>" in edit

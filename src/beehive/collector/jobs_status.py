@@ -1,7 +1,8 @@
 """What the jobs worker reports about itself, and how the admin reads it back.
 
 The worker saves one JSON document under app_state["jobs_worker_status"]: when it last checked
-in, and for each lane what it is doing since when and how its last job ended. This module has no
+in, for each lane what it is doing since when and how its last job ended, and which Channel its
+sweep is fetching, so that a restarted worker knows where the last one stopped. This module has no
 heavy imports so the web process can read the status without loading the worker.
 """
 from __future__ import annotations
@@ -14,7 +15,9 @@ from datetime import datetime, timedelta
 from beehive.db import app_state
 
 STATUS_KEY = "jobs_worker_status"
-LANES = ("manual_fetch", "scheduled_fetch", "ranking", "deep_read", "digest", "reminders")
+LANES = (
+    "manual_fetch", "scheduled_fetch", "ranking", "deep_read", "digest", "reminders", "retention",
+)
 # The worker checks in at least every 30 seconds, so three minutes of silence means it stopped.
 DOWN_AFTER = timedelta(minutes=3)
 # A job running longer than this is worth a warning, well before the lane's hard limit.
@@ -25,6 +28,7 @@ SLOW_AFTER = {
     "deep_read": timedelta(minutes=20),
     "digest": timedelta(minutes=10),
     "reminders": timedelta(minutes=10),
+    "retention": timedelta(minutes=10),
 }
 
 
@@ -42,6 +46,7 @@ class JobsWorkerStatus:
     seen_at: datetime
     last_sweep_started_at: datetime | None
     lanes: tuple[LaneStatus, ...]
+    sweeping_channel_id: int | None = None
 
     def is_down(self, now: datetime) -> bool:
         return now - self.seen_at > DOWN_AFTER
@@ -67,10 +72,12 @@ def save_status(
     seen_at: datetime,
     last_sweep_started_at: datetime | None,
     lanes: tuple[LaneStatus, ...],
+    sweeping_channel_id: int | None = None,
 ) -> None:
     document = {
         "seen_at": _iso(seen_at),
         "last_sweep_started_at": _iso(last_sweep_started_at),
+        "sweeping_channel_id": sweeping_channel_id,
         "lanes": {
             lane.name: {
                 "busy_since": _iso(lane.busy_since),
@@ -98,6 +105,7 @@ def load_status(conn: sqlite3.Connection) -> JobsWorkerStatus | None:
         return JobsWorkerStatus(
             seen_at=seen_at,
             last_sweep_started_at=_parse(document.get("last_sweep_started_at")),
+            sweeping_channel_id=document.get("sweeping_channel_id"),
             lanes=tuple(
                 LaneStatus(
                     name=name,

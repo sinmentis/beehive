@@ -231,6 +231,10 @@ def _parse_embedded_upcoming_auctions(html_text: str) -> list[_AuctionRef] | Non
                 "All About Auctions embedded page exposed only "
                 f"{len(records)} of {total_num_results} upcoming auctions"
             )
+    if not records and total_num_results != 0:
+        raise ValueError(
+            "All About Auctions embedded auction data is empty without reporting zero auctions"
+        )
 
     auctions: list[_AuctionRef] = []
     for record in records:
@@ -290,6 +294,12 @@ def _parse_upcoming_auctions(html_text: str) -> list[_AuctionRef]:
         parser.feed(html_text)
         parser.close()
         auctions = parser.auctions()
+        # An empty list retires every tracked lot, so only an explicit empty result set may
+        # produce one: a maintenance, bot-check or redesigned page is a failed fetch.
+        if not auctions:
+            raise ValueError(
+                "All About Auctions page has neither embedded auction data nor auction links"
+            )
     if len(auctions) > _MAX_UPCOMING_AUCTIONS:
         raise RuntimeError(
             "All About Auctions returned more than "

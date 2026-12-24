@@ -20,7 +20,9 @@ import argparse
 import asyncio
 import json
 import os
+import sqlite3
 import traceback
+from contextlib import suppress
 from typing import TYPE_CHECKING
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -28,7 +30,12 @@ from time import monotonic
 
 import beehive.connectors.builtin  # noqa: F401 (registers every connector)
 from beehive.ai.model_selection import load_model
-from beehive.collector.jobs import delivery_context, fetch_channel, send_digests, send_reminders
+from beehive.collector.jobs import (
+    fetch_channel,
+    fetch_delivery_context,
+    send_digests,
+    send_reminders,
+)
 from beehive.collector.jobs_lock import JobsLock
 from beehive.collector.summary_rewrite import (
     SummaryRewriteRollbackResult,
@@ -41,9 +48,10 @@ from beehive.civic.ai_gateway import (
     civic_drafting_model,
     require_available_civic_models,
 )
-from beehive.civic.events import CivicEventLogger
+from beehive.civic.events import CivicEventLogger, sanitize_civic_detail
 from beehive.db.channels import list_channels
-from beehive.db.civic_notifications import recover_expired_notifications
+from beehive.db.civic_notifications import queue_notification, recover_expired_notifications
+from beehive.db.civic_watches import list_schedulable_civic_watches
 from beehive.db.connection import SCHEMA_VERSION, connect, init_schema, schema_version
 from beehive.email_routing import EmailConfigurationError
 from beehive.localization import load_localizer
@@ -62,7 +70,7 @@ async def run_fetch(db_path: str) -> None:
     try:
         localizer = load_localizer(conn)
         model = load_model(conn)
-        notifier, default_recipient = delivery_context(conn)
+        notifier, default_recipient = fetch_delivery_context(conn)
         failures: list[Exception] = []
         for channel in list_channels(conn):
             try:
@@ -168,6 +176,20 @@ def _emit_civic_batches(conn, spool: CivicSpool, now: datetime):
     )
 
 
+def _queue_civic_failure_notice(conn, code: str, detail: str, now: datetime) -> None:
+    """Tell the Owner about a daily job that failed outside any one Run, such as a missing model.
+
+    A failed Run and a failed source queue their own notices, so only what neither covers comes
+    here. One notice per day and cause. Without an active Watch there is nobody to address it to;
+    that failure is only in the journal."""
+    # The failure being reported matters more than the notice about it.
+    with suppress(sqlite3.Error):
+        for watch in list_schedulable_civic_watches(conn):
+            queue_notification(
+                conn, watch.id, "civic_job_failed", f"civic-job:{now.date()}:{code}",
+                f"Civic daily job failed: {code}", now, body=sanitize_civic_detail(detail))
+
+
 async def run_civic_cycle(
     db_path: str,
     *,
@@ -199,7 +221,11 @@ async def run_civic_cycle(
         event_logger.emit("civic.models.finished", phase="preflight", status="completed")
         if catch_up_at is not None:
             from beehive.civic.scheduling import enqueue_partymap_catch_up
+            from beehive.db.civic_runs import recover_expired_civic_runs
 
+            # A daily Run left pending past its deadline is a failed one, which is what a catch-up
+            # needs to find.
+            recover_expired_civic_runs(conn, _utc_now(), now_fn=_utc_now)
             recovery = enqueue_partymap_catch_up(conn, catch_up_at, _utc_now())
             event_logger.emit(
                 "civic.catch_up.enqueued", phase="scheduling",
@@ -266,10 +292,29 @@ async def run_civic_cycle(
             if result.status is not CivicRunExecutionStatus.COMPLETED
             or result.source_failures
         ]
-        if failed or spool_errors:
+        blocked = cycle.blocked_schedules
+        if blocked:
+            _queue_civic_failure_notice(
+                conn, "blocked_active_run",
+                "An earlier Civic Run is still active, so the slot(s) at "
+                + ", ".join(schedule.slot_at.isoformat() for schedule in blocked)
+                + " did not run. Start beehive-civic.service again when it has ended.", now)
+        if spool_errors:
+            _queue_civic_failure_notice(
+                conn, "spool_write_failed",
+                f"{len(spool_errors)} sealed Civic Batch(es) could not be written to the PartyMap "
+                "inbox. Maintenance retries every five minutes.", now)
+        if failed or spool_errors or blocked:
             raise _CivicReportedFailure(
                 f"{len(failed)} Civic Run(s) failed/lost claims/had source failures; "
-                f"{len(spool_errors)} Civic Batch spool write(s) failed")
+                f"{len(spool_errors)} Civic Batch spool write(s) failed; "
+                f"{len(blocked)} slot(s) blocked by an active Run")
+    except _CivicReportedFailure:
+        raise
+    except Exception as exc:
+        _queue_civic_failure_notice(
+            conn, getattr(exc, "error_code", None) or type(exc).__name__, str(exc), _utc_now())
+        raise
     finally:
         conn.close()
 

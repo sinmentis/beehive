@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from beehive.db.civic_notifications import list_sendable_notifications
 from beehive.db.civic_runs import (advance_civic_run_phase, claim_civic_run,
                                     complete_civic_run, count_active_processing_runs,
                                     enqueue_civic_run, fail_pending_civic_run,
@@ -659,6 +660,43 @@ def test_recovery_fails_a_run_whose_deadline_has_also_passed(conn, watch_id):
     failed = get_civic_run(conn, run.id)
     assert failed.status is CivicRunStatus.FAILED
     assert failed.error_code == "deadline_exceeded"
+
+
+def test_recovery_fails_a_requeued_run_at_its_deadline_and_frees_the_next_slot(conn, watch_id):
+    run = enqueue_civic_run(conn, watch_id, SLOT_A, T0)
+    _claimed(conn, run.id, lease_seconds=60, deadline_seconds=100)
+    recover_expired_civic_runs(conn, T0 + timedelta(seconds=61))
+    assert get_civic_run(conn, run.id).status is CivicRunStatus.PENDING
+
+    result = recover_expired_civic_runs(conn, T0 + timedelta(seconds=100))
+    assert (result.requeued_count, result.deadline_exceeded_count) == (0, 1)
+    assert get_civic_run(conn, run.id).error_code == "deadline_exceeded"
+    assert enqueue_civic_run(conn, watch_id, SLOT_B, SLOT_B).status is CivicRunStatus.PENDING
+
+
+def test_recovery_leaves_a_run_that_was_never_claimed(conn, watch_id):
+    run = enqueue_civic_run(conn, watch_id, SLOT_A, T0)
+    result = recover_expired_civic_runs(conn, T0 + timedelta(days=9))
+    assert (result.requeued_count, result.deadline_exceeded_count) == (0, 0)
+    assert get_civic_run(conn, run.id).status is CivicRunStatus.PENDING
+
+
+def test_a_failed_run_leaves_exactly_one_notice_and_other_endings_none(conn, watch_id):
+    run = enqueue_civic_run(conn, watch_id, SLOT_A, T0)
+    lease = _claimed(conn, run.id, lease_seconds=60, deadline_seconds=100)
+    late = T0 + timedelta(seconds=100)
+    assert not heartbeat_civic_run(conn, run.id, lease.run.claim_token, late, 60)
+    recover_expired_civic_runs(conn, late)
+    notice, = list_sendable_notifications(conn, late)
+    assert (notice.kind, notice.run_id) == ("civic_run_failed", run.id)
+    assert "deadline_exceeded" in notice.subject
+
+    for slot, status in ((SLOT_B, CivicRunStatus.COMPLETED),
+                         (SLOT_B + timedelta(days=1), CivicRunStatus.CANCELLED)):
+        other = enqueue_civic_run(conn, watch_id, slot, slot)
+        claimed = _claimed(conn, other.id, now=slot)
+        complete_civic_run(conn, other.id, claimed.run.claim_token, status, slot)
+    assert len(list_sendable_notifications(conn, late)) == 1
 
 
 def test_recovery_treats_the_exact_expiry_instant_as_expired(conn, watch_id):

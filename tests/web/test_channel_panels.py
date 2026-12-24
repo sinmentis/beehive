@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from lxml.html import fromstring
 
 from beehive.auth.tokens import sign_session_id
 from beehive.connectors.base import RawItem
@@ -210,7 +211,7 @@ def test_historical_news_remains_available_through_explicit_search_and_archive(c
     assert "All stored history" in client.get(f"/channels/{channel_id}?q=Historical").text
 
 
-def test_channel_bulk_read_uses_the_current_window_unless_history_is_explicit(
+def test_channel_bulk_read_marks_the_window_or_exactly_the_search_results(
     conn, authed_client,
 ):
     _, connection = conn
@@ -227,6 +228,10 @@ def test_channel_bulk_read_uses_the_current_window_unless_history_is_explicit(
         connection, source_id, "recent", "Recent news", {},
         created_at=now - timedelta(hours=1),
     )
+    other_old_id = _add_ranked_item(
+        connection, source_id, "other-old", "Something else", {},
+        created_at=now - timedelta(days=30),
+    )
 
     response = authed_client.post(
         f"/channels/{channel_id}/mark-all-read", data={"csrf_token": "csrf1"},
@@ -237,13 +242,59 @@ def test_channel_bulk_read_uses_the_current_window_unless_history_is_explicit(
     assert states[recent_id] == 1
 
     history = authed_client.get(f"/channels/{channel_id}?q=Historical")
-    assert 'name="include_history" value="true"' in history.text
-    response = authed_client.post(
-        f"/channels/{channel_id}/mark-all-read",
-        data={"csrf_token": "csrf1", "include_history": "true"},
-    )
+    form, = fromstring(history.text).xpath('//*[@id="chan-mark-all"]/form')
+    response = authed_client.post(form.get("action"), data=dict(form.form_values()))
     assert response.status_code == 303
-    assert connection.execute("SELECT is_read FROM items WHERE id = ?", (old_id,)).fetchone()[0] == 1
+    states = dict(connection.execute("SELECT id, is_read FROM items"))
+    assert states[old_id] == 1
+    # It is just as old, but the search did not list it.
+    assert states[other_old_id] == 0
+
+
+def test_marking_search_results_read_leaves_what_the_score_filter_hides(conn, authed_client):
+    _, connection = conn
+    channel_id = create_channel(connection, "News", "news", kind="editorial", minimum_score=50)
+    source_id = create_source(connection, channel_id, "reddit_subreddit", {"subreddit": "news"})
+    shown = _add_ranked_item(connection, source_id, "a", "Rates up", {}, score=80)
+    hidden = _add_ranked_item(connection, source_id, "b", "Rates down", {}, score=10)
+
+    def mark(query):
+        page = fromstring(authed_client.get(f"/channels/{channel_id}?{query}").text)
+        form, = page.xpath('//*[@id="chan-mark-all"]/form')
+        authed_client.post(form.get("action"), data=dict(form.form_values()))
+        return dict(connection.execute("SELECT id, is_read FROM items"))
+
+    assert mark("q=rates") == {shown: 1, hidden: 0}
+    assert mark("q=rates&show_below=1") == {shown: 1, hidden: 1}
+    # Nothing unread is left among the results, so there is nothing to mark.
+    page = fromstring(authed_client.get(f"/channels/{channel_id}?q=rates").text)
+    assert not page.xpath('//*[@id="chan-mark-all"]/form')
+
+
+@pytest.mark.parametrize("query, finds", [
+    ("ocr ", "OCR held"),
+    ("50%", "50% off homes"),
+    ("%", "50% off homes"),
+    ("_", "snake_case"),
+    ("maori", "MĀORI seats debate"),
+    ("MĀORI", "MĀORI seats debate"),
+    ("cafe", "Café opens"),
+    ("ＯＣＲ", "OCR held"),
+    ("かき", "かき氷"),
+    ("降息", "央行宣布降息"),
+])
+def test_every_search_ignores_case_accents_spaces_and_wildcards(conn, client, query, finds):
+    _, connection = conn
+    channel_id = create_channel(connection, "News", "news", kind="editorial")
+    source_id = create_source(connection, channel_id, "reddit_subreddit", {"subreddit": "news"})
+    titles = ["OCR held", "50% off homes", "50 new homes", "snake_case", "MĀORI seats debate",
+              "Café opens", "かき氷", "がき大将", "央行宣布降息"]
+    ids = {title: _add_ranked_item(connection, source_id, title, title, {}) for title in titles}
+
+    for path in ("/archive", "/search", f"/channels/{channel_id}"):
+        text = client.get(path, params={"q": query}).text
+        found = [title for title in titles if f'id="story-{ids[title]}"' in text]
+        assert found == [finds], path
 
 
 @pytest.mark.parametrize("kind", ["monitor", "tracker"])
@@ -338,6 +389,10 @@ def test_monitor_panel_min_discount_keeps_only_deep_enough_discounts(conn, clien
         _monitor_metadata(price=90, compare_at_price=100, on_sale=True), score=90,
     )
     _add_ranked_item(
+        connection, source_id, "nearly", "Nearly Jacket",
+        _monitor_metadata(price=70.4, compare_at_price=100, on_sale=True), score=80,
+    )
+    _add_ranked_item(
         connection, source_id, "full", "Full Price Boot",
         _monitor_metadata(price=120), score=95,
     )
@@ -351,12 +406,16 @@ def test_monitor_panel_min_discount_keeps_only_deep_enough_discounts(conn, clien
     assert "Deep Shell" in available
     assert "Edge Fleece" in available
     assert "Shallow Tee" not in available
+    # 29.6% off is not 30%, on the page as in the email digest.
+    assert "Nearly Jacket" not in available
     assert "Full Price Boot" not in available
     assert '<option value="30" selected>' in response.text
 
     unfiltered = client.get(f"/channels/{channel_id}", params={"min_discount": "", "view": "list"})
     assert unfiltered.status_code == 200
-    assert "Shallow Tee" in _section(unfiltered.text, "available")
+    everything = _section(unfiltered.text, "available")
+    assert "Shallow Tee" in everything
+    assert "29%" in everything and "30%" in everything
 
     assert client.get(f"/channels/{channel_id}", params={"min_discount": "101"}).status_code == 422
 

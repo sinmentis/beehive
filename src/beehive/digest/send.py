@@ -9,10 +9,11 @@ when an email actually goes out). A due group with no ready events and no curren
 sends nothing and advances only last_checked_at, so scheduling.email_group_is_due still paces it
 without ever pretending an email was sent. A group that does have content sends exactly one email
 covering every member Channel (quiet ones get only their status line), marks exactly the included
-event ids delivered, and advances both checkpoints. Which events a Channel contributes is decided
-by digest/selection.py: expired events are closed unsent, events from a stale snapshot Source are
-held, and the events left beyond a Channel's highlight_count cap stay undelivered for a later
-email until they expire. Failures (a delivery error, or a missing recipient
+events delivered, and advances both checkpoints, all in one transaction; an event that a fetch
+changed while the email was being sent stays open for the next one. Which events a Channel
+contributes is decided by digest/selection.py: expired events are closed unsent, events from a stale
+snapshot Source are held, and the events left beyond a Channel's highlight_count cap stay
+undelivered for a later email until they expire. Failures (a delivery error, or a missing recipient
 when content genuinely exists) are collected after every independent group has been attempted and
 raised as one ExceptionGroup, so one group's failure never blocks the others and its events retry
 untouched next cycle."""
@@ -26,7 +27,9 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from beehive.channels.definitions import get_definition, require_channel_kind
+from beehive.db import app_state
 from beehive.db.channels import mark_digest_sent
+from beehive.db.connection import write_transaction
 from beehive.db.deep_reads import get_deep_reads_for_items
 from beehive.db.email_groups import (
     get_monitor_minimum_discount,
@@ -41,8 +44,8 @@ from beehive.db.email_groups import (
 from beehive.db.item_events import (
     list_delivered_editorial_events_for_channels,
     list_ready_events_for_channels,
-    mark_events_delivered,
-    suppress_events,
+    settle_mailed_events,
+    suppress_excluded_events,
 )
 from beehive.db.items import count_active_items_by_channel, count_current_item_state_for_channels
 from beehive.db.sources import list_by_channel as list_sources
@@ -89,6 +92,17 @@ class RecipientDeliveryError(RuntimeError):
         self.attempt = attempt
 
 
+def _abandoned_slot_key(group_id: int) -> str:
+    return f"digest_abandoned_slot:{group_id}"
+
+
+def _last_slot_was_abandoned(conn: sqlite3.Connection, group: dict) -> bool:
+    """Whether the group gave up on its latest slot. The stored checkpoint stops matching as soon
+    as a later slot is sent, or checked and found empty."""
+    abandoned_at = app_state.get(conn, _abandoned_slot_key(group["id"]))
+    return abandoned_at is not None and abandoned_at == group.get("last_checked_at")
+
+
 def _abandon_slot(conn: sqlite3.Connection, group: dict, localizer: Localizer, *,
                   attempts: int, last_error: str | None, checkpoint: str) -> None:
     error = localizer.text(
@@ -98,6 +112,7 @@ def _abandon_slot(conn: sqlite3.Connection, group: dict, localizer: Localizer, *
     )
     print(f'[digest] ALERT: Email group "{group["name"]}" gave up on this send after '
           f"{attempts} attempts: {last_error or 'the send did not finish'}", flush=True)
+    app_state.set(conn, _abandoned_slot_key(group["id"]), checkpoint)
     mark_abandoned(conn, group["id"], checked_at=checkpoint, error=error)
 
 
@@ -116,25 +131,29 @@ class EmailGroupDigestPreview:
 @dataclass(frozen=True)
 class _GroupDigestContent:
     channel_digests: list
-    delivered_event_ids: list[int]
-    duplicate_event_ids: list[int]
-    expired_event_ids: list[int]
+    # Every event the email tells the reader about; entry_count is the number of lines it takes.
+    mailed_events: list[dict]
+    entry_count: int
+    duplicate_events: list[dict]
+    expired_events: list[dict]
     member_channel_ids: list[int]
     included_channel_ids: list[int]
     warning_count: int
     below_cutoff_count: int
     below_discount_count: int
     held_count: int
+    unscored_count: int
     capped_count: int
+
+    @property
+    def excluded_events(self) -> list[dict]:
+        return self.duplicate_events + self.expired_events
 
 
 def _format_subject(template: str, digest_date: str) -> str:
-    try:
-        return template.format(date=digest_date)
-    except (KeyError, IndexError):
-        # A malformed user-entered placeholder (e.g. "{oops}") must never break sending --
-        # fall back to the raw template text verbatim.
-        return template
+    # Only the literal placeholder is replaced, never str.format: the text is user-entered (and
+    # may include a Channel name), and a stray brace in it must not break sending.
+    return template.replace("{date}", digest_date)
 
 
 def _digest_date(group: dict, run_time: datetime) -> str:
@@ -272,13 +291,18 @@ def _build_group_content(
     group_timezone = group.get("schedule_timezone") or DEFAULT_SCHEDULE_TIMEZONE
     site_url = load_site_url(conn)
     delivery_period = email_group_send_period(group)
+    if _last_slot_was_abandoned(conn, group):
+        # This email also carries what the abandoned one should have.
+        delivery_period *= 2
     member_channels = list_member_channels(conn, group["id"])
     minimum_discount = get_monitor_minimum_discount(conn, group["id"])
     monitor_policy = (
         MonitorEmailPolicy(minimum_discount) if minimum_discount is not None else None
     )
     channel_ids = [channel["id"] for channel in member_channels]
-    grouped_events = _events_by_channel(list_ready_events_for_channels(conn, channel_ids))
+    ready_events = list_ready_events_for_channels(conn, channel_ids)
+    events_by_id = {event["id"]: event for event in ready_events}
+    grouped_events = _events_by_channel(ready_events)
     seen_fingerprints = frozenset(
         fingerprint
         for event in list_delivered_editorial_events_for_channels(conn, channel_ids)
@@ -291,14 +315,16 @@ def _build_group_content(
         is not None
     )
     sections = []
-    delivered_event_ids: list[int] = []
-    duplicate_event_ids: list[int] = []
-    expired_event_ids: list[int] = []
+    mailed_events: list[dict] = []
+    entry_count = 0
+    duplicate_events: list[dict] = []
+    expired_events: list[dict] = []
     included_channel_ids: list[int] = []
     warning_count = 0
     below_cutoff_count = 0
     below_discount_count = 0
     held_count = 0
+    unscored_count = 0
     capped_count = 0
     for channel in member_channels:
         sources = list_sources(conn, channel["id"])
@@ -312,11 +338,12 @@ def _build_group_content(
             monitor_policy=monitor_policy,
         )
         seen_fingerprints |= selection.fingerprints
-        duplicate_event_ids.extend(selection.duplicate_ids)
-        expired_event_ids.extend(selection.expired_ids)
+        duplicate_events.extend(events_by_id[event_id] for event_id in selection.duplicate_ids)
+        expired_events.extend(events_by_id[event_id] for event_id in selection.expired_ids)
         below_cutoff_count += selection.below_cutoff_count
         below_discount_count += selection.below_discount_count
         held_count += selection.held_count
+        unscored_count += selection.unscored_count
         capped_count += selection.remaining_count
         warnings = _channel_warnings(channel, sources, localizer, group_timezone, now)
         has_content = bool(selection.delivered or warnings)
@@ -337,8 +364,10 @@ def _build_group_content(
                         channel,
                         sources,
                         localizer,
-                        # Held updates are changes too, just not sendable yet; the warning says so.
-                        quiet=not selection.delivered and not selection.held_count,
+                        # Held updates are changes too, just not sendable yet.
+                        quiet=not (
+                            selection.delivered or selection.held_count or selection.unscored_count
+                        ),
                         now=now,
                     ),
                     remaining_count=selection.remaining_count,
@@ -353,7 +382,9 @@ def _build_group_content(
             )
         )
         if has_content:
-            delivered_event_ids.extend(event["id"] for event in selection.delivered)
+            mailed_events.extend(selection.delivered)
+            mailed_events.extend(events_by_id[event_id] for event_id in selection.merged_ids)
+            entry_count += len(selection.delivered)
             included_channel_ids.append(channel["id"])
             warning_count += len(warnings)
     channel_digests = (
@@ -361,15 +392,17 @@ def _build_group_content(
     )
     return _GroupDigestContent(
         channel_digests=channel_digests,
-        delivered_event_ids=delivered_event_ids,
-        duplicate_event_ids=duplicate_event_ids,
-        expired_event_ids=expired_event_ids,
+        mailed_events=mailed_events,
+        entry_count=entry_count,
+        duplicate_events=duplicate_events,
+        expired_events=expired_events,
         member_channel_ids=channel_ids,
         included_channel_ids=included_channel_ids,
         warning_count=warning_count,
         below_cutoff_count=below_cutoff_count,
         below_discount_count=below_discount_count,
         held_count=held_count,
+        unscored_count=unscored_count,
         capped_count=capped_count,
     )
 
@@ -388,13 +421,14 @@ def build_email_group_delivery_status(
     content = _build_group_content(conn, group, load_localizer(conn), now=run_time)
     return {
         **count_current_item_state_for_channels(conn, content.member_channel_ids),
-        "eligible_count": len(content.delivered_event_ids),
+        "eligible_count": content.entry_count,
         "below_cutoff_count": content.below_cutoff_count,
         "below_discount_count": content.below_discount_count,
-        "expired_count": len(content.expired_event_ids),
+        "expired_count": len(content.expired_events),
         "held_count": content.held_count,
+        "unscored_count": content.unscored_count,
         "capped_count": content.capped_count,
-        "duplicate_count": len(content.duplicate_event_ids),
+        "duplicate_count": len(content.duplicate_events),
         "warning_count": content.warning_count,
     }
 
@@ -428,7 +462,7 @@ def build_email_group_digest_preview(
         subject=subject,
         plain_text=plain_text,
         html=html,
-        event_count=len(content.delivered_event_ids),
+        event_count=content.entry_count,
         warning_count=content.warning_count,
         channel_count=len(content.included_channel_ids),
         below_cutoff_count=content.below_cutoff_count,
@@ -512,12 +546,9 @@ def _deliver_due_group(conn: sqlite3.Connection, group: dict, notifier: Notifier
         # No ready events and no Source warnings anywhere (including a group with no member
         # Channels): nothing to send, but the group was genuinely evaluated, so pace it forward
         # without claiming an email went out and without touching any Channel watermark.
-        suppress_events(
-            conn,
-            content.duplicate_event_ids + content.expired_event_ids,
-            suppressed_at=checkpoint,
-        )
-        mark_checked(conn, group["id"], checked_at=checkpoint)
+        with write_transaction(conn):
+            suppress_excluded_events(conn, content.excluded_events, suppressed_at=checkpoint)
+            mark_checked(conn, group["id"], checked_at=checkpoint)
         return
 
     # Content exists, so a recipient is now genuinely required -- resolve it only here, so an
@@ -538,22 +569,16 @@ def _deliver_due_group(conn: sqlite3.Connection, group: dict, notifier: Notifier
     except Exception as exc:
         raise RecipientDeliveryError(recipient.address, exc, attempt) from exc
 
-    # Delivered: mark exactly the included event ids (never the capped-out remainder), advance the
-    # included Channels' legacy digest watermark, and advance both group checkpoints.
-    mark_events_delivered(
-        conn,
-        content.delivered_event_ids,
-        delivered_at=checkpoint,
-    )
-    suppress_events(
-        conn,
-        content.duplicate_event_ids + content.expired_event_ids,
-        suppressed_at=checkpoint,
-    )
-    mark_digest_sent(
-        conn,
-        content.included_channel_ids,
-        sent_at=checkpoint,
-        digest_date=digest_date,
-    )
-    mark_sent(conn, group["id"], sent_at=checkpoint)
+    # Delivered: mark exactly the included events (never the capped-out remainder), advance the
+    # included Channels' legacy digest watermark, and advance both group checkpoints. One
+    # transaction, so a crash cannot leave a sent email half recorded.
+    with write_transaction(conn):
+        settle_mailed_events(conn, content.mailed_events, delivered_at=checkpoint)
+        suppress_excluded_events(conn, content.excluded_events, suppressed_at=checkpoint)
+        mark_digest_sent(
+            conn,
+            content.included_channel_ids,
+            sent_at=checkpoint,
+            digest_date=digest_date,
+        )
+        mark_sent(conn, group["id"], sent_at=checkpoint)

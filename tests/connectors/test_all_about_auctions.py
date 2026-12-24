@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import asyncio
 import json
-from unittest.mock import patch
+from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock, patch
 
 import pytest
 
+from beehive.collector.run_cycle import run_channel_cycle
 from beehive.connectors.http import ConnectorHttpError, ConnectorHttpErrorKind
 from tests.connectors.http_stubs import urlopen_response as _urlopen_response
+from tests.collector.test_run_cycle import _echo_monitor_ranker
 from beehive.connectors.all_about_auctions import (
     AllAboutAuctionsConnector,
     _BUYER_PREMIUM_RATE,
@@ -17,6 +21,11 @@ from beehive.connectors.all_about_auctions import (
     _is_ignored_lot_title,
     _lot_page_url,
 )
+from beehive.db.channels import create_channel, get_channel
+from beehive.db.connection import connect, init_schema
+from beehive.db.sources import create_source
+from beehive.db.tracker_watches import add_tracker_watch, claim_due_tracker_reminders
+from beehive.localization import localizer_for
 
 
 def _homepage(*links: tuple[str, str]) -> str:
@@ -586,17 +595,94 @@ def test_fetch_returns_empty_without_extra_requests_when_no_auctions_are_upcomin
     calls: list[str] = []
     sleeps: list[float] = []
 
-    items = _connector({_UPCOMING_AUCTIONS_URL: _homepage()}, calls, sleeps).fetch({})
+    items = _connector(
+        {_UPCOMING_AUCTIONS_URL: _homepage_with_view_vars()}, calls, sleeps
+    ).fetch({})
 
     assert items == []
     assert calls == [_UPCOMING_AUCTIONS_URL]
     assert sleeps == []
 
 
+@pytest.mark.parametrize(
+    "homepage",
+    [
+        "<html><title>Down for maintenance</title><body>Back soon</body></html>",
+        _homepage(("/about", "About us")),
+        '<script>viewVars = {"auctions": {"result_page": []}};</script>',
+        '<script>viewVars = {"auctions": {"result_page": [], "query_info": {}}};</script>',
+    ],
+    ids=["maintenance", "no-auction-links", "no-query-info", "no-total"],
+)
+def test_a_homepage_without_auction_data_fails_instead_of_reporting_no_auctions(homepage):
+    """An empty result retires every tracked lot and silences its watch reminders, so only an
+    explicit empty result set may produce one."""
+    connector = _connector({_UPCOMING_AUCTIONS_URL: homepage}, [], [])
+
+    with pytest.raises(ValueError, match="All About Auctions"):
+        connector.fetch({})
+    with pytest.raises(ValueError, match="All About Auctions"):
+        connector.fetch_preview({}, limit=5)
+
+
+def test_a_maintenance_page_keeps_every_lot_active_and_its_watch_reminder(tmp_path):
+    pages = {
+        _UPCOMING_AUCTIONS_URL: _homepage_with_view_vars(
+            {
+                "row_id": "1-AUC1",
+                "title": "General",
+                "effective_end_time": "2026-07-23T00:00:00Z",
+                "lot_count": 2,
+            }
+        ),
+        _lot_page_url("1-AUC1", 0): _lot_page(_lot_record("1-LOT1"), _lot_record("1-LOT2")),
+    }
+    closing = datetime(2026, 7, 23, tzinfo=timezone.utc)
+    conn = connect(str(tmp_path / "test.db"))
+    init_schema(conn)
+    channel_id = create_channel(conn, "Auctions", "find bargains", kind="tracker")
+    create_source(conn, channel_id, "all_about_auctions", {})
+
+    def run(now):
+        with patch(
+            "beehive.collector.run_cycle.get_connector",
+            return_value=_connector(pages, [], []),
+        ):
+            asyncio.run(
+                run_channel_cycle(
+                    conn,
+                    get_channel(conn, channel_id),
+                    Mock(),
+                    localizer=localizer_for("en"),
+                    force_fetch=True,
+                    now=now,
+                )
+            )
+
+    with patch(
+        "beehive.collector.run_cycle.rank_monitor_channel",
+        new=_echo_monitor_ranker(scores=[90, 90]),
+    ):
+        run(closing - timedelta(days=1))
+        item_id = conn.execute("SELECT id FROM items WHERE external_id = '1-LOT1'").fetchone()["id"]
+        add_tracker_watch(conn, item_id, closing - timedelta(hours=23))
+        pages[_UPCOMING_AUCTIONS_URL] = "<html><body>Down for maintenance</body></html>"
+        run(closing - timedelta(minutes=55))
+
+    assert conn.execute("SELECT COUNT(*) FROM items WHERE inactive_at IS NULL").fetchone()[0] == 2
+    assert "neither embedded auction data" in conn.execute(
+        "SELECT last_fetch_error FROM sources"
+    ).fetchone()[0]
+    due = claim_due_tracker_reminders(conn, closing - timedelta(minutes=50))
+    assert [item["item_id"] for item in due.items] == [item_id]
+
+
 def test_repeated_fetches_keep_the_crawl_delay_across_cycles():
     calls: list[str] = []
     sleeps: list[float] = []
-    connector = _connector({_UPCOMING_AUCTIONS_URL: _homepage()}, calls, sleeps)
+    connector = _connector(
+        {_UPCOMING_AUCTIONS_URL: _homepage_with_view_vars()}, calls, sleeps
+    )
 
     connector.fetch({})
     connector.fetch({})

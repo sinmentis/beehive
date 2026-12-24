@@ -17,10 +17,11 @@
       <td class="c-nw" data-label="{{ t('web.research.history.work') }}">{{ t('web.workspace.runs.deep_reads', count=run.deep_fetch_count) }}<small>{{ t('web.workspace.runs.plans', count=run.plan_count) }}{% if run.attempt_count > 1 %} · {{ t('web.workspace.runs.attempts', count=run.attempt_count) }}{% endif %}</small></td>
       <td class="c-wide" data-label="{{ t('web.workspace.runs.col_outcome') }}">
         {% if run.error_reason %}<span class="reason">{{ run.error_reason }}</span>{% endif %}
+        {% if run.failed_sources %}<span class="reason">{{ t('web.workspace.runs.failed_sources', sources=run.failed_sources|join(t('web.admin.list_separator'))) }}</span>{% endif %}
         {% if run.snapshot_sequence %}<span class="outcome">{{ t('web.workspace.runs.snapshot', sequence=run.snapshot_sequence, number=run.snapshot_item_count|count(locale)) }}</span>{% endif %}
         {% if run.synthesis_version %}<span class="outcome">{{ t('web.workspace.runs.conclusion', version=run.synthesis_version) }} · {{ run.synthesis_sufficiency_label }}</span>{% endif %}
         {% if run.error_detail %}{{ ui.raw_error(run.error_detail) }}{% endif %}
-        {% if not (run.error_reason or run.snapshot_sequence or run.synthesis_version) %}
+        {% if not (run.error_reason or run.failed_sources or run.snapshot_sequence or run.synthesis_version) %}
         <span class="muted">{{ t('web.workspace.runs.in_progress') if run.status in ('pending', 'processing') else t('web.workspace.runs.no_outcome') }}</span>
         {% endif %}
       </td>

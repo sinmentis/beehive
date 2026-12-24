@@ -282,25 +282,33 @@ def atomic_write_identical_or_fail(path: Path, data: bytes) -> bool:
     return False
 
 
+# Everything the content of one outcome file can raise. ValueError covers bad JSON, bad UTF-8, a
+# lone surrogate that SQLite cannot store and an integer too long to parse; RecursionError is JSON
+# nested too deeply. Each is that file's fault and must not stop the files after it.
+_OUTCOME_FILE_ERRORS = (CivicSpoolError, ValidationError, ValueError, OSError, RecursionError)
+
+
 def _outcome_correlation(
     conn: sqlite3.Connection,
     path: Path,
 ):
+    """What the event log can say about an outcome file before it is judged. It never raises for
+    a file's own content: `_process_outcome_file` reads the file again and reports the fault."""
     try:
         payload = json.loads(_read_file(path).decode("utf-8"))
-    except (CivicSpoolError, OSError, UnicodeDecodeError, json.JSONDecodeError):
+        if not isinstance(payload, dict):
+            return None, None, None
+        idempotency_key = payload.get("idempotency_key")
+        payload_hash = payload.get("payload_hash")
+        if not isinstance(idempotency_key, str):
+            return None, None, payload_hash
+        return (
+            get_batch_by_idempotency_key(conn, idempotency_key),
+            idempotency_key,
+            payload_hash,
+        )
+    except _OUTCOME_FILE_ERRORS:
         return None, None, None
-    if not isinstance(payload, dict):
-        return None, None, None
-    idempotency_key = payload.get("idempotency_key")
-    payload_hash = payload.get("payload_hash")
-    if not isinstance(idempotency_key, str):
-        return None, None, payload_hash
-    return (
-        get_batch_by_idempotency_key(conn, idempotency_key),
-        idempotency_key,
-        payload_hash,
-    )
 
 
 class CivicSpool:
@@ -569,7 +577,7 @@ class CivicSpool:
             try:
                 result = self._process_outcome_file(
                     conn, path, now, now_fn=now_fn)
-            except (CivicSpoolError, ValidationError, ValueError, OSError, json.JSONDecodeError) as exc:
+            except _OUTCOME_FILE_ERRORS as exc:
                 result = CivicOutcomeResult(
                     path=path,
                     disposition=CivicOutcomeDisposition.ERROR,

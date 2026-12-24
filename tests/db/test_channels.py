@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from beehive.connectors.base import RawItem
@@ -15,7 +17,7 @@ from beehive.db.connection import connect, init_schema
 from beehive.db.email_groups import (assign_channel, create_email_group, get_channel_group,
                                       list_member_channels)
 from beehive.db.items import insert_new
-from beehive.db.sources import create_source, list_by_channel
+from beehive.db.sources import create_source, list_by_channel, set_source_paused
 
 
 @pytest.fixture
@@ -380,3 +382,31 @@ def test_duplicate_channel_copies_the_fetch_schedule(conn):
     assert copy["fetch_schedule_mode"] == "calendar"
     assert copy["fetch_schedule_timezone"] == "Asia/Tokyo"
     assert copy["fetch_schedule_time"] == "06:30"
+
+
+def test_duplicate_channel_keeps_source_names_and_pauses(conn):
+    channel_id = create_channel(conn, "News", "news")
+    create_source(conn, channel_id, "reddit_subreddit", {"subreddit": "a"}, "My favourite")
+    paused = create_source(conn, channel_id, "reddit_subreddit", {"subreddit": "b"})
+    set_source_paused(conn, paused, True, now_iso="2026-07-09T00:00:00")
+
+    copies = list_by_channel(conn, duplicate_channel(conn, channel_id))
+
+    assert [(row["name"], row["paused_at"]) for row in copies] == [
+        ("My favourite", None), (None, "2026-07-09T00:00:00")]
+
+
+def test_a_duplicate_that_fails_part_way_leaves_nothing_behind(conn, monkeypatch):
+    channel_id = create_channel(conn, "News", "news")
+    create_source(conn, channel_id, "reddit_subreddit", {"subreddit": "a"})
+    group_id = create_email_group(conn, "Weekly")
+    assign_channel(conn, group_id, channel_id)
+
+    def broken(*_args):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr("beehive.db.channels.assign_channel", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        duplicate_channel(conn, channel_id)
+
+    assert [row["name"] for row in list_channels(conn)] == ["News"]

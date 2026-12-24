@@ -737,3 +737,136 @@ def test_every_fetch_on_one_fetcher_keeps_its_budget(monkeypatch):
     assert isinstance(second, FetchFailure)
     assert second.reason == FetchFailureReason.TIMEOUT
     assert elapsed < 2
+
+
+# ---------------------------------------------------------------------------
+# Failures in the middle of a response or a redirect chain are typed too
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("error,reason", [
+    (httpx.ReadTimeout("timed out"), FetchFailureReason.TIMEOUT),
+    (httpx.RemoteProtocolError("peer closed connection"), FetchFailureReason.CONNECTION_FAILED),
+    (httpx.ReadError("reset"), FetchFailureReason.CONNECTION_FAILED),
+])
+def test_a_body_that_stalls_or_drops_is_a_typed_failure(error, reason):
+    def body():
+        yield b"<p>half a page"
+        raise error
+
+    fetcher = _fetcher(
+        lambda h: ["93.184.216.34"],
+        lambda r: httpx.Response(200, headers={"content-type": "text/html"}, content=body()))
+    result = fetcher.fetch("http://stalls.example/")
+
+    assert isinstance(result, FetchFailure)
+    assert result.reason == reason
+
+
+@pytest.mark.parametrize("location,reason", [
+    ("http://[bad", FetchFailureReason.MALFORMED_URL),
+    ("http://example.com:99999/", FetchFailureReason.INVALID_PORT),
+    ("http://a..example/", FetchFailureReason.MALFORMED_URL),
+    ("http://" + "x" * 64 + ".example/", FetchFailureReason.MALFORMED_URL),
+])
+def test_an_unusable_url_is_a_typed_failure_given_directly_or_in_a_redirect(location, reason):
+    fetcher = _fetcher(
+        lambda h: ["93.184.216.34"],
+        lambda r: httpx.Response(302, headers={"location": location}))
+
+    for url in (location, "http://example.com/start"):
+        result = fetcher.fetch(url)
+        assert isinstance(result, FetchFailure)
+        assert result.reason == reason
+
+
+@pytest.mark.parametrize("encoding,compress", [("gzip", gzip.compress), ("deflate", zlib.compress)])
+def test_a_compressed_body_cut_short_is_not_taken_for_the_whole_page(encoding, compress):
+    whole = compress(b"<p>hello</p>" * 200)
+    fetcher = _fetcher(
+        lambda h: ["93.184.216.34"],
+        lambda r: _html_response(whole[:-6], **{"content-encoding": encoding}))
+    result = fetcher.fetch("http://cut.example/")
+
+    assert isinstance(result, FetchFailure)
+    assert result.reason == FetchFailureReason.CONNECTION_FAILED
+
+
+# ---------------------------------------------------------------------------
+# Character sets
+# ---------------------------------------------------------------------------
+
+def _decoded(body: bytes, content_type: str = "text/html", **kwargs) -> str:
+    fetcher = _fetcher(
+        lambda h: ["93.184.216.34"],
+        lambda r: _html_response(body, **{"content-type": content_type}), **kwargs)
+    result = fetcher.fetch("http://charset.example/")
+    assert isinstance(result, FetchedArticle)
+    return result.html
+
+
+@pytest.mark.parametrize("meta,encoding,text", [
+    ('<meta charset="gbk">', "gbk", "新西兰储备银行今天宣布下调官方现金利率"),
+    ('<meta charset="gb2312">', "gbk", "朱镕基"),  # the second character is not in GB2312
+    ('<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS">', "cp932", "日本語①"),
+    ("<META CONTENT='text/html; charset=windows-1251' HTTP-EQUIV=Content-Type>", "cp1251", "Привет"),
+    ("<meta charset=iso-8859-1>", "cp1252", "“café”"),
+])
+def test_a_charset_named_only_in_the_page_is_used(meta, encoding, text):
+    page = f"<html><head>{meta}</head><body><p>{text}</p></body></html>"
+
+    assert _decoded(page.encode(encoding)) == page
+
+
+@pytest.mark.parametrize("meta", [
+    "", '<meta charset="gbk">', '<meta charset="no-such-charset">', '<meta charset="utf-16">',
+])
+def test_a_valid_utf8_page_stays_utf8_whatever_its_meta_says(meta):
+    page = f"<html><head>{meta}</head><body><p>Ōpōtiki café</p></body></html>"
+
+    assert _decoded(page.encode()) == page
+
+
+@pytest.mark.parametrize("name", ["no-such-charset", "utf-16", "idna", "rot13", "hex"])
+def test_an_unusable_charset_name_falls_back_to_utf8(name):
+    body = f'<meta charset="{name}"><p>caf'.encode() + b"\xff</p>"
+
+    assert _decoded(body) == f'<meta charset="{name}"><p>caf\ufffd</p>'
+
+
+def test_a_declared_charset_that_is_not_for_text_falls_back_to_utf8():
+    assert _decoded("<p>café</p>".encode(), "text/html; charset=idna") == "<p>café</p>"
+
+
+def test_a_byte_order_mark_names_the_charset():
+    assert _decoded("<p>Ōpōtiki</p>".encode("utf-16")) == "<p>Ōpōtiki</p>"
+    assert _decoded("<p>Ōpōtiki</p>".encode("utf-8-sig")) == "<p>Ōpōtiki</p>"
+
+
+def test_a_utf8_page_cut_inside_a_character_by_the_size_cap_is_still_utf8():
+    prefix = '<meta charset="windows-1251">'
+    body = (prefix + "ō" * 100).encode()
+    cap = len(prefix) + 21  # ten whole characters and half of the next
+
+    assert _decoded(body, max_decompressed_bytes=cap) == prefix + "ō" * 10 + "\ufffd"
+
+
+# ---------------------------------------------------------------------------
+# Non-ASCII host names
+# ---------------------------------------------------------------------------
+
+def test_a_non_ascii_host_is_resolved_and_requested_in_its_idna_form():
+    seen = {}
+
+    def resolve(host):
+        seen["resolved"] = host
+        return ["93.184.216.34"]
+
+    def handler(request):
+        seen["host"] = request.headers["host"]
+        seen["sni"] = request.extensions["sni_hostname"]
+        return _html_response()
+
+    result = _fetcher(resolve, handler).fetch("https://münchen.example/feed")
+
+    assert isinstance(result, FetchedArticle)
+    assert set(seen.values()) == {"xn--mnchen-3ya.example"}

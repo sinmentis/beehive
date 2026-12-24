@@ -150,3 +150,31 @@ def test_completion_notification_waits_for_a_configured_recipient(conn):
         "SELECT 1 FROM research_completion_notifications WHERE run_id = ?",
         (run_id,),
     ).fetchone() is None
+
+
+def test_completion_email_is_given_up_after_three_failed_attempts(conn, caplog):
+    _, run_id = _complete_run(conn)
+    notifier = MagicMock()
+    notifier.send.side_effect = RuntimeError("delivery unavailable")
+
+    def send(minute):
+        return send_research_completion_notifications(
+            conn, notifier, ResolvedRecipient("owner@example.com", "database"),
+            localizer_for("en"), now=T0 + timedelta(minutes=minute))
+
+    for minute in (6, 7, 8):
+        with pytest.raises(ExceptionGroup):
+            send(minute)
+    assert send(9) == 0
+    assert notifier.send.call_count == 3
+    assert f"Research run {run_id}: completion email failed 3 times" in caplog.text
+
+
+def test_completion_older_than_two_days_is_not_mailed(conn):
+    _complete_run(conn)
+    notifier = MagicMock()
+
+    assert send_research_completion_notifications(
+        conn, notifier, ResolvedRecipient("owner@example.com", "database"),
+        localizer_for("en"), now=T0 + timedelta(days=3)) == 0
+    notifier.send.assert_not_called()

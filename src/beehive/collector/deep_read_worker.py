@@ -22,6 +22,7 @@ from beehive.db.deep_reads import (
     list_pending_deep_reads,
     recover_expired_deep_reads,
     requeue_deep_read,
+    requeue_failed_deep_read,
 )
 from beehive.db.items import get_item
 from beehive.deep_read.extract import (
@@ -38,6 +39,7 @@ from beehive.deep_read.summarize import (
     generate_deep_read,
 )
 from beehive.localization import load_localizer
+from beehive.text import replace_lone_surrogates
 
 LEASE_SECONDS = 1500
 _MAX_JOBS_PER_RUN = 1
@@ -64,7 +66,13 @@ def _utc_now() -> datetime:
 
 
 def _result_json(result: DeepReadResult) -> str:
-    return json.dumps(asdict(result), ensure_ascii=False, separators=(",", ":"))
+    return replace_lone_surrogates(
+        json.dumps(asdict(result), ensure_ascii=False, separators=(",", ":")))
+
+
+def _error_detail(text: str) -> str:
+    # May quote the model's or the publisher's raw text, so it needs the same care as a result.
+    return replace_lone_surrogates(text)[:_ERROR_DETAIL_CAP]
 
 
 def _source_name(item: dict) -> str:
@@ -133,7 +141,7 @@ def _fail_claim(
         request_version,
         claim_token,
         error_code,
-        detail[:_ERROR_DETAIL_CAP],
+        _error_detail(detail),
         now_factory(),
     )
 
@@ -166,7 +174,7 @@ async def process_claimed_deep_read(
 ) -> DeepReadOutcome:
     """Fetches, extracts and writes the brief for one claimed deep read. A problem with the
     article is recorded on the deep read as a failure; an infrastructure error requeues the
-    claim and re-raises."""
+    claim (up to db.deep_reads.MAX_ATTEMPTS tries) and re-raises."""
     item_id = claimed.item_id
     request_version = claimed.request_version
     claim_token = claimed.claim_token
@@ -272,7 +280,9 @@ async def process_claimed_deep_read(
         requeue_deep_read(conn, item_id, request_version, claim_token)
         raise
     except Exception as exc:
-        requeue_deep_read(conn, item_id, request_version, claim_token)
+        requeue_failed_deep_read(
+            conn, item_id, request_version, claim_token,
+            _error_detail(f"{type(exc).__name__}: {exc}"), now_factory())
         print(
             f"[deep-read] infrastructure failure for item {item_id}: "
             f"{type(exc).__name__}: {exc}"

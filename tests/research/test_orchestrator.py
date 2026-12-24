@@ -12,6 +12,7 @@ from beehive.db.evidence_curation import set_evidence_curation
 from beehive.db.evidence_items import list_evidence_items_for_session, upsert_evidence_item_if_claimed
 from beehive.db.evidence_state import get_evidence_state_revision, list_evidence_state_revisions
 from beehive.db.research_finalization import finalize_snapshot_if_claimed
+from beehive.db.research_notifications import list_pending_completion_notifications
 from beehive.db.research_runs import (claim_research_run, enqueue_research_run,
                                        get_research_run, heartbeat_research_run,
                                        recover_expired_research_runs, request_cancel_research_run,
@@ -28,6 +29,7 @@ from beehive.domain.research import (ClaimProvenance, EvidenceCitation, Evidence
                                       SynthesisSection)
 from beehive.localization import localizer_for
 from beehive.research import synthesis as synth
+from beehive.research.conversation import submit_owner_message
 from beehive.research.limits import MAX_EVIDENCE_TEXT_CHARS_IN_PROMPT
 from beehive.research.orchestrator import (
     RunOutcomeStatus,
@@ -1587,3 +1589,249 @@ async def test_reclaimed_run_with_sealed_snapshot_missing_revision_fails_even_wh
     raw_row = conn.execute(
         "SELECT error_code FROM research_runs WHERE id = ?", (run.id,)).fetchone()
     assert raw_row["error_code"] == "sealed_snapshot_missing_revision"
+
+
+# ============================================================================
+# Time kept back for finalization
+# ============================================================================
+
+_RBNZ_PLAN = [{"connector_type": "rbnz_news", "config": {}, "rationale": "primary"}]
+
+
+class _SlowConnector(_FakeConnector):
+    """One new item per call, `seconds` of the shared clock later."""
+
+    def __init__(self, clock, seconds):
+        super().__init__()
+        self._clock = clock
+        self._seconds = seconds
+
+    def fetch(self, config):
+        self.call_count += 1
+        self._clock["now"] += timedelta(seconds=self._seconds)
+        n = self.call_count
+        return [_raw_item(f"e{n}", f"RBNZ headline {n}", f"https://x/{n}")]
+
+
+def _slow_ai(ai_script, clock, seconds):
+    async def call(prompt, model=None, timeout=None):
+        response = await ai_script(prompt, model=model, timeout=timeout)
+        clock["now"] += timedelta(seconds=seconds)
+        return response
+    return call
+
+
+@pytest.mark.asyncio
+async def test_rounds_stop_early_enough_to_seal_and_synthesize_within_the_deadline(conn):
+    session_id, run = _claimed_run(conn, lease_seconds=3600, deadline_seconds=1200)
+    clock = {"now": T0}
+    ai_script = _AIScript(
+        plan_responses=[_plan_response(_RBNZ_PLAN)] * 9,
+        sufficiency_responses=[_sufficiency_response(state="insufficient", gaps=["More"])] * 9)
+
+    outcome = await _run_orchestration(
+        conn, session_id, run, connectors={"rbnz_news": _SlowConnector(clock, 20)},
+        ai_script=_slow_ai(ai_script, clock, 100), now_fn=lambda: clock["now"], max_rounds=9)
+
+    assert outcome.status == RunOutcomeStatus.LIMITS_REACHED
+    assert 1 < outcome.rounds_completed < 9
+    assert get_research_run(conn, run.id).status == ResearchRunStatus.COMPLETED
+    assert get_latest_snapshot(conn, session_id).status == EvidenceSnapshotStatus.SEALED
+    assert outcome.synthesis_id is not None
+    assert clock["now"] < run.deadline_at
+
+
+@pytest.mark.asyncio
+async def test_first_round_runs_even_with_less_time_than_the_finalization_reserve(conn):
+    session_id, run = _claimed_run(conn, deadline_seconds=120)
+    connector = _FakeConnector(items=[_raw_item("e1", "RBNZ headline", "https://x/1")])
+    ai_script = _AIScript([_plan_response(_RBNZ_PLAN)], [_sufficiency_response()])
+
+    outcome = await _run_orchestration(
+        conn, session_id, run, connectors={"rbnz_news": connector}, ai_script=ai_script)
+
+    assert connector.call_count == 1
+    assert outcome.status == RunOutcomeStatus.SUFFICIENT
+
+
+@pytest.mark.asyncio
+async def test_reclaimed_run_short_of_time_finalizes_what_the_crashed_attempt_collected(conn):
+    session_id, run = _claimed_run(conn, deadline_seconds=1200)
+    source_id = create_research_source(
+        conn, session_id, "rbnz_news", {}, ResearchSourceOrigin.OWNER, T0).id
+    snapshot = create_snapshot(conn, session_id, run.id, T0)
+    item = upsert_evidence_item_if_claimed(
+        conn, run.id, run.claim_token, session_id, source_id, "e1", "RBNZ raises rate",
+        "https://x/1", EvidenceQuality.REPORTING, T0, snippet="collected before the crash")
+    add_snapshot_items(conn, snapshot.id, [item.id], T0)
+    connector = _FakeConnector()
+    ai_script = _AIScript([], [])
+
+    outcome = await _run_orchestration(
+        conn, session_id, run, connectors={"rbnz_news": connector}, ai_script=ai_script,
+        now_fn=lambda: T0 + timedelta(seconds=590 + 400))
+
+    assert connector.call_count == 0
+    assert outcome.status == RunOutcomeStatus.LIMITS_REACHED
+    assert outcome.synthesis_id is not None
+
+
+# ============================================================================
+# An unusable Research Plan
+# ============================================================================
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_plan", [
+    "I cannot help with that.",
+    _plan_response([{"connector_type": "no_such_connector", "config": {}, "rationale": "x"}]),
+])
+async def test_an_unusable_plan_is_asked_for_once_more_with_the_reason(conn, bad_plan):
+    session_id, run = _claimed_run(conn)
+    connector = _FakeConnector(items=[_raw_item("e1", "RBNZ headline", "https://x/1")])
+    ai_script = _AIScript(
+        [bad_plan, _plan_response(_RBNZ_PLAN)], [_sufficiency_response()])
+
+    outcome = await _run_orchestration(
+        conn, session_id, run, connectors={"rbnz_news": connector}, ai_script=ai_script)
+
+    assert outcome.status == RunOutcomeStatus.SUFFICIENT
+    first, second = [call["prompt"] for call in ai_script.plan_calls]
+    assert second.startswith(first) and len(second) > len(first)
+
+
+@pytest.mark.asyncio
+async def test_owner_sources_are_collected_when_no_plan_is_usable(conn):
+    session_id, run = _claimed_run(conn)
+    create_research_source(conn, session_id, "rbnz_news", {}, ResearchSourceOrigin.OWNER, T0)
+    connector = _FakeConnector(items=[_raw_item("e1", "RBNZ headline", "https://x/1")])
+    ai_script = _AIScript(["nonsense", "nonsense"], [_sufficiency_response()])
+
+    outcome = await _run_orchestration(
+        conn, session_id, run, connectors={"rbnz_news": connector}, ai_script=ai_script)
+
+    assert connector.call_count == 1
+    assert outcome.status == RunOutcomeStatus.SUFFICIENT
+    assert outcome.synthesis_id is not None
+
+
+# ============================================================================
+# Background notes are optional
+# ============================================================================
+
+@pytest.mark.asyncio
+async def test_failed_background_notes_call_does_not_discard_the_synthesis(conn):
+    session_id, run = _claimed_run(conn)
+    connector = _FakeConnector(items=[_raw_item("e1", "RBNZ headline", "https://x/1")])
+    ai_script = _AIScript([_plan_response(_RBNZ_PLAN)], [_sufficiency_response()])
+
+    async def notes_time_out(prompt, model=None, timeout=None):
+        if _SYNTHESIS_MARKER in prompt and _SYNTHESIS_CORE_MARKER not in prompt:
+            raise TimeoutError("background notes timed out")
+        return await ai_script(prompt, model=model, timeout=timeout)
+
+    outcome = await _run_orchestration(
+        conn, session_id, run, connectors={"rbnz_news": connector}, ai_script=notes_time_out)
+
+    assert outcome.status == RunOutcomeStatus.SUFFICIENT
+    synthesis, = list_syntheses(conn, session_id)
+    assert synthesis.id == outcome.synthesis_id
+
+
+# ============================================================================
+# Refreshing a session that already has evidence
+# ============================================================================
+
+async def _session_with_answer(conn, items):
+    session_id, run = _claimed_run(conn)
+    create_research_source(conn, session_id, "rbnz_news", {}, ResearchSourceOrigin.OWNER, T0)
+    outcome = await _run_orchestration(
+        conn, session_id, run, connectors={"rbnz_news": _FakeConnector(items=items)},
+        ai_script=_AIScript([_plan_response(_RBNZ_PLAN)], [_sufficiency_response()]))
+    assert outcome.synthesis_id is not None
+    return session_id, outcome
+
+
+def _claimed_refresh(conn, session_id):
+    run = enqueue_research_run(conn, session_id, T0)
+    return claim_research_run(conn, run.id, T0, lease_seconds=600, deadline_seconds=1200).run
+
+
+@pytest.mark.asyncio
+async def test_excluded_evidence_reaches_neither_the_assessment_nor_the_synthesis(conn):
+    kept = _raw_item("e1", "Rate is held", "https://x/1")
+    session_id, _ = await _session_with_answer(
+        conn, [kept, _raw_item("e2", "Hoax headline", "https://x/2")])
+    hoax = next(item for item in list_evidence_items_for_session(conn, session_id)
+                if item.title == "Hoax headline")
+    set_evidence_curation(conn, hoax.id, True, "", T0)
+    ai_script = _AIScript([_plan_response(_RBNZ_PLAN)], [_sufficiency_response()])
+
+    outcome = await _run_orchestration(
+        conn, session_id, _claimed_refresh(conn, session_id),
+        connectors={"rbnz_news": _FakeConnector(items=[kept])}, ai_script=ai_script)
+
+    assert outcome.status == RunOutcomeStatus.SUFFICIENT
+    assert "Rate is held" in ai_script.sufficiency_calls[0]["prompt"]
+    for call in ai_script.sufficiency_calls + ai_script.synthesis_calls:
+        assert "Hoax headline" not in call["prompt"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_in_which_every_source_fails_keeps_the_old_answer_and_fails(conn):
+    session_id, first = await _session_with_answer(
+        conn, [_raw_item("e1", "Rate is held", "https://x/1")])
+    run = _claimed_refresh(conn, session_id)
+
+    outcome = await _run_orchestration(
+        conn, session_id, run,
+        connectors={"rbnz_news": _FakeConnector(raises=RuntimeError("feed down"))},
+        ai_script=_AIScript([_plan_response(_RBNZ_PLAN)] * 3, [_sufficiency_response()] * 3))
+
+    assert outcome.status == RunOutcomeStatus.FAILED_ALL_SOURCES
+    row = conn.execute(
+        "SELECT status, error_code, source_failures_json FROM research_runs WHERE id = ?",
+        (run.id,)).fetchone()
+    assert (row["status"], row["error_code"]) == ("failed", "all_sources_failed")
+    assert json.loads(row["source_failures_json"])[0]["connector_type"] == "rbnz_news"
+    assert [s.id for s in list_syntheses(conn, session_id)] == [first.synthesis_id]
+    assert [r.id for r in list_evidence_state_revisions(conn, session_id)] == [
+        first.evidence_state_revision_id]
+    assert run.id not in [
+        n["run_id"] for n in list_pending_completion_notifications(conn)]
+
+
+@pytest.mark.asyncio
+async def test_refresh_with_one_failed_source_completes_and_stores_the_failure(conn):
+    kept = _raw_item("e1", "Rate is held", "https://x/1")
+    session_id, _ = await _session_with_answer(conn, [kept])
+    run = _claimed_refresh(conn, session_id)
+    ai_script = _AIScript([_plan_response(_RBNZ_PLAN + [
+        {"connector_type": "google_news_query", "config": {"query": "rbnz"}, "rationale": "x"},
+    ])], [_sufficiency_response()])
+
+    outcome = await _run_orchestration(
+        conn, session_id, run, ai_script=ai_script, connectors={
+            "rbnz_news": _FakeConnector(items=[kept]),
+            "google_news_query": _FakeConnector(raises=RuntimeError("feed down"))})
+
+    assert outcome.status == RunOutcomeStatus.SUFFICIENT
+    stored = json.loads(conn.execute(
+        "SELECT source_failures_json FROM research_runs WHERE id = ?", (run.id,)).fetchone()[0])
+    assert [(f["connector_type"], f["round_number"]) for f in stored] == [("google_news_query", 1)]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_refresh_that_added_nothing_leaves_the_conversation_open(conn):
+    session_id, first = await _session_with_answer(
+        conn, [_raw_item("e1", "Rate is held", "https://x/1")])
+    run = _claimed_refresh(conn, session_id)
+    assert request_cancel_research_run(conn, run.id)
+
+    outcome = await _run_orchestration(
+        conn, session_id, run, connectors={}, ai_script=_AIScript([], []))
+
+    assert outcome.status == RunOutcomeStatus.CANCELLED_WITH_EVIDENCE
+    assert outcome.evidence_state_revision_id != first.evidence_state_revision_id
+    request = submit_owner_message(conn, session_id, "And next year?", T0)
+    assert request.pinned_synthesis_id == first.synthesis_id
+    assert request.pinned_evidence_state_revision_id == first.evidence_state_revision_id

@@ -28,7 +28,7 @@ authorization; the authoritative source check always runs again under the seal t
 
 ## Bounded refresh of unsealed work
 
-Prompt v4 still uses AI schema 1. Parsing schema 1, or merely matching a version label, does not
+Prompt v7 still uses AI schema 1. Parsing schema 1, or merely matching a version label, does not
 upgrade cached generation or verification. Stale versions, provider/model identities, snapshots
 or rendered requests start a new `ai_revision` for an unsealed Candidate. The worker requalifies
 its captured evidence, genuinely regenerates all locales, and obtains a new independent verifier
@@ -43,6 +43,11 @@ The fixed limits remain real: 30 reserved AI calls per Run, two attempts per sta
 at most three refresh revisions and three AI carryover deferrals per Candidate. All revisions'
 reservations count toward their Run's budget. Budget exhaustion or interrupted refreshes use
 `DEFERRED_AI`; a later slot resumes qualification, research or the missing active AI stage.
+The same holds for a Run that ends before its seal, whatever ended it: every unfinished Candidate
+that has stored evidence is carried over, and adoption reads from its own records whether it
+resumes at DRAFTED, RESEARCHING or VERIFYING. Each such carryover counts towards the three, so a
+Candidate that is never finished is settled `rejected` with a `_lifetime_exhausted` code. A
+Candidate that was being worked on in two Runs that broke with an error is settled at the second.
 Research allowance is never reset. Exhaustion has an explicit resource-limit reason, not a false
 content verdict. Drift found during final seal is deferred rather than published.
 
@@ -56,6 +61,18 @@ opens its pending successor before hydration reservation. Reservation and apply 
 that expectation with a fresh read of the Candidate's revision. If qualification or any AI
 reservation starts in the successor while HTTP is pending, the old source callback is stale;
 it must not consume another revision or supersede that work.
+
+## One Run's time
+
+A Run has 50 minutes from its first claim, and the Civic unit's `TimeoutStartSec=3600` leaves the
+rest for the container start and the spool write. A Candidate that starts within the last nine
+minutes could run into the deadline, which ends the Run without a seal. The worker therefore
+carries it over instead (`civic.candidate.carried_over`) and seals what is already verified.
+
+A Run whose process dies keeps its slot until its deadline. The five-minute maintenance job and
+the start of the next daily job then fail it, so it never blocks a later slot. An older Run that
+can still resume is finished first and today's slot follows in the same job, inside the same 50
+minutes. If an older Run still holds the Watch at the end, the job exits non-zero.
 
 ## Immutable source captures
 
@@ -254,7 +271,7 @@ Both prompts carry source-bound language guidance. Mechanical regression fences 
 financial/medical mistranslations and future events expressed with past-time wording, using the
 publication dates of the actually cited sources rather than the earliest cluster date. Legitimate
 transport benefits, accounting ledgers and later corroborating reports remain distinct cases.
-Independent verification is explicitly pinned to Claude Opus 5 for non-Claude drafts and GPT-6
+Independent verification is explicitly pinned to Claude Sonnet 5.5 for non-Claude drafts and GPT-6
 Astra for Claude drafts. An unpinned `auto` draft or a conflicting verifier override is refused
 before the worker claims work; model identifiers are not ranked alphabetically.
 
@@ -274,8 +291,9 @@ It pins the Python and uv image digests and installs from `uv.lock` with
 podman build -t localhost/beehive:civic -f deploy/Containerfile.civic .
 ```
 
-Repository Civic Quadlets reference this staging tag. Installed units must instead use the same
-unique release tag for both Civic jobs, retaining the previous release image for rollback.
+Repository Civic Quadlets reference this tag, and `deploy/release.sh` moves it with every release,
+keeping the previous image as `:civic-rollback`. Units that name a unique release tag of their own
+must use the same one for both Civic jobs, retaining the previous release image for rollback.
 Keep the current image and one rollback image after the replacement is healthy; never remove
 database or spool data as image cleanup. See the
 [Civic deployment instructions](../deploy/README.md#civic-spool).

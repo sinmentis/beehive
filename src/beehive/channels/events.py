@@ -44,6 +44,12 @@ def _currency_code(value: object) -> str | None:
     return None
 
 
+def _same_currency(first: object, second: object) -> bool:
+    """Whether two amounts can be compared: only two known, different currencies cannot."""
+    first_code, second_code = _currency_code(first), _currency_code(second)
+    return first_code is None or second_code is None or first_code == second_code
+
+
 def detect_discovered(
     permitted: Collection[EmailEventType],
 ) -> list[DetectedEvent]:
@@ -72,18 +78,13 @@ def detect_snapshot_events(
     if EmailEventType.PRICE_DROP in permitted:
         old_price = _numeric(before_metadata.get("price"))
         new_price = _numeric(after_metadata.get("price"))
-        old_currency = _currency_code(before_metadata.get("currency_code"))
         new_currency = _currency_code(after_metadata.get("currency_code"))
-        same_currency = (
-            old_currency is None
-            or new_currency is None
-            or old_currency == new_currency
-        )
         if (
             old_price is not None
             and new_price is not None
             and new_price < old_price
-            and same_currency
+            and _same_currency(
+                before_metadata.get("currency_code"), after_metadata.get("currency_code"))
         ):
             payload = {"old_price": old_price, "new_price": new_price}
             if new_currency is not None:
@@ -102,3 +103,27 @@ def detect_snapshot_events(
             events.append(DetectedEvent(EmailEventType.BACK_IN_STOCK))
 
     return events
+
+
+def refresh_open_event(
+    event_type: EmailEventType, payload: dict, current_metadata: dict
+) -> dict | None:
+    """An event still waiting for its email, checked against the listing as just fetched: the
+    payload it should carry now, or None when it is no longer true and must not be mailed.
+
+    A price drop is over once the price is back at (or above) the price it dropped from, or is
+    quoted in another currency; until then its new price follows the listing. A return to stock is
+    over once the listing is not available. A price the fetch did not give contradicts nothing."""
+    if event_type is EmailEventType.PRICE_DROP:
+        price = _numeric(current_metadata.get("price"))
+        old_price = _numeric(payload.get("old_price"))
+        if price is None or old_price is None:
+            return payload
+        if price >= old_price or not _same_currency(
+            payload.get("currency_code"), current_metadata.get("currency_code")
+        ):
+            return None
+        return {**payload, "new_price": price}
+    if event_type is EmailEventType.BACK_IN_STOCK and current_metadata.get("available") is not True:
+        return None
+    return payload

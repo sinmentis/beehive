@@ -335,7 +335,8 @@ def test_snapshot_reconciles_absent_items_to_inactive(conn):
     event = conn.execute(
         "SELECT suppressed_at FROM item_events WHERE item_id = ?", (item_b,)
     ).fetchone()
-    assert event["suppressed_at"] == "2026-07-02T00:00:00"
+    # Delivery leaves out inactive listings, so the event may wait for the listing to return.
+    assert event["suppressed_at"] is None
 
 
 def test_snapshot_empty_fetch_retires_every_active_item(conn):
@@ -494,15 +495,10 @@ def test_a_mass_retirement_is_held_until_a_second_snapshot_confirms_it(conn, cap
     assert _active_count(conn, source_id) == 30
     assert _hold(conn, source_id) == ("2026-07-02T00:00:00", 25)
     assert "would retire 25 of 30 active listings" in capsys.readouterr().out
-    # The listings that went missing keep their pending events while the snapshot is held.
-    missing = _item_id(conn, source_id, "29")
-    assert _events(conn, missing)[0]["suppressed_at"] is None
-
     collection.ingest_fetch(conn, source_id, _catalogue(5), now_iso="2026-07-03T00:00:00")
 
     assert _active_count(conn, source_id) == 5
     assert _hold(conn, source_id) == (None, None)
-    assert _events(conn, missing)[0]["suppressed_at"] == "2026-07-03T00:00:00"
 
 
 def test_an_ordinary_snapshot_after_a_glitch_clears_the_hold_and_retires_nothing(conn):
@@ -541,3 +537,25 @@ def test_a_tracker_retires_ended_lots_immediately(conn):
 
     assert _active_count(conn, source_id) == 5
     assert _hold(conn, source_id) == (None, None)
+
+
+# ---------------------------------------------------------------------------
+# Text that cannot be stored
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", ["editorial", "monitor"])
+def test_half_an_emoji_in_one_title_does_not_cost_the_whole_fetch(conn, kind):
+    channel = _channel(conn, kind)
+    source_id = _source(conn, channel["id"])
+    broken = _product("b", title="Cut off \ud83d", vendor="Half \ude00", tags=["\ud83d"])
+    collection = ChannelCollection.for_channel(channel)
+    fetch = [_product("a", title="Whole \U0001f600"), broken, _product("c")]
+
+    assert collection.ingest_fetch(conn, source_id, fetch, now_iso="2026-07-01T00:00:00") == 3
+    assert collection.ingest_fetch(conn, source_id, fetch, now_iso="2026-07-02T00:00:00") == 0
+
+    rows = conn.execute("SELECT title, raw_metadata FROM items ORDER BY id").fetchall()
+    assert [row["title"] for row in rows] == ["Whole \U0001f600", "Cut off \ufffd", "Alpha"]
+    assert json.loads(rows[1]["raw_metadata"])["vendor"] == "Half \ufffd"
+    assert json.loads(rows[1]["raw_metadata"])["tags"] == ["\ufffd"]

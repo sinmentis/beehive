@@ -14,6 +14,7 @@
 {% if created %}{{ ui.flash(t('web.admin.email_group.created')) }}{% endif %}
 {% if saved %}{{ ui.flash(t('web.admin.email_group.saved')) }}{% endif %}
 {% if test_sent %}{{ ui.flash(t('web.admin.email_group.test_sent')) }}{% endif %}
+{% if test_error %}{{ ui.flash(test_error, 'danger') }}{% endif %}
 <form method="post" action="/admin/email-groups/{{ group.id }}/edit" data-preserve-draft data-dirty-track{% if unsaved_submission %} data-dirty-force{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% include "_admin_group_fields.html" %}
