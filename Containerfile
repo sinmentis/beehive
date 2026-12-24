@@ -4,9 +4,11 @@
 # ENTRYPOINT is bare `python`; each unit supplies the `-m scripts...` module invocation.
 # Dependencies come from uv.lock, so production runs the versions CI tested and an old tag builds
 # the same again. The base images are pinned for the same reason; deploy/Containerfile.civic uses
-# the same two digests.
-FROM ghcr.io/astral-sh/uv:0.13.5@sha256:d3a8362fee5c061dd78452b5915598fc8fbd15050db3a3d919fba5f2e38c629a AS uv
-FROM docker.io/library/python:3.12-slim@sha256:6c6ae3622772575c3ac02ecb2b02a06d05f19e1713a0cbff476ef37bca79e90f
+# the same two digests. Pin the digest of the multi-platform index (what
+# `docker buildx imagetools inspect <image>` prints first), never of one platform's manifest: that
+# builds on one CPU architecture only.
+FROM ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff AS uv
+FROM docker.io/library/python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 # Take CA trust store fixes, which the pinned base image may predate.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade ca-certificates \
