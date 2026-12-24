@@ -27,6 +27,7 @@
             {% for finding in findings %}<li>{{ finding.text }}{% for c in finding.citations %}{{ rx.cite(c) }}{% endfor %}</li>{% endfor %}
           </{{ 'ol' if ordered else 'ul' }}>
           {% endfor %}
+          {% if failed_sources %}{% call ui.note('caution') %}<div class="note-body">{{ t('web.workspace.session.failed_sources', sources=failed_sources|join(t('web.admin.list_separator'))) }}</div>{% endcall %}{% endif %}
           {% if synthesis.model_knowledge %}
           <div class="note note-info model-knowledge"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.info') }}</span><div class="note-body">
             <b>{{ t('web.research.synthesis.section_model_knowledge') }}</b> {{ t('web.research.synthesis.model_knowledge_hint') }}

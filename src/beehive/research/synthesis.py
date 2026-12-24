@@ -54,7 +54,7 @@ calls and writes nothing:
 
 `pin_evidence_for_synthesis` itself returns EVERY active alias for the pinned revision,
 unbounded -- a Research Session can accumulate far more active Evidence Items than any one
-prompt should ever carry. `_pin_prompt_aliases` is what then bounds that to AT MOST
+prompt should ever carry. `pin_prompt_aliases` is what then bounds that to AT MOST
 MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT aliases, and the single tuple it returns is threaded
 through UNCHANGED to both `_render_evidence` (what the CORE call is actually shown) and
 `_resolve_core_claims`'s `alias_map` (what a citation is validated against) -- `generate_synthesis`
@@ -135,6 +135,7 @@ HTML-escape sufficiency.py and planner.py already use, and both calls run throug
 `beehive.ai.llm_client.run_data_only_prompt` (available_tools=[]), never `run_prompt`."""
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -147,6 +148,7 @@ from beehive.db.evidence_items import get_evidence_items
 from beehive.db.evidence_state import (get_evidence_state_revision,
                                         get_latest_evidence_state_revision,
                                         set_curation_and_create_evidence_state_revision)
+from beehive.db.research_runs import get_research_run
 from beehive.db.research_syntheses import (SynthesisPersistFailureReason,
                                             create_synthesis_if_claimed)
 from beehive.domain.research import (ClaimProvenance, EvidenceCitation, EvidenceItem,
@@ -169,6 +171,8 @@ from beehive.research.structured_response import (StructuredResponseError, bound
                                                    extract_fenced_json_object, require_dict,
                                                    require_exact_keys, require_list,
                                                    require_string)
+
+_LOGGER = logging.getLogger(__name__)
 
 # ============================================================================
 # Section identifiers (CONTEXT.md order): plain string mirrors of SynthesisSection's values,
@@ -418,7 +422,9 @@ def pin_evidence_for_synthesis(
     return revision, aliases
 
 
-def _pin_prompt_aliases(aliases: Sequence[EvidenceAlias]) -> tuple[EvidenceAlias, ...]:
+def pin_prompt_aliases(
+        aliases: Sequence[EvidenceAlias], *, limit: int = MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT,
+        preferred_item_ids: frozenset[int] = frozenset()) -> tuple[EvidenceAlias, ...]:
     """The single, explicit, bounded alias set a Research Synthesis call actually uses: AT MOST
     MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT aliases, selected from `aliases` (already in
     citation_number order from `pin_evidence_for_synthesis`) and then RE-SORTED back to
@@ -451,9 +457,13 @@ def _pin_prompt_aliases(aliases: Sequence[EvidenceAlias]) -> tuple[EvidenceAlias
     prompt's scarce item budget wastes a slot on redundant content that could otherwise carry
     genuinely distinct evidence. Every alias still keeps its own stable citation_number and
     remains independently excludable via evidence_curation.py -- this only narrows what one
-    particular prompt actually shows, the same way the full_text-priority selection above does."""
-    def rank_key(alias: EvidenceAlias) -> tuple[bool, int]:
-        return (alias.item.full_text is None or alias.item.full_text == "",
+    particular prompt actually shows, the same way the full_text-priority selection above does.
+
+    `preferred_item_ids` come before everything else. conversation.py passes the items its pinned
+    Research Synthesis cites: a question about the synthesis cannot be answered without them."""
+    def rank_key(alias: EvidenceAlias) -> tuple[bool, bool, int]:
+        return (alias.item.id not in preferred_item_ids,
+                alias.item.full_text is None or alias.item.full_text == "",
                 alias.item.citation_number)
 
     best_per_url: dict[str, EvidenceAlias] = {}
@@ -463,7 +473,7 @@ def _pin_prompt_aliases(aliases: Sequence[EvidenceAlias]) -> tuple[EvidenceAlias
             best_per_url[alias.item.url] = alias
 
     ranked = sorted(best_per_url.values(), key=rank_key)
-    bounded = ranked[:MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT]
+    bounded = ranked[:limit]
     return tuple(sorted(bounded, key=lambda a: a.item.citation_number))
 
 
@@ -491,7 +501,7 @@ _TOOL_FREE_NOTICE = (
 
 def _render_evidence(aliases: Sequence[EvidenceAlias]) -> str:
     """Renders exactly the aliases it is given -- callers (in practice, `generate_synthesis`)
-    are responsible for passing the one bounded/pinned alias set built by `_pin_prompt_aliases`,
+    are responsible for passing the one bounded/pinned alias set built by `pin_prompt_aliases`,
     so what is rendered here and what `_resolve_core_claims` later validates citations against
     are always the same tuple, never independently bounded copies of it."""
     lines = []
@@ -702,7 +712,7 @@ def _resolve_core_claims(
     Evidence Item outside the pinned Evidence State Revision (excluded/foreign-session/
     stale-revision were already ruled out for every alias IN the map by
     `pin_evidence_for_synthesis` before this call ever ran), or fell outside the bounded prompt
-    `_pin_prompt_aliases` built (a real alias the model was simply never shown). `alias_map` must
+    `pin_prompt_aliases` built (a real alias the model was simply never shown). `alias_map` must
     always be built from that same bounded tuple, never the full unbounded one, so this one
     check catches both cases identically."""
     claims: list[SynthesisClaim] = []
@@ -749,22 +759,27 @@ def parse_model_knowledge_response(raw_text: str) -> tuple[str, ...]:
 # looping.
 _MAX_CORE_CALL_ATTEMPTS = 2
 
+# Kept free before the run's deadline for persisting the result, and the least time worth giving
+# a call that the synthesis can do without.
+_PERSIST_MARGIN_SECONDS = 10.0
+_MIN_OPTIONAL_CALL_SECONDS = 5.0
 
-def _core_correction_prompt(core_prompt: str, exc: StructuredResponseError) -> str:
-    """Built only for the one allowed retry after the CORE call's first response failed
-    `parse_core_synthesis_response`. Echoes back `exc`'s own message (never the model's raw
-    invalid output, which could itself carry more malformed structure) so the model can see
-    exactly which rule it broke, then restates that the same strict OUTPUT rules still apply --
-    the retry is parsed by that exact same function, not a looser one."""
+
+def correction_prompt(prompt: str, exc: Exception) -> str:
+    """Built only for the one allowed retry after a structured response (the CORE call's here,
+    the Research Plan's in orchestrator.py) failed its parser. Echoes back `exc`'s own message
+    (never the model's raw invalid output, which could itself carry more malformed structure) so
+    the model can see exactly which rule it broke, then restates that the same strict OUTPUT
+    rules still apply -- the retry is parsed by that exact same function, not a looser one."""
     return (
-        f"{core_prompt}\n\n=== CORRECTION REQUIRED ===\n"
+        f"{prompt}\n\n=== CORRECTION REQUIRED ===\n"
         f"Your previous response was rejected for this reason: {exc}\n"
         "Return a corrected response that strictly follows the OUTPUT rules above -- one fenced "
         "json block, nothing before or after it, nothing else changed.")
 
 
 async def _call_core(
-        core_prompt: str, *, model: str, timeout: float,
+        core_prompt: str, *, model: str, timeout: float, retry_timeout: Callable[[], float],
         client: object | None) -> dict[str, list[tuple[str, tuple[str, ...]]]]:
     """Calls the CORE prompt and parses its response, retrying at most once (see
     `_MAX_CORE_CALL_ATTEMPTS`) when `parse_core_synthesis_response` raises
@@ -774,13 +789,15 @@ async def _call_core(
     differently regardless."""
     prompt = core_prompt
     for attempt in range(1, _MAX_CORE_CALL_ATTEMPTS + 1):
+        if attempt > 1:
+            timeout = retry_timeout()
         core_raw = await _call_data_only(prompt, model=model, timeout=timeout, client=client)
         try:
             return parse_core_synthesis_response(core_raw)
         except StructuredResponseError as exc:
             if attempt == _MAX_CORE_CALL_ATTEMPTS:
                 raise
-            prompt = _core_correction_prompt(core_prompt, exc)
+            prompt = correction_prompt(core_prompt, exc)
     raise AssertionError("unreachable: loop always returns or raises")
 
 
@@ -796,6 +813,23 @@ async def _call_data_only(
     if client is not None:
         return await run_data_only_prompt(prompt, model=model, timeout=timeout, client=client)
     return await run_data_only_prompt(prompt, model=model, timeout=timeout)
+
+
+async def _call_model_knowledge(
+        question: str, localizer: Localizer, *, model: str, timeout: float,
+        client: object | None) -> tuple[str, ...]:
+    """The supplementary background notes, or none: the evidence-backed synthesis is complete
+    without them, so neither a failed call nor a deadline that is close may cost the Owner it."""
+    if timeout < _MIN_OPTIONAL_CALL_SECONDS:
+        return ()
+    try:
+        raw = await _call_data_only(
+            build_model_knowledge_prompt(question, localizer.language), model=model,
+            timeout=timeout, client=client)
+        return parse_model_knowledge_response(raw)
+    except Exception:
+        _LOGGER.warning("Research background notes failed; keeping the synthesis", exc_info=True)
+        return ()
 
 
 async def generate_synthesis(
@@ -846,19 +880,28 @@ async def generate_synthesis(
     if not question or not question.strip():
         raise ValueError("question must be non-empty")
 
+    run = get_research_run(conn, run_id) if now_fn is not None else None
+
+    def time_left() -> float:
+        """`timeout`, cut to what the run's deadline leaves after a margin for persisting."""
+        if run is None or run.deadline_at is None:
+            return timeout
+        left = (run.deadline_at - now_fn()).total_seconds() - _PERSIST_MARGIN_SECONDS
+        return min(timeout, left)
+
     revision, all_aliases = pin_evidence_for_synthesis(conn, session_id, evidence_state_revision_id)
-    pinned_aliases = _pin_prompt_aliases(all_aliases)
+    pinned_aliases = pin_prompt_aliases(all_aliases)
     alias_map = {entry.alias: entry for entry in pinned_aliases}
 
     core_prompt = build_core_synthesis_prompt(
         question, pinned_aliases, prior_gaps, prior_contradictions, localizer.language)
-    core_sections = await _call_core(core_prompt, model=model, timeout=timeout, client=client)
+    core_sections = await _call_core(
+        core_prompt, model=model, timeout=timeout,
+        retry_timeout=lambda: max(time_left(), _MIN_OPTIONAL_CALL_SECONDS), client=client)
     core_claims = _resolve_core_claims(core_sections, alias_map)
 
-    knowledge_prompt = build_model_knowledge_prompt(question, localizer.language)
-    knowledge_raw = await _call_data_only(
-        knowledge_prompt, model=model, timeout=timeout, client=client)
-    knowledge_notes = parse_model_knowledge_response(knowledge_raw)
+    knowledge_notes = await _call_model_knowledge(
+        question, localizer, model=model, timeout=time_left(), client=client)
     knowledge_claims = tuple(
         SynthesisClaim(
             text=note, section=SynthesisSection.MODEL_KNOWLEDGE,

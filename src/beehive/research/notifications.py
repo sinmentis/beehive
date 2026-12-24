@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from beehive.db.research_notifications import (
+    MAX_COMPLETION_EMAIL_ATTEMPTS,
     list_pending_completion_notifications,
     mark_completion_notification_attempted,
     mark_completion_notification_sent,
@@ -11,6 +13,10 @@ from beehive.db.research_notifications import (
 from beehive.email_routing import ResolvedRecipient
 from beehive.localization import Localizer
 from beehive.notify import Notifier
+
+_LOGGER = logging.getLogger(__name__)
+# As for Civic notices: news about a run that ended days ago is a backlog, not news.
+STALE_AFTER = timedelta(hours=48)
 
 
 class ResearchCompletionDeliveryError(RuntimeError):
@@ -30,11 +36,13 @@ def send_research_completion_notifications(
 ) -> int:
     if recipient.address is None:
         return 0
-    sent_at = (now or datetime.now(timezone.utc)).isoformat()
+    now = now or datetime.now(timezone.utc)
+    sent_at = now.isoformat()
     sent_count = 0
     failures: list[Exception] = []
-    for pending in list_pending_completion_notifications(conn):
-        mark_completion_notification_attempted(conn, pending["run_id"], sent_at)
+    for pending in list_pending_completion_notifications(
+            conn, completed_after=(now - STALE_AFTER).isoformat()):
+        attempt = mark_completion_notification_attempted(conn, pending["run_id"], sent_at)
         subject = localizer.text(
             "background.research_complete_subject",
             question=pending["question"],
@@ -47,6 +55,10 @@ def send_research_completion_notifications(
         try:
             notifier.send(subject, body, to_addr=recipient.address)
         except Exception as exc:
+            if attempt >= MAX_COMPLETION_EMAIL_ATTEMPTS:
+                _LOGGER.error(
+                    "Research run %s: completion email failed %s times, giving up",
+                    pending["run_id"], attempt)
             failures.append(ResearchCompletionDeliveryError(pending["run_id"], exc))
             continue
         mark_completion_notification_sent(conn, pending["run_id"], sent_at)

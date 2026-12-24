@@ -120,7 +120,7 @@ body.adm{min-height:100vh;margin:0}
 .param{align-items:start;padding-top:14px;padding-bottom:14px;border-bottom:1px solid var(--rule)}
 .param-label{padding-top:7px;font-size:.875rem;font-weight:600;overflow-wrap:anywhere}
 .param-label small{display:block;margin-top:2px;color:var(--ink-3);font-size:.78rem;font-weight:400}
-.param-ctl{display:grid;gap:10px;min-width:0}
+.param-ctl{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
 .param-static{padding-top:7px;overflow-wrap:anywhere}
 .param-static small{display:block;margin-top:2px;color:var(--ink-2);font-size:.8125rem}
 .param-note{padding-top:7px;color:var(--ink-2);font-size:.8125rem;line-height:1.6;overflow-wrap:anywhere}
@@ -152,6 +152,9 @@ select.inp{appearance:none;padding-right:32px;background:var(--field) url("data:
 .days label:has(input:checked){border-color:var(--ink-2);background:var(--band)}
 .savebar{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px 10px;
  border-top:1px solid var(--rule-2);background:var(--sheet)}
+/* Scrolling to a control, as Tab does, stops short of the sticky bars that would cover it. */
+html:has(.savebar){scroll-padding-bottom:6rem}
+html:has(:is(.workspace-tabs,.channel-bulk-tools)){scroll-padding-top:5rem}
 .savebar .dirty,.composer .dirty{color:var(--link);font-size:.8125rem;font-weight:600}
 .tag-mod{display:none;margin-left:6px;padding:0 5px;border:1px solid var(--link);border-radius:2px;color:var(--link);
  font-size:.7rem;font-weight:700;line-height:15px;vertical-align:1px}
@@ -188,7 +191,7 @@ select.inp{appearance:none;padding-right:32px;background:var(--field) url("data:
 .tbl .c-name{min-width:12em;font-weight:600;overflow-wrap:anywhere;text-wrap:balance}
 .tbl .c-name a:hover{color:var(--link-2);text-decoration:underline;text-underline-offset:3px}
 .tbl .c-wide{min-width:16em;overflow-wrap:anywhere}
-.tbl .c-wrap{overflow-wrap:anywhere}
+.tbl .c-wrap{min-width:12em;overflow-wrap:anywhere}
 .tbl .c-nw small,.tbl .c-nw .err-line{white-space:normal}
 .tbl small{display:block;margin-top:2px;color:var(--ink-2);font-size:.78rem;font-weight:400}
 .tbl .muted,.muted{color:var(--ink-3)}
@@ -391,13 +394,14 @@ details[open] .when-closed,details:not([open]) .when-open{display:none}
 
 /* Notebook: the reading column with a sticky side column beside it. */
 .nb{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:0 36px;align-items:start}
-.nb-side{position:sticky;top:16px;display:grid;gap:18px}
+.nb-side{position:sticky;top:16px;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
 .side-box{padding-top:10px;border-top:1.5px solid var(--rule-ink)}
 .adm .side-box h2{display:block;margin:0 0 8px;color:var(--ink-2);font:600 .78rem/1.3 var(--sans);font-stretch:85%}
 .side-title{margin:0 0 4px;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
 .side-title a{text-decoration:underline;text-decoration-color:var(--rule-2);text-underline-offset:3px}
 .side-title a:hover{color:var(--link-2);text-decoration-color:currentColor}
 .side-meta{margin:0 0 8px;color:var(--ink-3);font-size:.78rem;overflow-wrap:anywhere}
+.side-meta .nw{white-space:normal}
 .side-snip{margin:0 0 10px;color:var(--ink-2);font-size:.8125rem;line-height:1.65;overflow-wrap:anywhere}
 .side-box form{margin:0}
 .side-act{font-size:.8125rem}
@@ -526,7 +530,7 @@ small.chg{display:block;margin-top:4px;color:var(--link);font-size:.78rem;font-w
 .channel-details-body{display:flex;flex-wrap:wrap;gap:12px 24px;padding-top:8px}
 .channel-facts{flex:1 1 14rem;min-width:0}
 .criteria-content{flex:2 1 24rem;max-width:72ch;min-width:0}
-.criteria-content h3{margin:0 0 4px;font-size:.8125rem;font-weight:600;color:var(--ink-2)}
+.criteria-content h2{display:block;margin:0 0 4px;font-size:.8125rem;font-weight:600;color:var(--ink-2)}
 .criteria-content .note-act{justify-content:flex-start;padding:8px 0 0}
 .catalog-details{margin-top:12px;border-top:1px solid var(--rule)}
 .adm-head+.filters,.chan-criteria+.filters{margin-top:18px}
@@ -597,6 +601,7 @@ small.chg{display:block;margin-top:4px;color:var(--link);font-size:.78rem;font-w
 /* A two-state toggle: a word with a square that fills when it is on. The Owner's relevance and
    watch controls use it; the pressed state is read from aria-pressed, never from colour alone. */
 .vote,.watch{display:inline-flex;gap:6px;margin:0;vertical-align:middle}
+.vote-set{display:contents}
 .watch-has-error{flex-direction:column;align-items:flex-end;min-width:0;max-width:100%}
 .watch-failure{display:inline-flex;align-items:center;min-height:32px;max-width:100%}
 .watch-failure .st{white-space:normal}
@@ -991,7 +996,7 @@ small.chg{display:block;margin-top:4px;color:var(--link);font-size:.78rem;font-w
 .workspace-tabs a:hover{color:var(--ink);background:var(--hover)}
 .workspace-tabs a[aria-current]{color:var(--ink);background:var(--band);border-color:var(--ctl)}
 .workspace-section{padding-top:12px;min-width:0}
-.workspace-section h2{margin-top:24px;scroll-margin-top:6rem}
+.workspace-section h2{margin-top:24px}
 .workspace-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:24px 0 12px}
 .workspace-heading h2,.workspace-heading h3{margin:0}
 .workspace-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin:24px 0;padding:22px 0;
@@ -1024,7 +1029,7 @@ small.chg{display:block;margin-top:4px;color:var(--link);font-size:.78rem;font-w
 .source-preview-list{margin:12px 0}
 .source-preview-list li{padding:12px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
 .source-preview-list a{color:var(--link);text-decoration:underline;text-underline-offset:3px}
-.delivery-summary{max-width:60rem;margin:24px 0;padding:20px 0;border-bottom:1px solid var(--rule)}
+.delivery-summary{max-width:60rem;overflow-wrap:anywhere;margin:24px 0;padding:20px 0;border-bottom:1px solid var(--rule)}
 .delivery-summary h3{margin-bottom:10px}
 .delivery-summary .row{margin-top:14px}
 .delivery-choices{display:grid;gap:18px;margin-top:22px}
@@ -1032,7 +1037,7 @@ small.chg{display:block;margin-top:4px;color:var(--link);font-size:.78rem;font-w
 .delivery-choices>[data-delivery-panel]>label{display:block;margin-bottom:8px}
 .schedule-preview{max-width:72ch;margin-top:12px;color:var(--ink);font-size:.875rem;font-weight:600}
 .rule-operation{margin:28px 0;padding:20px 0;border-top:1px solid var(--rule-2)}
-#ranking-result{scroll-margin-top:6rem}
+#ranking-result{scroll-margin-top:16px}
 .rule-operation>.workspace-heading{margin-top:0}
 .rule-operation>form{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:14px}
 .rule-comparison{padding:24px 0;border-bottom:1px solid var(--rule)}
@@ -1072,6 +1077,8 @@ small.chg{display:block;margin-top:4px;color:var(--link);font-size:.78rem;font-w
  .page-admin .tbl-stack .nw,.page-admin .tbl-stack .c-nw{white-space:normal}
 }
 @media(max-width:700px){
+ html:has(.savebar){scroll-padding-bottom:10rem}
+ html:has(:is(.workspace-tabs,.channel-bulk-tools)){scroll-padding-top:7.5rem}
  .workspace-tabs{gap:4px}
  .workspace-tabs a{flex:1 0 auto;min-height:44px;padding-inline:10px}
  .workspace-facts,.comparison-columns{grid-template-columns:1fr;gap:18px}

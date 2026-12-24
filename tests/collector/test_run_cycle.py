@@ -1419,10 +1419,202 @@ async def test_persistently_failing_chunk_is_attempted_twice_then_alerts_once(
     ):
         await run_channel_cycle(conn, channel, notifier, localizer=_EN_LOCALIZER)
 
-    assert mock_rank.await_count == 2  # 1 initial attempt + 1 retry, then give up
+    # 1 initial attempt + 1 retry, then the control call that shows it is an outage
+    assert mock_rank.await_count == 3
     mock_send.assert_called_once()
     items = list_by_channel(conn, channel["id"])
     assert items[0]["ai_score"] is None
+
+
+def _items(count):
+    return [
+        RawItem(external_id=f"t{i}", title=f"Item {i}", url=f"https://x/{i}")
+        for i in range(count)
+    ]
+
+
+def _poisoned_ranker(*poisoned_titles):
+    """A fake rank_channel that fails for every call holding one of these titles."""
+
+    async def rank(profile, votes, candidates, language, model):
+        for candidate in candidates:
+            if candidate.title in poisoned_titles:
+                raise RuntimeError("content filter")
+        return [
+            RankedItem(item_key=c.item_key, score=50, summary="s", rationale="r")
+            for c in candidates
+        ]
+
+    return AsyncMock(side_effect=rank)
+
+
+def _failures(conn):
+    return dict(conn.execute(
+        "SELECT external_id, ranking_failures FROM items WHERE ranking_failures > 0"
+    ).fetchall())
+
+
+def _unscored(conn):
+    return {
+        row[0] for row in conn.execute("SELECT external_id FROM items WHERE ai_score IS NULL")
+    }
+
+
+@pytest.mark.asyncio
+async def test_unrankable_items_do_not_block_the_rest_of_the_backlog(conn, channel):
+    register(_StubConnector(items=_items(35)))
+    create_source(conn, channel["id"], "stub_test_source", {})
+    notifier = LogNotifier()
+    ranker = _poisoned_ranker("Item 0", "Item 1", "Item 11")
+
+    with (
+        patch("beehive.collector.run_cycle.rank_channel", new=ranker),
+        patch.object(notifier, "send") as mock_send,
+    ):
+        await run_channel_cycle(conn, channel, notifier, localizer=_EN_LOCALIZER)
+
+    assert _unscored(conn) == {"t0", "t1", "t11"}
+    assert _failures(conn) == {"t0": 1, "t1": 1, "t11": 1}
+    mock_send.assert_called_once()
+    assert "content filter" in mock_send.call_args.args[1]
+    assert "3 items could not be ranked" in mock_send.call_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_an_unrankable_item_is_retried_alone_and_given_up_after_five_failures(conn, channel):
+    connector = _StubConnector(items=_items(3))
+    register(connector)
+    create_source(conn, channel["id"], "stub_test_source", {})
+    ranker = _poisoned_ranker("Item 1")
+    notifier = LogNotifier()
+
+    with (
+        patch("beehive.collector.run_cycle.rank_channel", new=ranker),
+        patch.object(notifier, "send") as mock_send,
+    ):
+        for expected in range(1, 6):
+            await run_channel_cycle(
+                conn, channel, notifier, localizer=_EN_LOCALIZER, force_fetch=True)
+            assert _failures(conn) == {"t1": expected}
+            ranker.reset_mock()
+            if expected == 2:
+                # A fresh item is never put in the same call as a known failure.
+                connector._items = _items(4)
+        await run_channel_cycle(
+            conn, channel, notifier, localizer=_EN_LOCALIZER, force_fetch=True)
+
+    ranker.assert_not_called()
+    assert _unscored(conn) == {"t1"}
+    mock_send.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_an_outage_is_cheap_blames_no_item_and_alerts_once(conn, channel):
+    register(_StubConnector(items=_items(35)))
+    create_source(conn, channel["id"], "stub_test_source", {})
+    notifier = LogNotifier()
+    mock_rank = AsyncMock(side_effect=RuntimeError("503"))
+
+    with (
+        patch("beehive.collector.run_cycle.rank_channel", new=mock_rank),
+        patch.object(notifier, "send") as mock_send,
+    ):
+        await run_channel_cycle(conn, channel, notifier, localizer=_EN_LOCALIZER)
+
+    assert mock_rank.await_count == 3
+    mock_send.assert_called_once()
+    assert _failures(conn) == {}
+
+
+@pytest.mark.asyncio
+async def test_an_outage_that_starts_mid_cycle_blames_no_item(conn, channel):
+    register(_StubConnector(items=_items(25)))
+    create_source(conn, channel["id"], "stub_test_source", {})
+    calls = 0
+
+    async def rank(profile, votes, candidates, language, model):
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise RuntimeError("503")
+        return [
+            RankedItem(item_key=c.item_key, score=50, summary="s", rationale="r")
+            for c in candidates
+        ]
+
+    with patch("beehive.collector.run_cycle.rank_channel", new=rank):
+        await run_channel_cycle(conn, channel, LogNotifier(), localizer=_EN_LOCALIZER)
+
+    assert calls == 4
+    assert len(_unscored(conn)) == 15
+    assert _failures(conn) == {}
+
+
+@pytest.mark.asyncio
+async def test_an_item_alert_does_not_delay_the_outage_alert(conn, channel):
+    connector = _StubConnector(items=_items(2))
+    register(connector)
+    create_source(conn, channel["id"], "stub_test_source", {})
+    notifier = LogNotifier()
+
+    with patch.object(notifier, "send") as mock_send:
+        with patch("beehive.collector.run_cycle.rank_channel", new=_poisoned_ranker("Item 1")):
+            await run_channel_cycle(conn, channel, notifier, localizer=_EN_LOCALIZER)
+        with patch(
+            "beehive.collector.run_cycle.rank_channel",
+            new=AsyncMock(side_effect=RuntimeError("503")),
+        ):
+            await run_channel_cycle(conn, channel, notifier, localizer=_EN_LOCALIZER)
+
+    assert [
+        "content filter" in call.args[1] for call in mock_send.call_args_list
+    ] == [True, False]
+
+
+@pytest.mark.asyncio
+async def test_ranking_stops_at_its_time_budget_and_the_next_cycle_continues(
+    conn, channel, monkeypatch
+):
+    register(_StubConnector(items=_items(35)))
+    create_source(conn, channel["id"], "stub_test_source", {})
+    clock = {"now": 0.0}
+    monkeypatch.setattr(
+        "beehive.collector.run_cycle.time.monotonic", lambda: clock["now"])
+    call_sizes = []
+
+    async def rank(profile, votes, candidates, language, model):
+        call_sizes.append(len(candidates))
+        clock["now"] += 11 * 60
+        return [
+            RankedItem(item_key=c.item_key, score=50, summary="s", rationale="r")
+            for c in candidates
+        ]
+
+    with patch("beehive.collector.run_cycle.rank_channel", new=rank):
+        await run_channel_cycle(conn, channel, LogNotifier(), localizer=_EN_LOCALIZER)
+        assert call_sizes == [10, 10]
+        await run_channel_cycle(conn, channel, LogNotifier(), localizer=_EN_LOCALIZER)
+
+    assert call_sizes == [10, 10, 10, 5]
+    assert _unscored(conn) == set()
+
+
+@pytest.mark.asyncio
+async def test_a_score_is_not_saved_without_settling_its_events(conn, channel):
+    register(_StubConnector(items=_items(1)))
+    create_source(conn, channel["id"], "stub_test_source", {})
+
+    with (
+        patch("beehive.collector.run_cycle.rank_channel", new=_poisoned_ranker()),
+        patch(
+            "beehive.collector.run_cycle.ChannelCollection.settle_item_events",
+            side_effect=RuntimeError("killed"),
+        ),
+        pytest.raises(RuntimeError, match="killed"),
+    ):
+        await run_channel_cycle(conn, channel, LogNotifier(), localizer=_EN_LOCALIZER)
+
+    assert _unscored(conn) == {"t0"}
 
 
 @pytest.mark.asyncio

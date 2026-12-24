@@ -132,6 +132,12 @@ def create_ranking_request(
             [(request_id, position, row["id"], json.dumps(_item(row), sort_keys=True))
              for position, row in enumerate(rows)],
         )
+        if mode == "apply":
+            # Ask again for items the collector gave up on: the rules they failed under changed.
+            conn.executemany(
+                "UPDATE items SET ranking_failures = 0 WHERE id = ? AND ranking_failures > 0",
+                [(row["id"],) for row in rows],
+            )
         request = get_ranking_request(conn, request_id)
         assert request is not None
     return request
@@ -223,21 +229,20 @@ def claim_next_ranking_request(
     return RankingClaim(row["id"], row["channel_id"], token, row["attempts"] + 1)
 
 
-def _live_request(
-    conn: sqlite3.Connection, claim: RankingClaim, now: datetime,
-) -> dict | None:
+def _live_request(conn: sqlite3.Connection, claim: RankingClaim) -> dict | None:
+    """The request, while this claim holds it. Its token alone decides that: a lease that ran out
+    only lets recovery take the request away, so a worker back from a stall that nobody recovered
+    may carry on."""
     row = conn.execute(
         "SELECT * FROM ranking_requests WHERE id = ? AND channel_id = ? AND status = 'running' "
-        "AND claim_token = ? AND lease_expires_at > ?",
-        (claim.request_id, claim.channel_id, claim.claim_token, _now(now).isoformat()),
+        "AND claim_token = ?",
+        (claim.request_id, claim.channel_id, claim.claim_token),
     ).fetchone()
     return dict(row) if row is not None else None
 
 
-def ranking_claim_is_live(
-    conn: sqlite3.Connection, claim: RankingClaim, now: datetime,
-) -> bool:
-    return _live_request(conn, claim, now) is not None
+def ranking_claim_is_live(conn: sqlite3.Connection, claim: RankingClaim) -> bool:
+    return _live_request(conn, claim) is not None
 
 
 def heartbeat_ranking_request(
@@ -247,9 +252,9 @@ def heartbeat_ranking_request(
     with write_transaction(conn):
         changed = conn.execute(
             "UPDATE ranking_requests SET lease_expires_at = ? WHERE id = ? "
-            "AND status = 'running' AND claim_token = ? AND lease_expires_at > ?",
+            "AND status = 'running' AND claim_token = ?",
             ((now + timedelta(seconds=lease_seconds)).isoformat(), claim.request_id,
-             claim.claim_token, now.isoformat()),
+             claim.claim_token),
         ).rowcount
     return changed == 1
 
@@ -327,7 +332,7 @@ def prepare_ranking_batch(
     Previews intentionally use their immutable sample even if a live item changed.
     """
     with write_transaction(conn):
-        request = _live_request(conn, claim, now)
+        request = _live_request(conn, claim)
         if request is None or _rules_current(conn, request, now) is None:
             return None
         rows = conn.execute(
@@ -351,12 +356,16 @@ def prepare_ranking_batch(
 
 def complete_ranking_batch(
     conn: sqlite3.Connection, claim: RankingClaim, results: list[dict], now: datetime,
+    *, unrankable_ids: Iterable[int] = (),
 ) -> bool:
-    """Save results, AI-only item changes and still-open event decisions atomically."""
+    """Save results, AI-only item changes and still-open event decisions atomically. The items the
+    AI could not rank (unrankable_ids) are skipped and keep what they had."""
     with write_transaction(conn):
-        request = _live_request(conn, claim, now)
+        request = _live_request(conn, claim)
         if request is None or (channel := _rules_current(conn, request, now)) is None:
             return False
+        for item_id in unrankable_ids:
+            _skip(conn, claim.request_id, item_id, "ranking_failed")
         for ranked in results:
             row = conn.execute(
                 "SELECT snapshot FROM ranking_request_items WHERE request_id = ? "
@@ -376,7 +385,9 @@ def complete_ranking_batch(
                     (ranked["score"], ranked["summary"], ranked["rationale"], snapshot["id"]),
                 )
                 if ranked["score"] >= channel["minimum_score"]:
-                    mark_item_events_ready(conn, snapshot["id"], _now(now).isoformat())
+                    mark_item_events_ready(
+                        conn, snapshot["id"], _now(now).isoformat(),
+                        rescored=snapshot["ai_score"] is None)
                 else:
                     suppress_item_events(conn, snapshot["id"], _now(now).isoformat())
             result = {
@@ -401,7 +412,7 @@ def fail_ranking_request(
     conn: sqlite3.Connection, claim: RankingClaim, now: datetime, *, error_code: str, error: str,
 ) -> bool:
     with write_transaction(conn):
-        if _live_request(conn, claim, now) is None:
+        if _live_request(conn, claim) is None:
             return False
         _finish(conn, claim.request_id, "failed", now, error_code=error_code, error=error)
     return True

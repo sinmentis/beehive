@@ -4,7 +4,7 @@ import json
 import sqlite3
 
 from beehive.channels import require_channel_kind
-from beehive.db.connection import write_transaction
+from beehive.db.connection import commit_unless_nested, write_transaction
 from beehive.db.email_groups import assign_channel, get_channel_group
 from beehive.db.sources import create_source, list_by_channel
 from beehive.scheduling import (
@@ -83,7 +83,7 @@ def create_channel(conn: sqlite3.Connection, name: str, profile: str,
             schedule_time,
             setup_stage,
         ))
-    conn.commit()
+    commit_unless_nested(conn)
     return cur.lastrowid
 
 
@@ -204,7 +204,7 @@ def mark_digest_sent(conn: sqlite3.Connection, channel_ids: list[int],
     conn.executemany(
         "UPDATE channels SET last_digest_sent_at = ?, last_digest_date = ? WHERE id = ?",
         [(sent_at, digest_date, channel_id) for channel_id in channel_ids])
-    conn.commit()
+    commit_unless_nested(conn)
 
 
 def delete_channel(conn: sqlite3.Connection, channel_id: int) -> None:
@@ -259,34 +259,38 @@ def _unique_duplicate_name(conn: sqlite3.Connection, original_name: str) -> str:
 
 def duplicate_channel(conn: sqlite3.Connection, channel_id: int) -> int | None:
     """Copies a Channel's own settings and every one of its Sources (config verbatim, so any
-    brand/collection filter survives) into a brand new Channel -- a fresh start for history,
-    though: no Items, votes, or digest/fetch watermarks are copied. Email-group membership is
-    copied too (see db/email_groups.py's duplicate-time hook), so a Channel already enrolled in
-    a periodic digest keeps its duplicate enrolled as well."""
-    original = get_channel(conn, channel_id)
-    if original is None:
-        return None
-    new_name = _unique_duplicate_name(conn, original["name"])
-    new_id = create_channel(
-        conn,
-        new_name,
-        original["profile"],
-        fetch_interval_hours=original["fetch_interval_hours"],
-        highlight_count=original["highlight_count"],
-        minimum_score=original["minimum_score"],
-        kind=original["kind"],
-        fetch_schedule_mode=original["fetch_schedule_mode"],
-        fetch_schedule_timezone=original["fetch_schedule_timezone"],
-        fetch_schedule_time=original["fetch_schedule_time"],
-    )
-    if original["digest_email"]:
-        conn.execute(
-            "UPDATE channels SET digest_email = ? WHERE id = ?",
-            (original["digest_email"], new_id))
-        conn.commit()
-    for source in list_by_channel(conn, channel_id):
-        create_source(conn, new_id, source["type"], json.loads(source["config"]))
-    original_group = get_channel_group(conn, channel_id)
-    if original_group is not None:
-        assign_channel(conn, original_group["id"], new_id)
+    brand/collection filter survives, with its display name, and paused if it was paused) into a
+    brand new Channel -- a fresh start for history, though: no Items, votes, or digest/fetch
+    watermarks are copied. Email-group membership is copied too (see db/email_groups.py's
+    duplicate-time hook), so a Channel already enrolled in a periodic digest keeps its duplicate
+    enrolled as well. The copy appears complete or not at all."""
+    with write_transaction(conn):
+        original = get_channel(conn, channel_id)
+        if original is None:
+            return None
+        new_name = _unique_duplicate_name(conn, original["name"])
+        new_id = create_channel(
+            conn,
+            new_name,
+            original["profile"],
+            fetch_interval_hours=original["fetch_interval_hours"],
+            highlight_count=original["highlight_count"],
+            minimum_score=original["minimum_score"],
+            kind=original["kind"],
+            fetch_schedule_mode=original["fetch_schedule_mode"],
+            fetch_schedule_timezone=original["fetch_schedule_timezone"],
+            fetch_schedule_time=original["fetch_schedule_time"],
+        )
+        if original["digest_email"]:
+            conn.execute(
+                "UPDATE channels SET digest_email = ? WHERE id = ?",
+                (original["digest_email"], new_id))
+        for source in list_by_channel(conn, channel_id):
+            create_source(
+                conn, new_id, source["type"], json.loads(source["config"]), source["name"],
+                paused_at=source["paused_at"],
+            )
+        original_group = get_channel_group(conn, channel_id)
+        if original_group is not None:
+            assign_channel(conn, original_group["id"], new_id)
     return new_id

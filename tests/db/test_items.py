@@ -6,10 +6,10 @@ from beehive.connectors.base import RawItem
 from beehive.db.channels import create_channel
 from beehive.db.connection import connect, init_schema
 from beehive.db.items import (
+    MAX_RANKING_FAILURES,
     MutableUpsertOutcome,
     count_archive_by_day,
     count_dashboard_signals,
-    count_search_results_by_channel,
     delete_by_channel,
     get_item,
     insert_new,
@@ -18,6 +18,7 @@ from beehive.db.items import (
     list_dashboard_highlights,
     list_new_since,
     list_search_results,
+    list_unranked_by_channel,
     list_unread_rewrite_candidates,
     mark_absent_items_inactive,
     mark_channel_read,
@@ -25,6 +26,7 @@ from beehive.db.items import (
     mark_item_opened,
     mark_read,
     mark_unread,
+    record_ranking_failure,
     revert_ai_summary_if_unchanged,
     update_ai_ranking,
     update_ai_ranking_by_id,
@@ -347,9 +349,9 @@ def test_global_search_results_include_all_channel_kinds(conn, source_id):
     insert_new(conn, source_id, _raw_item("editorial", title="Needle news"))
     insert_new(conn, monitor_source, _raw_item("monitor", title="Needle product"))
 
-    items, total = list_search_results(conn, search="Needle")
+    items, totals = list_search_results(conn, search="Needle")
 
-    assert total == 2
+    assert sum(totals.values()) == 2
     assert {item["channel_kind"] for item in items} == {"editorial", "monitor"}
 
 
@@ -621,7 +623,7 @@ def test_count_archive_by_day_without_days_counts_nothing(conn, source_id):
     assert count_archive_by_day(conn, []) == {}
 
 
-def test_count_search_results_by_channel_counts_what_search_lists(conn, source_id):
+def test_search_results_are_counted_per_channel(conn, source_id):
     channel_id = conn.execute(
         "SELECT channel_id FROM sources WHERE id=?", (source_id,)
     ).fetchone()[0]
@@ -659,20 +661,36 @@ def test_count_search_results_by_channel_counts_what_search_lists(conn, source_i
     )
     conn.commit()
 
-    counts = count_search_results_by_channel(conn, search=" Needle ")
-    items, total = list_search_results(conn, search=" Needle ")
+    items, totals = list_search_results(conn, search=" Needle ")
+    page, page_totals = list_search_results(conn, search=" Needle ", page=2, page_size=3)
 
-    assert counts == {channel_id: 3, monitor_channel_id: 1}
-    assert sum(counts.values()) == total == len(items)
+    assert totals == page_totals == {channel_id: 3, monitor_channel_id: 1}
+    assert len(items) == 4
+    assert page == items[3:]
+
+
+@pytest.mark.parametrize("search", [
+    lambda conn: list_search_results(conn, search="needle"),
+    lambda conn: list_archive(conn, search="needle"),
+])
+def test_a_search_compares_each_story_once(conn, source_id, search):
+    for index in range(3):
+        insert_new(conn, source_id, _raw_item(f"t{index}", title="Needle"))
+    compared = []
+    conn.create_function(
+        "search_contains", 2, lambda text, term: compared.append(text) or term in text.lower())
+
+    items = search(conn)[0]
+
+    assert [item["external_id"] for item in items] == ["t2", "t1", "t0"]
+    assert len(compared) == 3
 
 
 @pytest.mark.parametrize("search", ["", "   "])
-def test_count_search_results_by_channel_counts_nothing_for_a_blank_search(
-    conn, source_id, search
-):
+def test_a_blank_search_finds_nothing(conn, source_id, search):
     insert_new(conn, source_id, _raw_item("t1", title="Rates fall"))
 
-    assert count_search_results_by_channel(conn, search=search) == {}
+    assert list_search_results(conn, search=search) == ([], {})
 
 
 def test_list_dashboard_highlights_orders_by_score_across_channels(conn, source_id):
@@ -1414,3 +1432,23 @@ def test_stable_shopping_compaction_does_not_touch_editorial_rows(conn, source_i
     row = conn.execute("SELECT * FROM items WHERE id = ?", (editorial,)).fetchone()
     assert row["external_id"] == "t3_abc:12.34"
     assert row["superseded_at"] is None
+
+
+def test_an_item_leaves_the_ranking_backlog_after_five_failures_until_it_changes(
+    conn, monitor_source_id
+):
+    channel_id = conn.execute(
+        "SELECT channel_id FROM sources WHERE id = ?", (monitor_source_id,)).fetchone()[0]
+    item_id = upsert_mutable_item(conn, monitor_source_id, _product()).item_id
+
+    for count in range(1, MAX_RANKING_FAILURES + 1):
+        assert [item["id"] for item in list_unranked_by_channel(conn, channel_id)] == [item_id]
+        assert record_ranking_failure(conn, item_id) == count
+    assert list_unranked_by_channel(conn, channel_id) == []
+
+    upsert_mutable_item(conn, monitor_source_id, _product(price=40.0))
+    assert list_unranked_by_channel(conn, channel_id) == []
+
+    upsert_mutable_item(conn, monitor_source_id, _product(title="Beta Jacket"))
+    [item] = list_unranked_by_channel(conn, channel_id)
+    assert item["ranking_failures"] == 0

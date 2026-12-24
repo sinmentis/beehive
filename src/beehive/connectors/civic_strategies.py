@@ -356,7 +356,7 @@ class EmbeddedListConnector(_StrategyConnector):
         definition = self._definition
         response = self._response()
         base = response.final_url
-        html = response.body.decode("utf-8", errors="replace")
+        html = response.html
         documents: list[CivicDocument] = []
         degraded: list[str] = []
         seen: set[str] = set()
@@ -448,7 +448,7 @@ class LinkIndexConnector(_StrategyConnector):
         response = self._response()
         base = response.final_url
         collector = _LinkCollector()
-        collector.feed(response.body.decode("utf-8", errors="replace"))
+        collector.feed(response.html)
         documents: list[CivicDocument] = []
         degraded: list[str] = []
         seen: set[str] = set()

@@ -21,11 +21,11 @@
     </form>
     {#- A read toggle swaps only this, so the search field above keeps what is typed in it. #}
     <div class="swap-slot" id="chan-mark-all">
-    {%- if is_admin and page.unread_count %}
+    {%- if is_admin and page.matching_unread_count %}
     <form method="post" action="/channels/{{ page.channel_id }}/mark-all-read">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="next_url" value="{{ return_url }}">
-      {% if page.window_days is none %}<input type="hidden" name="include_history" value="true">{% endif %}
+      {% if page.search %}<input type="hidden" name="q" value="{{ page.search }}">{% if page.criteria.showing_below_threshold %}<input type="hidden" name="show_below" value="1">{% endif %}{% endif %}
       <button class="btn" type="submit">{{ t('web.channel.mark_all_read') }}</button>
     </form>
     {%- endif %}</div>

@@ -8,7 +8,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from beehive.ai.model_catalog import (
@@ -27,10 +27,12 @@ from beehive.ai.model_selection import (
 from beehive.channels import require_channel_kind
 from beehive.db.fetch_requests import fetch_request_states
 from beehive.db.admin_actions import (
+    UndoRefusedError,
     list_admin_actions,
     record_admin_action,
     undo_admin_action,
 )
+from beehive.db.admin_login_attempts import get_most_recent_attempt
 from beehive.db.channels import (
     get_channel,
     list_channels,
@@ -68,6 +70,7 @@ from beehive.scheduling import (
     next_email_group_due_at,
 )
 from beehive.web.deps import (
+    RowId,
     get_db,
     get_localizer,
     require_admin_session,
@@ -100,6 +103,7 @@ from beehive.web.admin.common import (
     _resolve_default_for_admin,
     _safe_return_path,
     _source_summary,
+    _undo_left_out_notes,
 )
 
 router = APIRouter()
@@ -295,10 +299,29 @@ def _build_admin_action_rows(
                 ),
                 "target_context": target_context,
                 "impact_label": impact,
+                "left_out": _undo_left_out_notes(detail.get("not_restored", []), t),
                 "created_label": host_local_time_label(action["created_at"]),
             }
         )
     return rows
+
+
+def _last_login(conn: sqlite3.Connection, t: Localizer) -> str | None:
+    """The latest sign-in attempt (ADR-0003). It names the Owner's address and country, so only
+    this signed-in page shows it, never the sign-in form."""
+    attempt = get_most_recent_attempt(conn)
+    if attempt is None:
+        return None
+    return t.text(
+        "web.admin.login.last_login",
+        time=host_local_time_label(attempt["attempted_at"]),
+        ip=attempt["ip"] or "unknown",
+        country=attempt["country"] or t.text("web.admin.login.unknown_region"),
+        result=t.text(
+            "web.admin.login.result_success" if attempt["success"]
+            else "web.admin.login.result_failure"
+        ),
+    )
 
 
 def _model_refresh_phase(state: RefreshState | None, now: datetime) -> str:
@@ -387,6 +410,8 @@ def _render_admin_home_page(
     bulk_error: str | None = None,
     action_id: int | None = None,
     undone: bool = False,
+    undo_left_out: str = "",
+    undo_error: str | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
     effective, default_error = _resolve_default_for_admin(conn, t)
@@ -454,6 +479,9 @@ def _render_admin_home_page(
             ),
             "action_id": action_id,
             "undone": undone,
+            "undo_left_out": _undo_left_out_notes(undo_left_out.split(","), t),
+            "undo_error": undo_error,
+            "last_login": _last_login(conn, t) if chapter == "system" else None,
         },
         status_code=status_code,
     )
@@ -474,6 +502,7 @@ def admin_settings(
     site_url_saved: int | None = None,
     action: int | None = None,
     undone: int | None = None,
+    left_out: str = "",
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
     t: Localizer = Depends(get_localizer),
@@ -494,6 +523,7 @@ def admin_settings(
         site_url_saved=site_url_saved == 1,
         action_id=action,
         undone=undone == 1,
+        undo_left_out=left_out,
         active_tab=tab,
     )
 
@@ -565,20 +595,31 @@ def save_site_url_submit(
 
 @router.post("/actions/{action_id}/undo")
 def undo_admin_action_submit(
-    action_id: int,
+    action_id: RowId,
+    request: Request,
     csrf_token: str = Form(...),
     return_url: str = Form("/admin/?tab=system"),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
+    t: Localizer = Depends(get_localizer),
 ):
     verify_csrf(session, csrf_token)
     try:
-        undo_admin_action(conn, action_id)
-    except (sqlite3.IntegrityError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        result = undo_admin_action(conn, action_id)
+    except (sqlite3.IntegrityError, UndoRefusedError) as exc:
+        # An IntegrityError means something newer is in the way, such as a Channel with the name.
+        reason = exc.code if isinstance(exc, UndoRefusedError) else "conflict"
+        return _render_admin_home_page(
+            request, conn, session, t, active_tab="system", status_code=409,
+            undo_error=t.text(f"web.admin.task.undo_refused_{reason}"),
+        )
     target = _safe_return_path(return_url, "/admin/?tab=system")
     separator = "&" if "?" in target else "?"
-    return RedirectResponse(f"{target}{separator}undone=1", status_code=303)
+    left_out = ",".join(result["not_restored"])
+    return RedirectResponse(
+        f"{target}{separator}undone=1" + (f"&left_out={left_out}" if left_out else ""),
+        status_code=303,
+    )
 
 
 @router.post("/language", response_class=HTMLResponse)

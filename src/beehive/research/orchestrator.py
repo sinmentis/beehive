@@ -23,7 +23,9 @@ is what decides whether another revision round happens at all.
   `beehive.db.research_runs.claim_research_run`, COALESCEd across reclaims) -- this module
   never computes or resets it, per ADR-0009's fixed-budget guarantee. Remaining time is passed
   as the `timeout` for every AI call this module makes (the Research Plan prompt, the Evidence
-  Sufficiency prompt, and the Research Synthesis calls `_finalize` makes at the very end).
+  Sufficiency prompt, and the Research Synthesis calls `_finalize` makes at the very end). Rounds
+  leave RUN_FINALIZATION_RESERVE of it untouched: finalization refuses to seal anything once the
+  deadline has arrived, so a run that collected up to the last minute would lose all of it.
 - The 30-deep-fetch ceiling is enforced entirely by `reserve_deep_fetch`'s own transactional,
   claim-fenced reservation (called from enrichment.reserve_and_deep_fetch) *before* any
   fetch I/O; a denied reservation simply stops further deep fetches for the rest of the run,
@@ -162,7 +164,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from enum import Enum
 
@@ -179,8 +181,10 @@ from beehive.db.research_finalization import (FinalizationFailureReason,
                                                finalize_snapshot_if_claimed)
 from beehive.db.research_plan_revisions import create_plan_revision
 from beehive.db.research_runs import (advance_research_run_phase,
+                                       append_source_failures_if_claimed,
                                        complete_research_run_if_claimed, get_research_run)
 from beehive.db.research_snapshots import (add_snapshot_items_if_claimed,
+                                            get_latest_sealed_snapshot,
                                             get_or_create_snapshot_if_claimed,
                                             list_snapshot_item_ids)
 from beehive.db.research_sources import create_research_source, list_research_sources
@@ -194,17 +198,20 @@ from beehive.domain.research import (EvidenceItem, EvidenceSnapshot, EvidenceSna
 from beehive.localization import Localizer
 from beehive.research.clustering import group_evidence_items
 from beehive.research.collector import Candidate, CollectionOutcome, collect
+from beehive.research.connector_policy import ConnectorPolicyError
 from beehive.research.enrichment import (DeepFetchStatus, persist_candidate_snippet,
                                           project_for_prompt, reserve_and_deep_fetch,
                                           select_relevant_candidates)
 from beehive.research.limits import (MAX_DEEP_FETCHES_PER_ROUND, MAX_ERROR_DETAIL_LENGTH,
-                                      MAX_REVISION_ROUNDS, NOVELTY_STOP_ROUNDS)
+                                      MAX_REVISION_ROUNDS, MIN_ROUND_DURATION,
+                                      NOVELTY_STOP_ROUNDS, RUN_FINALIZATION_RESERVE)
 from beehive.research.planner import (ResearchPlan, build_initial_plan_prompt,
                                        build_revision_plan_prompt, parse_plan_response)
+from beehive.research.structured_response import StructuredResponseError
 from beehive.research.sufficiency import (EvidenceProjection, build_sufficiency_prompt,
                                            parse_sufficiency_response)
 from beehive.research.synthesis import (SynthesisCancelledError, SynthesisClaimLostError,
-                                         generate_synthesis)
+                                         correction_prompt, generate_synthesis)
 
 # Minimum timeout handed to an AI call even when the run's deadline is nearly exhausted: zero
 # or a negative timeout would be meaningless to the SDK, and the deadline check at the top of
@@ -214,6 +221,8 @@ _MIN_AI_CALL_TIMEOUT_SECONDS = 1.0
 # call cannot silently spend the run's entire remaining budget with nothing left for
 # finalization (clustering/sealing/pinning) to run afterward.
 _MAX_AI_CALL_TIMEOUT_SECONDS = 110.0
+# One original attempt plus one retry, like the synthesis CORE call.
+_MAX_PLAN_ATTEMPTS = 2
 _LOGGER = logging.getLogger(__name__)
 # Failures of a planning/assessment AI call that must degrade the round rather than kill the run.
 # Only `StructuredResponseError` was caught, but that is the *least* likely of these: an SDK
@@ -251,6 +260,9 @@ class RunOutcomeStatus(str, Enum):
     CANCELLED_WITH_EVIDENCE = "cancelled_with_evidence"
     CANCELLED_NO_EVIDENCE = "cancelled_no_evidence"
     FAILED_NO_EVIDENCE = "failed_no_evidence"
+    # A refresh in which no source answered: the snapshot is not sealed, so the session keeps its
+    # earlier evidence and synthesis, and the run is FAILED rather than announced as new.
+    FAILED_ALL_SOURCES = "failed_all_sources"
     SYNTHESIS_FAILED = "synthesis_failed"
     STALE_CLAIM = "stale_claim"
     RESUMED_SEALED_SNAPSHOT = "resumed_sealed_snapshot"
@@ -263,8 +275,8 @@ class SealedEvidenceOutcome:
     routine stopping condition (sufficiency reached, limits reached, cancellation, or zero
     evidence) -- only a programmer error (bad arguments) raises. `snapshot_id` and
     `evidence_state_revision_id` are both None whenever `status` has no durable, sealed,
-    citable evidence to point to (CANCELLED_NO_EVIDENCE, FAILED_NO_EVIDENCE, STALE_CLAIM,
-    SEALED_SNAPSHOT_INVALID) -- callers must never treat a None snapshot_id here as "the empty/
+    citable evidence to point to (CANCELLED_NO_EVIDENCE, FAILED_NO_EVIDENCE, FAILED_ALL_SOURCES,
+    STALE_CLAIM, SEALED_SNAPSHOT_INVALID) -- callers must never treat a None snapshot_id here as "the empty/
     latest snapshot", only as "there is nothing citable from this run". `synthesis_id` is
     populated only when a Research Synthesis was actually produced OR reused and persisted THIS
     call -- it is None for every status above, and also None for SYNTHESIS_FAILED (evidence
@@ -357,13 +369,14 @@ def _remaining_seconds(run: ResearchRun, now: datetime) -> float:
     return (run.deadline_at - now).total_seconds()
 
 
-def _ai_call_timeout(run: ResearchRun, now: datetime) -> float:
-    """Clamps the run's remaining deadline into a sane per-call timeout: never below
+def _ai_call_timeout(run: ResearchRun, now: datetime, *, reserve: float = 0.0) -> float:
+    """Clamps the run's remaining deadline, minus the `reserve` seconds a collection round must
+    leave for finalization, into a sane per-call timeout: never below
     _MIN_AI_CALL_TIMEOUT_SECONDS (a zero/negative timeout is meaningless to the SDK -- the
     deadline check at the top of the round loop is what actually stops a new round starting
     once truly out of time) and never above _MAX_AI_CALL_TIMEOUT_SECONDS (so one call can never
     claim the whole remaining budget, leaving nothing for finalization)."""
-    remaining = _remaining_seconds(run, now)
+    remaining = _remaining_seconds(run, now) - reserve
     return max(_MIN_AI_CALL_TIMEOUT_SECONDS, min(remaining, _MAX_AI_CALL_TIMEOUT_SECONDS))
 
 
@@ -449,7 +462,8 @@ async def _call_data_only(
 
 async def _generate_plan(
     question: str, prior_plan: ResearchPlan | None, gaps: Sequence[str], localizer: Localizer,
-    model: str, timeout: float, *, client: object | None = None,
+    model: str, timeout: float, *, rejected: Exception | None = None,
+    client: object | None = None,
 ) -> ResearchPlan:
     """Builds the exact same prompts planner.py's own generate_initial_plan/
     generate_revision_plan would build, and parses the response with the exact same
@@ -461,8 +475,35 @@ async def _generate_plan(
         prompt = build_initial_plan_prompt(question, localizer.language)
     else:
         prompt = build_revision_plan_prompt(question, prior_plan, gaps, localizer.language)
+    if isinstance(rejected, StructuredResponseError | ConnectorPolicyError):
+        prompt = correction_prompt(prompt, rejected)
     raw_response = await _call_data_only(prompt, model=model, timeout=timeout, client=client)
     return parse_plan_response(raw_response)
+
+
+async def _plan_round(
+    conn: sqlite3.Connection, run_id: int, claim_token: str, question: str,
+    prior_plan: ResearchPlan | None, gaps: Sequence[str], localizer: Localizer, model: str, *,
+    reserve: float, now_fn: Callable[[], datetime], client: object | None,
+) -> ResearchPlan | None:
+    """One round's Research Plan, with one retry when the first response is unusable or the call
+    fails: a single bad reply would otherwise end the whole run. None when both fail, or when the
+    run is no longer active, which the caller's next checkpoint reports."""
+    rejected: Exception | None = None
+    for _attempt in range(_MAX_PLAN_ATTEMPTS):
+        run = _get_claimed_run(conn, run_id, claim_token)
+        if run is None or run.cancel_requested or (
+                rejected is not None and _remaining_seconds(run, now_fn()) <= reserve):
+            return None
+        try:
+            return await _generate_plan(
+                question, prior_plan, gaps, localizer, model,
+                _ai_call_timeout(run, now_fn(), reserve=reserve), rejected=rejected,
+                client=client)
+        except _RECOVERABLE_AI_FAILURES as exc:
+            _LOGGER.exception("Research run %s: planning attempt failed", run_id)
+            rejected = exc
+    return None
 
 
 async def _assess(
@@ -937,6 +978,12 @@ async def run_research_orchestration(
             now_fn=now_fn, client=client)
 
     seen_evidence_ids: set[int] = set(list_snapshot_item_ids(conn, snapshot.id))
+    # What a refresh started from. Anything beyond it was collected by this run, possibly by an
+    # attempt of it that crashed.
+    base_snapshot = get_latest_sealed_snapshot(conn, session_id)
+    base_evidence_ids = (
+        set(list_snapshot_item_ids(conn, base_snapshot.id)) if base_snapshot is not None else set())
+    collected_before_crash = bool(seen_evidence_ids - base_evidence_ids)
 
     if run.cancel_requested:
         return await _finalize(
@@ -951,6 +998,7 @@ async def run_research_orchestration(
     last_assessment: SufficiencyAssessment | None = None
     rounds_completed = 0
     source_failures: list[SourceFailureRecord] = []
+    any_source_answered = False
     stop_status: RunOutcomeStatus = RunOutcomeStatus.LIMITS_REACHED
 
     for round_number in range(1, max_rounds + 1):
@@ -966,24 +1014,27 @@ async def run_research_orchestration(
                 sufficiency=last_assessment, rounds_completed=rounds_completed,
                 source_failures=tuple(source_failures), now_fn=now_fn, client=client)
 
-        if _remaining_seconds(run, now_fn()) <= 0:
+        remaining = _remaining_seconds(run, now_fn())
+        if remaining <= 0:
             stop_status = RunOutcomeStatus.LIMITS_REACHED
             break
+        # Seconds this round must leave for sealing and synthesis. The first round always runs,
+        # with whatever time there is, unless a crashed attempt of this run already collected
+        # something worth finalizing.
+        reserve = RUN_FINALIZATION_RESERVE.total_seconds()
+        if remaining < reserve + MIN_ROUND_DURATION.total_seconds():
+            if round_number > 1 or collected_before_crash:
+                stop_status = RunOutcomeStatus.LIMITS_REACHED
+                break
+            reserve = 0.0
 
         # --- PLANNING ---------------------------------------------------------------------
         if not advance_research_run_phase(conn, run_id, claim_token, ResearchRunPhase.PLANNING):
             return _stale_outcome(run_id, last_assessment, rounds_completed, tuple(source_failures))
 
-        try:
-            plan = await _generate_plan(
-                question, prior_plan, gaps, localizer, planner_model,
-                _ai_call_timeout(run, now_fn()), client=client)
-        except _RECOVERABLE_AI_FAILURES:
-            # A Research Plan we cannot use cannot safely collect anything this round -- treat it
-            # the same as "no new plan this round" and fall through to assessment/finalization
-            # with whatever evidence already exists.
-            _LOGGER.exception("Research run %s: planning failed, finalizing early", run_id)
-            break
+        plan = await _plan_round(
+            conn, run_id, claim_token, question, prior_plan, gaps, localizer, planner_model,
+            reserve=reserve, now_fn=now_fn, client=client)
 
         try:
             run = _require_active(conn, run_id, claim_token)
@@ -997,20 +1048,38 @@ async def run_research_orchestration(
                 sufficiency=last_assessment, rounds_completed=rounds_completed,
                 source_failures=tuple(source_failures), now_fn=now_fn, client=client)
 
-        create_plan_revision(conn, run_id, _plan_to_json(plan), plan.summary, True, now_fn())
-        plan_sources = _persist_plan_sources(conn, session_id, plan, now_fn())
+        plan_sources: list[ResearchSource] = []
+        if plan is not None:
+            create_plan_revision(conn, run_id, _plan_to_json(plan), plan.summary, True, now_fn())
+            plan_sources = _persist_plan_sources(conn, session_id, plan, now_fn())
         sources = _collection_sources(conn, session_id, plan_sources)
+        if plan is None and (round_number > 1 or not sources):
+            # Nothing new to collect without a plan: finalize whatever evidence already exists.
+            # In the first round the Owner's own sources need no plan and are still collected.
+            _LOGGER.warning("Research run %s: no usable plan, finalizing early", run_id)
+            break
 
         # --- COLLECTING --------------------------------------------------------------------
         if not advance_research_run_phase(conn, run_id, claim_token, ResearchRunPhase.COLLECTING):
             return _stale_outcome(run_id, last_assessment, rounds_completed, tuple(source_failures))
 
-        collection: CollectionOutcome = collect(sources, connector_resolver=connector_resolver)
-        for failure in collection.failures:
-            source_failures.append(SourceFailureRecord(
+        def out_of_time(run=run, reserve=reserve) -> bool:
+            return _remaining_seconds(run, now_fn()) <= reserve
+
+        collection: CollectionOutcome = collect(
+            sources, connector_resolver=connector_resolver, out_of_time=out_of_time)
+        any_source_answered = any_source_answered or collection.succeeded_count > 0
+        round_failures = [
+            SourceFailureRecord(
                 round_number=round_number, research_source_id=failure.research_source_id,
                 connector_type=failure.connector_type, error_code=failure.error_code,
-                detail=failure.detail))
+                detail=failure.detail)
+            for failure in collection.failures]
+        source_failures.extend(round_failures)
+        if round_failures:
+            # Stored right away, so that the Owner sees them however the run ends.
+            append_source_failures_if_claimed(
+                conn, run_id, claim_token, [asdict(failure) for failure in round_failures])
 
         try:
             run = _require_active(conn, run_id, claim_token)
@@ -1092,6 +1161,8 @@ async def run_research_orchestration(
         for candidate, item in new_candidate_pairs:
             if id(candidate) not in selected_ids:
                 continue
+            if out_of_time():
+                break  # the snippets are persisted; the rest of the time is for the ending
             try:
                 _require_active(conn, run_id, claim_token)
             except _ClaimLost:
@@ -1152,14 +1223,16 @@ async def run_research_orchestration(
                 sufficiency=last_assessment, rounds_completed=rounds_completed,
                 source_failures=tuple(source_failures), now_fn=now_fn, client=client)
 
-        all_item_ids = list_snapshot_item_ids(conn, snapshot.id)
-        items_by_id = get_evidence_items(conn, all_item_ids)
+        # Without what the Owner left out: its claims would otherwise reach the synthesis through
+        # the gaps and contradictions this assessment returns.
+        active_item_ids = _apply_curation_overlay(conn, list_snapshot_item_ids(conn, snapshot.id))
+        items_by_id = get_evidence_items(conn, active_item_ids)
         projections = _project_snapshot_evidence(items_by_id)
 
         try:
             assessment = await _assess(
                 question, projections, gaps, localizer, sufficiency_model,
-                _ai_call_timeout(run, now_fn()), client=client)
+                _ai_call_timeout(run, now_fn(), reserve=reserve), client=client)
         except _RECOVERABLE_AI_FAILURES:
             # An Evidence Sufficiency result we cannot use cannot safely drive another revision
             # round -- stop here with whatever evidence/assessment already exists.
@@ -1193,6 +1266,23 @@ async def run_research_orchestration(
             break
     else:
         stop_status = RunOutcomeStatus.LIMITS_REACHED
+
+    if (base_evidence_ids and source_failures and not any_source_answered
+            and seen_evidence_ids <= base_evidence_ids):
+        # A cancellation still wins inside this write, exactly as in `_finalize`.
+        result = complete_research_run_if_claimed(
+            conn, run_id, claim_token, ResearchRunStatus.FAILED, now_fn(), now_fn=now_fn,
+            error_code="all_sources_failed")
+        if not result.ok:
+            return _stale_outcome(run_id, last_assessment, rounds_completed, tuple(source_failures))
+        return SealedEvidenceOutcome(
+            status=(
+                RunOutcomeStatus.CANCELLED_NO_EVIDENCE
+                if result.committed_status is ResearchRunStatus.CANCELLED
+                else RunOutcomeStatus.FAILED_ALL_SOURCES),
+            run_id=run_id, snapshot_id=None, evidence_state_revision_id=None, synthesis_id=None,
+            sufficiency=last_assessment, rounds_completed=rounds_completed,
+            source_failures=tuple(source_failures))
 
     return await _finalize(
         conn, run_id, claim_token, session_id, snapshot.id, now_fn(),

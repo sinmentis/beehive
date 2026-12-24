@@ -227,7 +227,7 @@ def test_pin_evidence_rejects_revision_with_no_active_items(conn):
 
 
 # ============================================================================
-# _pin_prompt_aliases: one explicit bounded/pinned alias set for rendering AND validation
+# pin_prompt_aliases: one explicit bounded/pinned alias set for rendering AND validation
 # ============================================================================
 
 def test_pin_evidence_returns_every_active_alias_unbounded(conn):
@@ -237,17 +237,17 @@ def test_pin_evidence_returns_every_active_alias_unbounded(conn):
     assert len(aliases) == n_items
 
 
-def test_pin_prompt_aliases_bounds_to_prompt_limit(conn):
+def testpin_prompt_aliases_bounds_to_prompt_limit(conn):
     n_items = MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT + 5
     session_id, run_id, claim_token, revision_id, items = _scenario(conn, n_items=n_items)
     _, aliases = synth.pin_evidence_for_synthesis(conn, session_id, revision_id)
-    pinned = synth._pin_prompt_aliases(aliases)
+    pinned = synth.pin_prompt_aliases(aliases)
     assert len(pinned) == MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT
     assert [a.alias for a in pinned] == [
         f"a{i + 1}" for i in range(MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT)]
 
 
-def test_pin_prompt_aliases_prioritizes_full_text_items_over_earlier_snippet_only_items(conn):
+def testpin_prompt_aliases_prioritizes_full_text_items_over_earlier_snippet_only_items(conn):
     """Regression test for the bug where the earliest-collected (lowest citation_number)
     snippet-only items permanently crowded out later, better-targeted, deep-fetched full-text
     articles the instant a session accumulated more evidence than the prompt's item budget --
@@ -260,7 +260,7 @@ def test_pin_prompt_aliases_prioritizes_full_text_items_over_earlier_snippet_onl
     revision = create_evidence_state_revision(
         conn, session_id, snapshot_id, [item.id for item in items], T0)
     _, aliases = synth.pin_evidence_for_synthesis(conn, session_id, revision.id)
-    pinned = synth._pin_prompt_aliases(aliases)
+    pinned = synth.pin_prompt_aliases(aliases)
 
     assert len(pinned) == MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT
     pinned_titles = {a.item.title for a in pinned}
@@ -270,18 +270,18 @@ def test_pin_prompt_aliases_prioritizes_full_text_items_over_earlier_snippet_onl
     assert citation_numbers == sorted(citation_numbers)
 
 
-def test_pin_prompt_aliases_falls_back_to_citation_order_with_no_full_text(conn):
+def testpin_prompt_aliases_falls_back_to_citation_order_with_no_full_text(conn):
     """When no item carries full_text (the common early-session case), selection must degrade
     to plain citation_number order exactly as before this fix."""
     n_items = MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT + 5
     session_id, run_id, claim_token, revision_id, items = _scenario(conn, n_items=n_items)
     _, aliases = synth.pin_evidence_for_synthesis(conn, session_id, revision_id)
-    pinned = synth._pin_prompt_aliases(aliases)
+    pinned = synth.pin_prompt_aliases(aliases)
     assert [a.item.citation_number for a in pinned] == list(
         range(1, MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT + 1))
 
 
-def test_pin_prompt_aliases_collapses_items_sharing_the_same_url_to_the_best_one(conn):
+def testpin_prompt_aliases_collapses_items_sharing_the_same_url_to_the_best_one(conn):
     """Regression test: db/evidence_items.py's uniqueness is per (research_source_id,
     external_key), so the exact same real-world article independently discovered by two
     different Research Sources (e.g. two overlapping AI-authored search queries) gets two
@@ -296,7 +296,7 @@ def test_pin_prompt_aliases_collapses_items_sharing_the_same_url_to_the_best_one
     revision = create_evidence_state_revision(
         conn, session_id, snapshot_id, [item.id for item in items], T0)
     _, aliases = synth.pin_evidence_for_synthesis(conn, session_id, revision.id)
-    pinned = synth._pin_prompt_aliases(aliases)
+    pinned = synth.pin_prompt_aliases(aliases)
 
     assert len(pinned) == MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT
     duplicate_url_titles = [a.item.title for a in pinned if a.item.url == duplicate_url]
@@ -307,7 +307,7 @@ def test_core_prompt_only_renders_the_bounded_pinned_aliases(conn):
     n_items = MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT + 3
     session_id, run_id, claim_token, revision_id, items = _scenario(conn, n_items=n_items)
     _, aliases = synth.pin_evidence_for_synthesis(conn, session_id, revision_id)
-    pinned = synth._pin_prompt_aliases(aliases)
+    pinned = synth.pin_prompt_aliases(aliases)
     prompt = synth.build_core_synthesis_prompt("q", pinned, [], [], _EN.language)
     assert f'alias="a{MAX_EVIDENCE_ITEMS_IN_SYNTHESIS_PROMPT}"' in prompt
     assert f'alias="a{n_items}"' not in prompt

@@ -146,6 +146,19 @@ def test_civic_units_are_timer_started_oneshots():
         assert timer["Install"]["WantedBy"] == "timers.target"
 
 
+def test_civic_run_ends_by_itself_before_systemd_stops_the_unit():
+    """Past TimeoutStartSec the container is killed without settling or publishing anything."""
+    from beehive.civic.worker import (CANDIDATE_TIME_RESERVE_SECONDS, DEFAULT_DEADLINE_SECONDS,
+                                      DEFAULT_LEASE_SECONDS)
+
+    parser = _parser()
+    parser.read(_QUADLET_DIR / "beehive-civic.container")
+    limit = int(parser["Service"]["TimeoutStartSec"])
+    # Room for the image start, the model check and the final spool write.
+    assert DEFAULT_DEADLINE_SECONDS + DEFAULT_LEASE_SECONDS + 300 <= limit
+    assert CANDIDATE_TIME_RESERVE_SECONDS < DEFAULT_DEADLINE_SECONDS
+
+
 def test_civic_units_stream_bounded_unbuffered_ndjson_to_journald():
     for name, identifier in (
         ("beehive-civic.container", "beehive-civic"),

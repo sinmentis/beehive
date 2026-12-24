@@ -22,6 +22,7 @@ from beehive.db.channels import get_channel
 from beehive.db.connection import connect
 from beehive.db.deep_reads import DeepRead
 from beehive.db.ranking_requests import RankingClaim, fail_ranking_request
+from beehive.db.retention import prune
 from beehive.digest.send import send_email_group_digests
 from beehive.email_routing import (
     EmailConfigurationError,
@@ -43,6 +44,20 @@ def delivery_context(conn: sqlite3.Connection) -> tuple[Notifier, ResolvedRecipi
     default_recipient = resolve_default_email(conn, os.environ.get("DIGEST_EMAIL_TO"))
     notifier = build_notifier(os.environ, default_to_addr=default_recipient.address)
     return notifier, default_recipient
+
+
+def fetch_delivery_context(conn: sqlite3.Connection) -> tuple[Notifier, ResolvedRecipient]:
+    """delivery_context for fetching, which only emails alerts: an invalid default address counts as
+    a missing one, so a typo in it cannot stop every Channel from being fetched."""
+    try:
+        return delivery_context(conn)
+    except EmailConfigurationError as exc:
+        print(
+            f"[fetch] the default email recipient is invalid, so alerts cannot be sent: {exc}",
+            flush=True,
+        )
+        env = {key: value for key, value in os.environ.items() if key != "DIGEST_EMAIL_TO"}
+        return build_notifier(env), ResolvedRecipient(None, "missing")
 
 
 async def fetch_channel(
@@ -87,7 +102,7 @@ def run_fetch_job(db_path: str, channel_id: int, *, force: bool) -> None:
         if channel is None:
             print(f"[fetch] Channel {channel_id} no longer exists; skipping it", flush=True)
             return
-        notifier, default_recipient = delivery_context(conn)
+        notifier, default_recipient = fetch_delivery_context(conn)
         asyncio.run(fetch_channel(
             conn,
             channel,
@@ -187,3 +202,17 @@ def run_reminder_job(db_path: str, *, on_claim: Callable[[str], None] | None = N
         send_reminders(conn, on_claim=on_claim)
     finally:
         conn.close()
+
+
+def run_retention_job(db_path: str) -> None:
+    conn = connect(db_path)
+    try:
+        pruned = prune(conn, datetime.now(timezone.utc))
+    finally:
+        conn.close()
+    if pruned.undo_copies or pruned.ranking_items or pruned.sessions:
+        print(
+            f"[retention] removed {pruned.undo_copies} expired undo copies, "
+            f"{pruned.ranking_items} old rule-job snapshots and {pruned.sessions} expired sessions",
+            flush=True,
+        )

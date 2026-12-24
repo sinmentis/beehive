@@ -380,6 +380,13 @@ _EN = {
     "web.workspace.watch.select_all_short": "Select all",
     "web.workspace.watch.selected": "Selected: {count}",
     "web.workspace.watch.unwatch": "Stop watching",
+    "web.workspace.ranking_items_failed": {
+        "one": "{count} item could not be ranked and is left without a score: \"{title}\" ({error}). The other items in this channel were not affected.",
+        "other": "{count} items could not be ranked and are left without a score, for example \"{title}\" ({error}). The other items in this channel were not affected.",
+    },
+    "web.research.run_error.all_sources_failed": "Every source failed, so nothing new was collected. The earlier conclusion is unchanged. Try refreshing again later.",
+    "web.workspace.runs.failed_sources": "Sources with errors: {sources}",
+    "web.workspace.session.failed_sources": "Some sources had errors in the search behind this conclusion, so it may be missing something: {sources}",
 }
 
 _ZH = {
@@ -753,6 +760,13 @@ _ZH = {
     "web.workspace.watch.select_all_short": "全选",
     "web.workspace.watch.selected": "已选 {count} 个",
     "web.workspace.watch.unwatch": "取消关注",
+    "web.workspace.ranking_items_failed": {
+        "one": "有 {count} 条内容无法排序，暂时没有评分：「{title}」（{error}）。该频道的其他内容不受影响。",
+        "other": "有 {count} 条内容无法排序，暂时没有评分，例如「{title}」（{error}）。该频道的其他内容不受影响。",
+    },
+    "web.research.run_error.all_sources_failed": "所有来源都出错了，没有收集到新内容。之前的结论保持不变，请稍后再刷新。",
+    "web.workspace.runs.failed_sources": "出错的来源：{sources}",
+    "web.workspace.session.failed_sources": "得出这个结论的那次搜索中，有些来源出错，内容可能不完整：{sources}",
 }
 
 _JA = {
@@ -1126,6 +1140,13 @@ _JA = {
     "web.workspace.watch.select_all_short": "すべて選択",
     "web.workspace.watch.selected": "{count} 件を選択中",
     "web.workspace.watch.unwatch": "ウォッチを解除",
+    "web.workspace.ranking_items_failed": {
+        "one": "{count} 件をランキングできず、スコアなしのままです：「{title}」（{error}）。このチャンネルの他の項目には影響ありません。",
+        "other": "{count} 件をランキングできず、スコアなしのままです。例：「{title}」（{error}）。このチャンネルの他の項目には影響ありません。",
+    },
+    "web.research.run_error.all_sources_failed": "すべてのソースでエラーが発生し、新しい情報を集められませんでした。以前の統合結果はそのままです。時間をおいて更新してください。",
+    "web.workspace.runs.failed_sources": "エラーのあったソース：{sources}",
+    "web.workspace.session.failed_sources": "この統合結果のもとになった検索で一部のソースにエラーがあり、内容が欠けている可能性があります：{sources}",
 }
 
 _KO = {
@@ -1499,6 +1520,13 @@ _KO = {
     "web.workspace.watch.select_all_short": "모두 선택",
     "web.workspace.watch.selected": "{count}개 선택됨",
     "web.workspace.watch.unwatch": "관심 해제",
+    "web.workspace.ranking_items_failed": {
+        "one": "항목 {count}개의 순위를 매기지 못해 점수가 없습니다: \"{title}\" ({error}). 이 채널의 다른 항목은 영향을 받지 않았습니다.",
+        "other": "항목 {count}개의 순위를 매기지 못해 점수가 없습니다. 예: \"{title}\" ({error}). 이 채널의 다른 항목은 영향을 받지 않았습니다.",
+    },
+    "web.research.run_error.all_sources_failed": "모든 소스에서 오류가 발생해 새로 수집한 내용이 없습니다. 이전 종합 결과는 그대로입니다. 나중에 다시 새로 고침하세요.",
+    "web.workspace.runs.failed_sources": "오류가 난 소스: {sources}",
+    "web.workspace.session.failed_sources": "이 종합 결과의 바탕이 된 검색에서 일부 소스에 오류가 있어 내용이 빠졌을 수 있습니다: {sources}",
 }
 
 _ES = {
@@ -1878,6 +1906,13 @@ _ES = {
     "web.workspace.watch.select_all_short": "Seleccionar todo",
     "web.workspace.watch.selected": "Seleccionados: {count}",
     "web.workspace.watch.unwatch": "Dejar de seguir",
+    "web.workspace.ranking_items_failed": {
+        "one": "{count} elemento no se pudo clasificar y se queda sin puntuación: «{title}» ({error}). Los demás elementos de este canal no se vieron afectados.",
+        "other": "{count} elementos no se pudieron clasificar y se quedan sin puntuación, por ejemplo «{title}» ({error}). Los demás elementos de este canal no se vieron afectados.",
+    },
+    "web.research.run_error.all_sources_failed": "Todas las fuentes fallaron, así que no se recopiló nada nuevo. La síntesis anterior no cambia. Vuelve a actualizar más tarde.",
+    "web.workspace.runs.failed_sources": "Fuentes con errores: {sources}",
+    "web.workspace.session.failed_sources": "Algunas fuentes fallaron en la búsqueda en la que se basa esta síntesis, así que puede faltar información: {sources}",
 }
 
 _FR = {
@@ -2257,6 +2292,13 @@ _FR = {
     "web.workspace.watch.select_all_short": "Tout sélectionner",
     "web.workspace.watch.selected": "Sélectionnés\u00a0: {count}",
     "web.workspace.watch.unwatch": "Ne plus suivre",
+    "web.workspace.ranking_items_failed": {
+        "one": "{count} élément n’a pas pu être classé et reste sans score : « {title} » ({error}). Les autres éléments de ce canal ne sont pas touchés.",
+        "other": "{count} éléments n’ont pas pu être classés et restent sans score, par exemple « {title} » ({error}). Les autres éléments de ce canal ne sont pas touchés.",
+    },
+    "web.research.run_error.all_sources_failed": "Toutes les sources ont échoué, rien de nouveau n’a donc été collecté. La synthèse précédente reste inchangée. Réessayez d’actualiser plus tard.",
+    "web.workspace.runs.failed_sources": "Sources en erreur : {sources}",
+    "web.workspace.session.failed_sources": "Certaines sources ont échoué lors de la recherche à l’origine de cette synthèse, il peut donc manquer des informations : {sources}",
 }
 
 _DE = {
@@ -2633,6 +2675,13 @@ _DE = {
     "web.workspace.watch.select_all_short": "Alle auswählen",
     "web.workspace.watch.selected": "Ausgewählt: {count}",
     "web.workspace.watch.unwatch": "Nicht mehr beobachten",
+    "web.workspace.ranking_items_failed": {
+        "one": "{count} Eintrag konnte nicht bewertet werden und bleibt ohne Punktzahl: „{title}“ ({error}). Die anderen Einträge dieses Kanals sind nicht betroffen.",
+        "other": "{count} Einträge konnten nicht bewertet werden und bleiben ohne Punktzahl, zum Beispiel „{title}“ ({error}). Die anderen Einträge dieses Kanals sind nicht betroffen.",
+    },
+    "web.research.run_error.all_sources_failed": "Alle Quellen sind fehlgeschlagen, daher wurde nichts Neues gesammelt. Die bisherige Synthese bleibt unverändert. Versuchen Sie es später erneut.",
+    "web.workspace.runs.failed_sources": "Quellen mit Fehlern: {sources}",
+    "web.workspace.session.failed_sources": "Bei der Suche zu dieser Synthese gab es bei einigen Quellen Fehler, daher kann etwas fehlen: {sources}",
 }
 
 CATALOGS = {"en": _EN, "zh-CN": _ZH, "ja": _JA, "ko": _KO, "es": _ES, "fr": _FR, "de": _DE}

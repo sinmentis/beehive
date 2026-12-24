@@ -206,6 +206,18 @@ def test_an_article_local_update_or_event_time_is_not_a_publication(time_markup)
     assert result.document.raw_metadata["source_capture"]["publication"] is None
 
 
+@pytest.mark.parametrize("charset", ["utf-8", "windows-1252"])
+def test_a_page_is_read_in_the_charset_its_own_meta_names(charset):
+    page = (
+        f'<html><head><meta charset="{charset}"></head><body><article><h1>Fixture release</h1><p>'
+        + "The party\u2019s caf\u00e9 plan \u2013 its first \u2013 is described in this release. " * 5
+        + "</p></article></body></html>")
+    result, _ = _hydrate(page.encode(charset))
+    assert result.status is CivicHydrationStatus.HYDRATED
+    assert "\ufffd" not in result.document.excerpt
+    assert "The party\u2019s caf\u00e9 plan" in result.document.excerpt
+
+
 @pytest.mark.parametrize("kind", [
     ConnectorHttpErrorKind.ACCESS_DENIED, ConnectorHttpErrorKind.TOO_LARGE,
     ConnectorHttpErrorKind.NOT_FOUND,

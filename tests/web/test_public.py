@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
+from lxml.html import fromstring
 
 from beehive.auth.tokens import sign_session_id
 from beehive.channels.product_category import ProductCategory
@@ -586,7 +587,7 @@ def test_channel_drilldown_shows_land_sea_collection_source_label_and_discount(
     assert byline.group(1).startswith("Teva · ")
     assert byline.group(1).endswith("land-sea.co.nz")
     assert '<s class="price-was">189</s>' in resp.text
-    assert '<span class="price-off">20% off</span>' in resp.text  # round((189-152)/189*100)
+    assert '<span class="price-off">19% off</span>' in resp.text  # (189-152)/189 is 19.6%, rounded down
 
 
 def test_channel_drilldown_land_sea_collection_item_not_on_sale_shows_vendor(
@@ -2819,10 +2820,10 @@ def test_archive_filters_by_search_query_param(conn, client):
 
 def test_dashboard_logo_links_to_home(client):
     resp = client.get("/")
-    assert re.search(
-        r'<a class="adm-brand" href="/" aria-label="[^"]+ home \(Version [^"]+\)">',
-        resp.text,
-    )
+    brand, = fromstring(resp.text).xpath('//a[@class="adm-brand"]')
+    assert (brand.get("href"), brand.get("title")) == ("/", "Beehive home")
+    # Named by its visible text, so a voice command for what is on screen finds it.
+    assert brand.get("aria-label") is None
     assert (
         '<a href="/" aria-current="page"><span class="no">1</span><span>Featured</span>'
         in resp.text

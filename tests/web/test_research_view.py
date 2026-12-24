@@ -265,9 +265,13 @@ def test_build_conversation_view_disables_submit_when_synthesis_is_stale(conn, s
     stale_document = build_document(conn, create_synthesis(
         conn, session_id, old_revision.id, SufficiencyState.PARTIAL, (claim,), "gpt-5", "en",
         T0))
-    # A later curation rebuilds the Evidence State Revision -- no new synthesis exists for it.
-    create_evidence_state_revision(conn, session_id, snapshot_id, [item_id], T0)
     session = get_research_session(conn, session_id)
+    # A new revision with the same evidence, as a refresh that added nothing makes, changes nothing.
+    create_evidence_state_revision(conn, session_id, snapshot_id, [item_id], T0)
+    assert research_view.build_conversation_view(
+        conn, session, stale_document, False, t).can_submit is True
+    # A later curation rebuilds the Evidence State Revision -- no new synthesis exists for it.
+    create_evidence_state_revision(conn, session_id, snapshot_id, [], T0)
 
     view = research_view.build_conversation_view(conn, session, stale_document, False, t)
     assert view.can_submit is False

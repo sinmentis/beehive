@@ -15,12 +15,19 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 
 from beehive.connectors.base import RawItem
-from beehive.db.connection import write_transaction
+from beehive.db.connection import commit_unless_nested, write_transaction
+from beehive.text_search import fold, is_chinese
+
+# How often the AI may fail to rank one item on its own before the collector stops retrying it.
+MAX_RANKING_FAILURES = 5
+# SQLite binds at most 32,766 values per statement; stay well under it.
+_ID_CHUNK = 900
 
 
 def _serialize_metadata(raw_metadata: dict) -> str:
@@ -120,7 +127,8 @@ def upsert_refreshable_item(
         conn.execute(
             "UPDATE items SET title = ?, url = ?, body = ?, created_at = ?, "
             "raw_metadata = ?, fetched_at = strftime('%Y-%m-%dT%H:%M:%S', 'now'), "
-            "ai_score = NULL, ai_summary = NULL, ai_rationale = NULL, is_read = 0 "
+            "ai_score = NULL, ai_summary = NULL, ai_rationale = NULL, ranking_failures = 0, "
+            "is_read = 0 "
             "WHERE id = ?",
             (
                 raw_item.title,
@@ -262,6 +270,7 @@ def upsert_mutable_item(
                 "ai_score = NULL",
                 "ai_summary = NULL",
                 "ai_rationale = NULL",
+                "ranking_failures = 0",
                 "fetched_at = ?",
             ]
             params.append(now_iso)
@@ -400,7 +409,7 @@ def update_ai_ranking(
     rationale: str,
 ) -> None:
     conn.execute(
-        "UPDATE items SET ai_score = ?, ai_summary = ?, ai_rationale = ? "
+        "UPDATE items SET ai_score = ?, ai_summary = ?, ai_rationale = ?, ranking_failures = 0 "
         "WHERE source_id = ? AND external_id = ?",
         (score, summary, rationale, source_id, external_id),
     )
@@ -411,10 +420,24 @@ def update_ai_ranking_by_id(
     conn: sqlite3.Connection, item_id: int, score: float, summary: str, rationale: str
 ) -> None:
     conn.execute(
-        "UPDATE items SET ai_score = ?, ai_summary = ?, ai_rationale = ? WHERE id = ?",
+        "UPDATE items SET ai_score = ?, ai_summary = ?, ai_rationale = ?, ranking_failures = 0 "
+        "WHERE id = ?",
         (score, summary, rationale, item_id),
     )
-    conn.commit()
+    commit_unless_nested(conn)
+
+
+def record_ranking_failure(conn: sqlite3.Connection, item_id: int) -> int:
+    """Count one failed attempt to rank this item on its own while the model was answering, and
+    return the new count. At MAX_RANKING_FAILURES the item leaves the ranking backlog until its
+    content changes or the Owner applies the Channel's rules."""
+    row = conn.execute(
+        "UPDATE items SET ranking_failures = ranking_failures + 1 WHERE id = ? "
+        "RETURNING ranking_failures",
+        (item_id,),
+    ).fetchone()
+    commit_unless_nested(conn)
+    return row[0] if row is not None else 0
 
 
 # ============================================================================
@@ -539,7 +562,8 @@ def list_by_channel(
 
 
 def list_unranked_by_channel(conn: sqlite3.Connection, channel_id: int) -> list[dict]:
-    """The Channel's ranking backlog: current items the AI has not scored yet.
+    """The Channel's ranking backlog: current items the AI has not scored yet, except those it
+    failed on MAX_RANKING_FAILURES times on their own.
 
     Same shape as list_by_channel, but the ai_score IS NULL filter runs in SQL. The collector
     used to load every item in the Channel (decoding each one's raw_metadata JSON) and then throw
@@ -553,9 +577,9 @@ def list_unranked_by_channel(conn: sqlite3.Connection, channel_id: int) -> list[
         "JOIN channels ON channels.id = sources.channel_id "
         "LEFT JOIN votes ON votes.item_id = items.id "
         "WHERE sources.channel_id = ? AND items.superseded_at IS NULL "
-        "AND items.ai_score IS NULL "
+        "AND items.ai_score IS NULL AND items.ranking_failures < ? "
         "ORDER BY items.id ASC",
-        (channel_id,),
+        (channel_id, MAX_RANKING_FAILURES),
     ).fetchall()
     return [_row_to_dict(r) for r in rows]
 
@@ -618,6 +642,21 @@ def mark_unread(conn: sqlite3.Connection, item_id: int) -> None:
     conn.commit()
 
 
+def mark_items_read(conn: sqlite3.Connection, item_ids: Sequence[int]) -> list[int]:
+    """Marks these items read, returning the ids that were unread for batch recovery."""
+    marked: list[int] = []
+    with write_transaction(conn):
+        for start in range(0, len(item_ids), _ID_CHUNK):
+            chunk = item_ids[start : start + _ID_CHUNK]
+            placeholders = ",".join("?" * len(chunk))
+            marked += (row[0] for row in conn.execute(
+                "UPDATE items SET is_read = 1 WHERE is_read = 0 "
+                f"AND id IN ({placeholders}) RETURNING id",
+                chunk,
+            ).fetchall())
+    return marked
+
+
 def mark_channel_read(
     conn: sqlite3.Connection, channel_id: int, *,
     published_from: str | None = None, published_to: str | None = None,
@@ -646,6 +685,33 @@ def delete_by_channel(conn: sqlite3.Connection, channel_id: int) -> int:
     )
     conn.commit()
     return cur.rowcount
+
+
+def _text_where(term: str, *columns: str) -> tuple[str, list]:
+    """A filter for the rows where any of `columns` contains `term`, whatever its case or accents."""
+    folded = fold(term)
+    # SQLite's own substring test is ten times faster, and right where there is nothing to fold.
+    matches = "instr({}, ?)" if is_chinese(folded) else "search_contains({}, ?)"
+    any_column = " OR ".join(matches.format(column) for column in columns)
+    return f"({any_column})", [folded] * len(columns)
+
+
+def _items_by_id(conn: sqlite3.Connection, item_ids: Sequence[int]) -> list[dict]:
+    """One page of items with what a story row shows, in the order given."""
+    placeholders = ",".join("?" * len(item_ids))
+    rows = conn.execute(
+        "SELECT items.*, sources.type AS source_type, sources.config AS source_config, "
+        "channels.name AS channel_name, channels.id AS item_channel_id, "
+        "channels.kind AS channel_kind, "
+        "votes.value AS vote_value, votes.reason AS vote_reason "
+        "FROM items JOIN sources ON sources.id = items.source_id "
+        "JOIN channels ON channels.id = sources.channel_id "
+        "LEFT JOIN votes ON votes.item_id = items.id "
+        f"WHERE items.id IN ({placeholders})",
+        list(item_ids),
+    ).fetchall()
+    found = {row["id"]: _row_to_dict(row) for row in rows}
+    return [found[item_id] for item_id in item_ids if item_id in found]
 
 
 def _archive_where(
@@ -693,14 +759,13 @@ def _archive_where(
     elif read_filter is not None:
         where.append(f"({read_filter} OR items.id = ?)")
         params.append(keep_item_id)
-    if search:
-        # falsy check (not `is not None`): an empty search string from a blank form field
-        # must behave like "no search filter", not "match nothing"
-        where.append(
-            "(items.title LIKE ? OR items.ai_summary LIKE ? OR items.body LIKE ?)"
-        )
-        like_pattern = f"%{search}%"
-        params.extend([like_pattern, like_pattern, like_pattern])
+    term = (search or "").strip()
+    if term:
+        # A blank form field means "no search filter", not "match nothing".
+        text_where, text_params = _text_where(
+            term, "items.title", "items.ai_summary", "items.body")
+        where.append(text_where)
+        params.extend(text_params)
     return " AND ".join(where), params
 
 
@@ -731,31 +796,15 @@ def list_archive(
         keep_item_id=keep_item_id,
     )
 
-    total = conn.execute(
-        f"SELECT COUNT(*) FROM items JOIN sources ON sources.id = items.source_id "
+    # Matching a search is the slow part, so it runs once: every match here, then the page's rows.
+    matches = [row[0] for row in conn.execute(
+        f"SELECT items.id FROM items JOIN sources ON sources.id = items.source_id "
         f"JOIN channels ON channels.id = sources.channel_id "
-        f"WHERE {where_clause}",
+        f"WHERE {where_clause} ORDER BY items.fetched_at DESC, items.id DESC",
         params,
-    ).fetchone()[0]
+    )]
     offset = (page - 1) * page_size
-    if offset >= total:
-        # A page past the end has no rows, however far past; SQLite could not even take its
-        # offset once it passes 64 bits.
-        return [], total
-
-    rows = conn.execute(
-        f"SELECT items.*, sources.type AS source_type, sources.config AS source_config, "
-        f"channels.name AS channel_name, channels.id AS item_channel_id, "
-        f"channels.kind AS channel_kind, "
-        f"votes.value AS vote_value, votes.reason AS vote_reason "
-        f"FROM items JOIN sources ON sources.id = items.source_id "
-        f"JOIN channels ON channels.id = sources.channel_id "
-        f"LEFT JOIN votes ON votes.item_id = items.id "
-        f"WHERE {where_clause} ORDER BY items.fetched_at DESC, items.id DESC LIMIT ? OFFSET ?",
-        params + [page_size, offset],
-    ).fetchall()
-
-    return [_row_to_dict(r) for r in rows], total
+    return _items_by_id(conn, matches[offset : offset + page_size]), len(matches)
 
 
 def count_archive_by_day(
@@ -797,29 +846,9 @@ def count_archive_by_day(
 
 
 def _search_where(term: str) -> tuple[str, list]:
-    like_pattern = f"%{term}%"
-    return (
-        "items.superseded_at IS NULL AND "
-        "(items.title LIKE ? OR items.ai_summary LIKE ? OR "
-        "items.ai_rationale LIKE ? OR items.body LIKE ?)",
-        [like_pattern, like_pattern, like_pattern, like_pattern],
-    )
-
-
-def count_search_results_by_channel(conn: sqlite3.Connection, *, search: str) -> dict[int, int]:
-    """Search hits per Channel id, matching `list_search_results`."""
-    term = search.strip()
-    if not term:
-        return {}
-    where_clause, params = _search_where(term)
-    rows = conn.execute(
-        "SELECT channels.id, COUNT(*) FROM items "
-        "JOIN sources ON sources.id = items.source_id "
-        "JOIN channels ON channels.id = sources.channel_id "
-        f"WHERE {where_clause} GROUP BY channels.id",
-        params,
-    ).fetchall()
-    return {channel_id: count for channel_id, count in rows}
+    text_where, params = _text_where(
+        term, "items.title", "items.ai_summary", "items.ai_rationale", "items.body")
+    return f"items.superseded_at IS NULL AND {text_where}", params
 
 
 def list_search_results(
@@ -828,35 +857,22 @@ def list_search_results(
     search: str,
     page: int = 1,
     page_size: int = 30,
-) -> tuple[list[dict], int]:
+) -> tuple[list[dict], dict[int, int]]:
+    """One page of hits, newest first, and how many hits each Channel id has in all."""
     term = search.strip()
     if not term:
-        return [], 0
+        return [], {}
     where_clause, params = _search_where(term)
-    total = conn.execute(
-        "SELECT COUNT(*) FROM items "
+    # The text is compared once per story, for the counts and the page together.
+    hits = conn.execute(
+        "SELECT items.id, sources.channel_id FROM items "
         "JOIN sources ON sources.id = items.source_id "
-        "JOIN channels ON channels.id = sources.channel_id "
-        f"WHERE {where_clause}",
+        f"WHERE {where_clause} ORDER BY items.fetched_at DESC, items.id DESC",
         params,
-    ).fetchone()[0]
-    offset = (page - 1) * page_size
-    if offset >= total:
-        # Past the end, however far: see list_archive.
-        return [], total
-    rows = conn.execute(
-        "SELECT items.*, sources.type AS source_type, sources.config AS source_config, "
-        "channels.name AS channel_name, channels.id AS item_channel_id, "
-        "channels.kind AS channel_kind, "
-        "votes.value AS vote_value, votes.reason AS vote_reason "
-        "FROM items JOIN sources ON sources.id = items.source_id "
-        "JOIN channels ON channels.id = sources.channel_id "
-        "LEFT JOIN votes ON votes.item_id = items.id "
-        f"WHERE {where_clause} "
-        "ORDER BY items.fetched_at DESC, items.id DESC LIMIT ? OFFSET ?",
-        params + [page_size, offset],
     ).fetchall()
-    return [_row_to_dict(row) for row in rows], total
+    totals = dict(Counter(channel_id for _, channel_id in hits))
+    offset = (page - 1) * page_size
+    return _items_by_id(conn, [item_id for item_id, _ in hits[offset : offset + page_size]]), totals
 
 
 def list_dashboard_highlights(

@@ -107,7 +107,6 @@ separate reconcile_once/ReconcileResult pair for the --reconcile-once timer entr
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import functools
 import sqlite3
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -152,6 +151,11 @@ _ENV_PREFIX = "RESEARCH_WORKER_"
 # iteration instead of zero -- short enough to notice finalization completing promptly, long
 # enough to never hammer the DB connection in a tight loop.
 _POST_DEADLINE_GRACE_POLL_SECONDS = 0.1
+# Wait after a renewal that failed on a busy database: soon enough to renew before the lease ends.
+_HEARTBEAT_RETRY_SECONDS = 1.0
+# Polls in a row that may fail on the database before the fault counts as permanent, as in the
+# jobs worker (JobsWorkerConfig.database_failure_limit).
+_DATABASE_FAILURE_LIMIT = 30
 
 ConnectionFactory = Callable[[], sqlite3.Connection]
 NowFactory = Callable[[], datetime]
@@ -467,18 +471,44 @@ class ResearchWorker:
         self._maybe_refresh_model_list(now)
 
     async def run(self) -> None:
-        """Runs until request_stop() is called (or a fatal error propagates), then performs a
+        """Runs until request_stop() is called or a fatal error propagates, then performs a
         bounded graceful shutdown before returning. Always closes the coordinator connection."""
         self._ensure_coordinator_conn()
         try:
-            while not self._stopping.is_set():
-                await self.poll_once()
-                if self._stopping.is_set():
-                    break
-                await self._sleep(self._config.poll_interval_seconds)
+            try:
+                await self._poll_until_stopped()
+            except Exception as exc:
+                self._log(
+                    f"[research-worker] cannot go on ({type(exc).__name__}: {exc}); stopping")
+                try:
+                    await self._shutdown()
+                except Exception as shutdown_exc:  # noqa: BLE001 -- must not hide the fault
+                    self._log(
+                        "[research-worker] could not shut down cleanly: "
+                        f"{type(shutdown_exc).__name__}: {shutdown_exc}")
+                raise
             await self._shutdown()
         finally:
             self.close()
+
+    async def _poll_until_stopped(self) -> None:
+        """A poll that meets a database error (another process holding the write lock for longer
+        than the busy timeout, say) is tried again on the next one: ending the worker for it would
+        abandon every run in progress."""
+        failures = 0
+        while not self._stopping.is_set():
+            try:
+                await self.poll_once()
+                failures = 0
+            except sqlite3.OperationalError as exc:
+                failures += 1
+                self._log(f"[research-worker] database error, {failures} in a row: {exc}")
+                if failures >= _DATABASE_FAILURE_LIMIT:
+                    raise
+                self._ensure_coordinator_conn().rollback()
+            if self._stopping.is_set():
+                break
+            await self._sleep(self._config.poll_interval_seconds)
 
     # -- pool filling --------------------------------------------------------------------------
 
@@ -602,13 +632,17 @@ class ResearchWorker:
         live = _LiveResearchTask(
             run_id=lease.run.id, claim_token=lease.run.claim_token,
             deadline_at=lease.run.deadline_at)
-        live.task = asyncio.create_task(
-            self._supervise_research(live, lease.run.session_id, question, language_code, model))
+        live.task = asyncio.create_task(self._run_in_slot(
+            self._research_tasks, live.run_id, functools.partial(
+                self._supervise_research, live, lease.run.session_id, question, language_code,
+                model)))
         self._research_tasks[lease.run.id] = live
 
     def _spawn_chat_task(self, request: ChatRequest, language_code: str, model: str) -> None:
         live = _LiveChatTask(request_id=request.id, claim_token=request.claim_token)
-        live.task = asyncio.create_task(self._supervise_chat(live, request, language_code, model))
+        live.task = asyncio.create_task(self._run_in_slot(
+            self._chat_tasks, live.request_id, functools.partial(
+                self._supervise_chat, live, request, language_code, model)))
         self._chat_tasks[request.id] = live
 
     # -- heartbeat -----------------------------------------------------------------------------
@@ -651,23 +685,38 @@ class ResearchWorker:
         just above, before this call could even attempt to acquire (or block behind another
         writer holding) that lock. See heartbeat_research_run's own docstring. Chat requests
         have no such seam (out of this module's scope) and keep using heartbeat_chat_request's
-        plain pre-sampled-`now` signature."""
+        plain pre-sampled-`now` signature.
+
+        A renewal that fails with a database error (such as a lock held by a backup) is tried
+        again shortly: it says nothing about the claim, which is still this worker's."""
         try:
+            renewal_failed = False
             while True:
                 sleep_for = self._config.heartbeat_interval_seconds
+                if renewal_failed:
+                    sleep_for = min(sleep_for, _HEARTBEAT_RETRY_SECONDS)
                 if deadline_at is not None:
                     remaining = (deadline_at - self._clock()).total_seconds()
                     sleep_for = (
                         min(sleep_for, remaining) if remaining > 0
                         else _POST_DEADLINE_GRACE_POLL_SECONDS)
                 await self._sleep(sleep_for)
-                if kind == "research":
-                    ok = heartbeat_research_run(
-                        conn, entity_id, claim_token, self._clock(), self._config.lease_seconds,
-                        now_fn=self._clock)
-                else:
-                    ok = heartbeat_chat_request(
-                        conn, entity_id, claim_token, self._clock(), self._config.lease_seconds)
+                try:
+                    if kind == "research":
+                        ok = heartbeat_research_run(
+                            conn, entity_id, claim_token, self._clock(),
+                            self._config.lease_seconds, now_fn=self._clock)
+                    else:
+                        ok = heartbeat_chat_request(
+                            conn, entity_id, claim_token, self._clock(),
+                            self._config.lease_seconds)
+                except sqlite3.OperationalError as exc:
+                    self._log(
+                        f"[research-worker] could not renew the lease of {kind} {entity_id}, "
+                        f"trying again: {exc}")
+                    renewal_failed = True
+                    continue
+                renewal_failed = False
                 if not ok:
                     self._log(
                         f"[research-worker] {kind} {entity_id} lease lost; stopping heartbeat")
@@ -675,6 +724,33 @@ class ResearchWorker:
                     return
         except asyncio.CancelledError:
             return
+
+    async def _stop_heartbeat(self, heartbeat: asyncio.Task, conn: sqlite3.Connection) -> None:
+        """Never raises: a heartbeat that died must not keep its task's slot and connections."""
+        heartbeat.cancel()
+        try:
+            await heartbeat
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:  # noqa: BLE001 -- logged; the task itself has already ended
+            self._log(f"[research-worker] a heartbeat failed: {type(exc).__name__}: {exc}")
+        finally:
+            conn.close()
+
+    async def _run_in_slot(
+        self, live_tasks: dict, entity_id: int, supervise: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Runs one supervisor and frees its slot however it ends. An error the supervisor could
+        not record (its own database connection failed) leaves the claim to expire, and
+        reconciliation then queues the work again."""
+        try:
+            await supervise()
+        except Exception as exc:  # noqa: BLE001 -- one task's failure must not crash the worker
+            self._log(
+                f"[research-worker] task {entity_id} ended without recording its result: "
+                f"{type(exc).__name__}: {exc}")
+        finally:
+            live_tasks.pop(entity_id, None)
 
     # -- research task supervision -------------------------------------------------------------
 
@@ -709,11 +785,7 @@ class ResearchWorker:
                 f"[research-worker] research run {live.run_id} finished: {outcome.status.value} "
                 f"(rounds={outcome.rounds_completed})")
         finally:
-            heartbeat.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await heartbeat
-            hb_conn.close()
-            self._research_tasks.pop(live.run_id, None)
+            await self._stop_heartbeat(heartbeat, hb_conn)
 
     def _fail_research_run(self, run_id: int, claim_token: str, exc: BaseException) -> None:
         error_code, detail = _classify_error(exc)
@@ -731,11 +803,12 @@ class ResearchWorker:
     async def _supervise_chat(
         self, live: _LiveChatTask, request: ChatRequest, language_code: str, model: str,
     ) -> None:
+        # Both connections before the heartbeat starts, so that a failure to open one leaves none.
         hb_conn = self._connection_factory()
+        task_conn = self._connection_factory()
         heartbeat = asyncio.create_task(self._heartbeat_loop(
             kind="chat", entity_id=live.request_id, claim_token=live.claim_token, conn=hb_conn,
             on_lost=lambda: live.task.cancel()))
-        task_conn = self._connection_factory()
         try:
             localizer = localizer_for(language_code)
             reply = await self._chat_processor(
@@ -762,12 +835,8 @@ class ResearchWorker:
                 f"[research-worker] chat request {live.request_id} completed reply "
                 f"{reply.id}")
         finally:
-            heartbeat.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await heartbeat
-            hb_conn.close()
             task_conn.close()
-            self._chat_tasks.pop(live.request_id, None)
+            await self._stop_heartbeat(heartbeat, hb_conn)
 
     def _fail_chat_request(
         self, conn: sqlite3.Connection, request_id: int, claim_token: str, exc: BaseException,

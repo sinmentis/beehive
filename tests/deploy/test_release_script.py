@@ -35,8 +35,17 @@ _FAKE_PODMAN = textwrap.dedent(
             json.dump(state, handle)
 
     if args[0] == "build":
-        state["build_args"] = args[1:]
+        state.setdefault("builds", []).append(args[1:])
         save()
+    elif args[0] == "run":
+        if "--mode" in args:  # the migration
+            sys.exit(0)
+        code = args[-1]
+        known, compatible = state["schemas"].get(resolve(args[2]), (None, None))
+        value = compatible if "COMPATIBLE" in code else known
+        if value is None:
+            sys.exit(1)
+        print(value)
     elif args[:2] == ["image", "exists"]:
         sys.exit(0 if resolve(args[2]) else 1)
     elif args[:2] == ["image", "inspect"]:
@@ -100,8 +109,17 @@ def harness(tmp_path):
     for tool in (podman, systemctl, curl):
         tool.chmod(0o755)
 
-    def setup(tags: dict[str, str]) -> None:
+    quadlets = tmp_path / "quadlets"
+
+    def setup(tags: dict[str, str], *, civic: str | None = None, schemas=None) -> None:
+        """`civic` is the Image= of the installed Civic units; `schemas` maps an image id to its
+        schema version and its oldest compatible one."""
+        if civic is not None:
+            quadlets.mkdir()
+            for unit in ("beehive-civic", "beehive-civic-maintenance"):
+                (quadlets / f"{unit}.container").write_text(f"[Container]\nImage={civic}\n")
         state.write_text(json.dumps({
+            "schemas": schemas or {},
             "tags": {f"{_IMAGE}:{tag}": image_id for tag, image_id in tags.items()},
             "images": sorted(set(tags.values()) | {"orphan"}),
         }))
@@ -115,6 +133,7 @@ def harness(tmp_path):
             "BEEHIVE_SYSTEMCTL": str(systemctl),
             "BEEHIVE_CURL": str(curl),
             "BEEHIVE_SETTLE_SECONDS": "0",
+            "BEEHIVE_QUADLET_DIR": str(quadlets),
         }
         return subprocess.run(
             ["bash", str(_SCRIPT), *args], env=env, capture_output=True, text=True,
@@ -130,9 +149,10 @@ def harness(tmp_path):
     return setup, run, tags, images, calls
 
 
-def test_build_tags_the_package_version_and_keeps_commit_provenance(harness):
+@pytest.mark.parametrize("civic", [None, f"{_IMAGE}:civic", f"{_IMAGE}:own-7"])
+def test_build_tags_the_package_version_and_keeps_commit_provenance(harness, civic):
     setup, run, _, _, calls = harness
-    setup({})
+    setup({}, civic=civic)
     revision = "abc1234" + "0" * 33
     git = calls.parent / "bin" / "git"
     git.write_text(
@@ -153,12 +173,19 @@ def test_build_tags_the_package_version_and_keeps_commit_provenance(harness):
     assert result.returncode == 0, result.stderr
     version = tomllib.loads((_SCRIPT.parent.parent / "pyproject.toml").read_text())["project"]["version"]
     assert result.stdout.strip() == version
-    args = json.loads((calls.parent / "podman.json").read_text())["build_args"]
+    args, *civic_builds = json.loads((calls.parent / "podman.json").read_text())["builds"]
     assert args[args.index("--build-arg") + 1] == f"BEEHIVE_REVISION={revision}"
     assert args[args.index("--label") + 1] == f"org.opencontainers.image.revision={revision}"
     assert f"org.opencontainers.image.version={version}" in args
     assert f"{_IMAGE}:{version}" in args
     assert f"{_IMAGE}:{revision[:7]}" in args
+
+    assert len(civic_builds) == (0 if civic is None else 1)
+    for build in civic_builds:
+        assert build[build.index("-f") + 1] == "deploy/Containerfile.civic"
+        assert f"{_IMAGE}:civic-{version}" in build
+        assert f"{_IMAGE}:civic-{revision[:7]}" in build
+        assert f"org.opencontainers.image.revision={revision}" in build
 
 
 def test_promote_keeps_the_previous_image_as_rollback(harness):
@@ -168,7 +195,7 @@ def test_promote_keeps_the_previous_image_as_rollback(harness):
     result = run("promote", "abc1234")
 
     assert result.returncode == 0, result.stderr
-    assert tags() == {"latest": "bbb", "rollback": "aaa", "abc1234": "bbb"}
+    assert tags() == {"latest": "bbb", "rollback": "aaa", "abc1234": "bbb", "good": "bbb"}
     log = calls.read_text()
     assert "restart beehive-research.service beehive-jobs.service beehive-web.service" in log
     assert "is-active --quiet beehive-jobs.service" in log
@@ -181,7 +208,7 @@ def test_promote_rollback_swaps_back_to_the_previous_image(harness):
     result = run("promote", "rollback")
 
     assert result.returncode == 0, result.stderr
-    assert tags() == {"latest": "good", "rollback": "bad"}
+    assert tags() == {"latest": "good", "rollback": "bad", "good": "good"}
 
 
 def test_prune_removes_only_unused_release_images(harness):
@@ -247,3 +274,95 @@ def test_promote_fails_when_a_worker_keeps_restarting_on_the_new_image(harness):
 
     assert result.returncode != 0
     assert "beehive-jobs.service restarted on the new image" in result.stderr
+
+
+def test_promote_and_rollback_move_the_civic_image_with_the_rest(harness):
+    """Civic shares the database, so an old Civic image stops at the first incompatible schema."""
+    setup, run, tags, _, _ = harness
+    setup({"latest": "aaa", "civic": "caa", "1.4.0": "bbb", "civic-1.4.0": "cbb"},
+          civic=f"{_IMAGE}:civic")
+
+    assert run("promote", "1.4.0").returncode == 0
+    assert (tags()["civic"], tags()["civic-rollback"]) == ("cbb", "caa")
+
+    assert run("promote", "rollback").returncode == 0
+    assert (tags()["latest"], tags()["civic"], tags()["civic-rollback"]) == ("aaa", "caa", "cbb")
+
+
+def test_promote_refuses_a_release_without_its_civic_image(harness):
+    setup, run, tags, _, _ = harness
+    before = {"latest": "aaa", "civic": "caa", "1.4.0": "bbb"}
+    setup(before, civic=f"{_IMAGE}:civic")
+
+    result = run("promote", "1.4.0")
+
+    assert result.returncode != 0
+    assert "no image localhost/beehive:civic-1.4.0" in result.stderr
+    assert tags() == before
+
+
+def test_a_civic_unit_with_its_own_tag_is_checked_but_never_moved(harness):
+    setup, run, tags, _, calls = harness
+    before = {"latest": "aaa", "1.4.0": "bbb", "civic-1.4.0": "cbb", "own-7": "old"}
+    setup(before, civic=f"{_IMAGE}:own-7",
+          schemas={"bbb": (10, 10), "cbb": (10, 10), "old": (8, 1)})
+
+    migrated = run("migrate", "1.4.0")
+    assert migrated.returncode == 0, migrated.stderr
+    assert "own-7, which cannot open the database" in migrated.stderr
+    refused = run("promote", "1.4.0")
+    assert refused.returncode != 0
+    assert "beehive:civic-1.4.0" in refused.stderr
+    assert tags() == before
+
+    # The owner points the units at this release's Civic image; its tag is still theirs to move.
+    for unit in (calls.parent / "quadlets").iterdir():
+        unit.write_text(f"[Container]\nImage={_IMAGE}:civic-1.4.0\n")
+    result = run("promote", "1.4.0")
+    assert result.returncode == 0, result.stderr
+    assert "civic" not in tags() and tags()["civic-1.4.0"] == "cbb"
+
+
+def test_an_unusable_civic_image_never_blocks_a_rollback(harness):
+    setup, run, tags, _, _ = harness
+    setup({"latest": "bad", "rollback": "good", "good": "good"},
+          civic=f"{_IMAGE}:own-7", schemas={"good": (10, 10)})  # the units' image is gone
+
+    result = run("promote", "rollback")
+
+    assert result.returncode == 0, result.stderr
+    assert tags()["latest"] == "good"
+    assert "own-7, which cannot open" in result.stderr
+
+
+def test_an_image_that_failed_its_checks_never_replaces_the_rollback(harness):
+    setup, run, tags, images, calls = harness
+    setup({"latest": "good13", "1.3.0": "good13", "1.4.0": "bad14", "1.4.1": "fix"})
+    systemctl = calls.parent / "bin" / "systemctl"
+    healthy = systemctl.read_text()
+    systemctl.write_text('#!/bin/sh\ncase "$*" in *is-active*) exit 1;; esac\n')
+
+    assert run("promote", "1.4.0").returncode != 0
+    systemctl.write_text(healthy)
+    assert run("promote", "1.4.1").returncode == 0
+    assert run("prune").returncode == 0
+
+    assert (tags()["latest"], tags()["rollback"]) == ("fix", "good13")
+    assert "good13" in images() and "bad14" not in images()
+
+
+def test_prune_keeps_every_image_the_civic_units_need(harness):
+    setup, run, tags, images, _ = harness
+    setup({"latest": "new", "rollback": "old", "civic": "cnew", "civic-rollback": "cold",
+           "civic-1.2.0": "cnew", "civic-1.1.0": "cold", "civic-1.0.0": "cstale"},
+          civic=f"{_IMAGE}:civic")
+    assert run("prune").returncode == 0
+    assert "civic-1.0.0" not in tags() and "cstale" not in images()
+    assert {"civic-1.2.0", "civic-1.1.0"} <= set(tags())
+
+
+def test_prune_keeps_a_release_tag_an_installed_civic_unit_names(harness):
+    setup, run, tags, images, _ = harness
+    setup({"latest": "new", "5f324c5": "pinned", "1.0.0": "stale"}, civic=f"{_IMAGE}:5f324c5")
+    assert run("prune").returncode == 0
+    assert tags()["5f324c5"] == "pinned" and "stale" not in images()

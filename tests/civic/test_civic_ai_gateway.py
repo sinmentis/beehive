@@ -72,9 +72,15 @@ def test_a_timeout_is_a_typed_model_error(monkeypatch):
     assert exc.value.error_code == "model_timeout"
 
 
-def test_a_provider_failure_is_a_typed_model_error(monkeypatch):
+@pytest.mark.parametrize("failure", [
+    RuntimeError("Copilot SDK returned no response before going idle"),
+    Exception("Session error: 429 rate limited"),
+    ExceptionGroup("stop failed", [OSError("process exited")]),
+])
+def test_a_provider_failure_is_a_typed_model_error(monkeypatch, failure):
+    """The SDK reports a rate limit as a bare Exception; that must not end the whole Run."""
     async def fake(prompt, *, model, timeout, **kwargs):
-        raise RuntimeError("Copilot SDK returned no response before going idle")
+        raise failure
 
     import beehive.ai.llm_client as llm_client
 
@@ -82,6 +88,17 @@ def test_a_provider_failure_is_a_typed_model_error(monkeypatch):
     with pytest.raises(CivicModelError) as exc:
         asyncio.run(CopilotCivicGateway().complete(_request()))
     assert exc.value.error_code == "model_provider_error"
+
+
+def test_cancellation_is_not_a_model_error(monkeypatch):
+    async def fake(prompt, *, model, timeout, **kwargs):
+        raise asyncio.CancelledError
+
+    import beehive.ai.llm_client as llm_client
+
+    monkeypatch.setattr(llm_client, "run_data_only_prompt", fake)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(CopilotCivicGateway().complete(_request()))
 
 
 def test_a_reused_client_is_forwarded_but_changes_nothing_else(monkeypatch):

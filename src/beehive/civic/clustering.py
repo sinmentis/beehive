@@ -5,6 +5,14 @@ Parliament record behind it and two mastheads writing it up -- and each arrives 
 `CivicDocument`. Publishing four statements about one event would be wrong, so the documents are
 grouped first and each group becomes exactly one Candidate.
 
+Similar words are not enough for that. "Crimes Amendment Bill passes first reading" and "...
+passes third reading" share nearly all of theirs, and merging them would lose one for good,
+because every document of a cluster is consumed with it. So documents whose titles contradict
+each other, or that belong to different parties, never share a cluster
+(`_different_developments`). A title that only says more or less than another is no contradiction:
+publication-time novelty checks recognize few kinds of event, so most stories split here would be
+published twice.
+
 Three properties are what make this safe to run twice:
 
 * **Order independence.** The input is canonically ordered before any grouping happens, so the
@@ -26,15 +34,65 @@ Pure: no clock, no database, no network. Documents are never mutated or retained
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Iterable, Sequence
+from typing import Callable, Iterable, Sequence
 
 from beehive.civic.documents import CivicDocument
-from beehive.title_similarity import DEFAULT_SIMILARITY_THRESHOLD, group_by_title_similarity
+from beehive.civic.generation import numeric_tokens
+from beehive.title_similarity import (DEFAULT_SIMILARITY_THRESHOLD, group_by_title_similarity,
+                                      tokenize_title)
 
 # Plan 7.4: candidate clusters per run.
 MAX_CLUSTERS_PER_RUN = 25
+
+def _one_meaning(*words: str) -> dict[str, frozenset[str]]:
+    return {word: frozenset({word}) for word in words}
+
+
+def _regions(**cities_by_region: tuple[str, ...]) -> dict[str, frozenset[str]]:
+    """A city means itself. A region also means each of its cities, so "Otago" and "Dunedin" can
+    be one story while "Queenstown" and "Dunedin" cannot."""
+    return {
+        **_one_meaning(*(city for cities in cities_by_region.values() for city in cities)),
+        **{region: frozenset({region, *cities}) for region, cities in cities_by_region.items()},
+    }
+
+
+_FOR, _AGAINST = frozenset({"for"}), frozenset({"against"})
+
+# Title words that tell two otherwise identical headlines apart, each mapped to what it says.
+# Two titles differ on a group only when both use it and share no meaning, so a headline that
+# simply leaves the word out still joins its story. "May" is left out because it is also a verb;
+# any other month beside it is enough. The numbers in "first reading" and "third reading" are
+# compared as numbers; "final" is here because it means the third one.
+_TELLING_WORDS: tuple[dict[str, frozenset[str]], ...] = (
+    {word: frozenset({stage}) for stage, words in {
+        "introduce": ("introduced", "introduces"),
+        "pass": ("passed", "passes"),
+        "withdraw": ("withdrawn", "withdraws"),
+        "repeal": ("repeal", "repealed", "repeals"),
+    }.items() for word in words},
+    {"first": frozenset({"1"}), "second": frozenset({"2"}),
+     "third": frozenset({"3"}), "final": frozenset({"3"})},
+    {"support": _FOR, "supports": _FOR, "supported": _FOR, "backs": _FOR, "backed": _FOR,
+     "oppose": _AGAINST, "opposes": _AGAINST, "opposed": _AGAINST, "rejects": _AGAINST,
+     "rejected": _AGAINST},
+    _one_meaning(
+        "january", "february", "march", "april", "june", "july", "august", "september",
+        "october", "november", "december"),
+    _regions(
+        northland=("whangarei",), auckland=(), waikato=("hamilton",),
+        gisborne=(), taranaki=(), manawatu=(), wellington=(), nelson=(), marlborough=(),
+        canterbury=("christchurch", "timaru"), otago=("dunedin", "queenstown"),
+        southland=("invercargill",))
+    | _one_meaning("tauranga", "rotorua", "napier", "hastings", "whanganui"),
+)
+
+# The party's name is not a number, and beside "first reading" it would hide one.
+_NZ_FIRST = re.compile(r"\b(?:NZ|New Zealand) First\b", re.IGNORECASE)
+_BILL_NUMBER = re.compile(r"\bNo\.? ?(\d+)\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -117,19 +175,78 @@ def _canonical_order(documents: Iterable[CivicDocument]) -> tuple[CivicDocument,
     return tuple(ordered)
 
 
+def _stated_numbers(title: str) -> tuple[set[float], set[float]]:
+    """The years and the other numbers in a title. They are kept apart because "Election 2026:"
+    in front of one headline says nothing about the "three GP visits" in another. The range is
+    narrow so that "2,000 homes" is not taken for a year."""
+    numbers = {float(token) for token in numeric_tokens(title, include_english_words=True)}
+    years = {number for number in numbers if number.is_integer() and 2010 <= number <= 2060}
+    return years, numbers - years
+
+
+def _different_developments(
+    left: CivicDocument,
+    right: CivicDocument,
+    party_of: Callable[[CivicDocument], str | None],
+) -> bool:
+    """Whether two similar titles still report two things: they belong to two parties, name two
+    bills ("(No 2)"), contradict each other's numbers and ordinals ("first reading", "3.25%"), or
+    use opposite words from `_TELLING_WORDS`.
+
+    Numbers contradict only when each title states one that the other does not. Outlets add and
+    drop figures freely, so one title that merely says more is still the same story."""
+    if len({party_of(left), party_of(right)} - {None}) > 1:
+        return True
+    left_title, right_title = (
+        _NZ_FIRST.sub(" ", document.title) for document in (left, right))
+    if set(_BILL_NUMBER.findall(left_title)) != set(_BILL_NUMBER.findall(right_title)):
+        return True
+    if any(
+            said_left - said_right and said_right - said_left
+            for said_left, said_right in zip(
+                _stated_numbers(left_title), _stated_numbers(right_title))):
+        return True
+    left_words, right_words = tokenize_title(left_title), tokenize_title(right_title)
+    for meanings in _TELLING_WORDS:
+        said_left, said_right = (
+            frozenset().union(*(meanings[word] for word in words if word in meanings))
+            for words in (left_words, right_words))
+        if said_left and said_right and said_left.isdisjoint(said_right):
+            return True
+    return False
+
+
+def _split_developments(
+    documents: Sequence[CivicDocument],
+    party_of: Callable[[CivicDocument], str | None],
+) -> list[list[CivicDocument]]:
+    """One similar-title group, divided so that no part holds two different developments."""
+    parts: list[list[CivicDocument]] = []
+    for document in documents:
+        for part in parts:
+            if not any(_different_developments(document, member, party_of) for member in part):
+                part.append(document)
+                break
+        else:
+            parts.append([document])
+    return parts
+
+
 def cluster_civic_documents(
     documents: Iterable[CivicDocument],
     *,
     consumed_item_keys: Iterable[str] = (),
     similarity_threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
     max_clusters: int = MAX_CLUSTERS_PER_RUN,
+    party_of: Callable[[CivicDocument], str | None] = lambda document: None,
 ) -> CivicClusteringResult:
     """Group documents into one cluster per development, newest development first.
 
     `consumed_item_keys` are items a previous Run already turned into a Candidate; they are
     removed before grouping rather than after, so a story whose first article was published
     yesterday clusters on today's coverage alone instead of silently re-opening yesterday's
-    Candidate. Raises ValueError on a duplicate document rather than deduplicating it quietly:
+    Candidate. `party_of` names the one party a document belongs to, or None; documents of two
+    parties are never one development. Raises ValueError on a duplicate document rather than deduplicating it quietly:
     the same item arriving twice in one Run means a connector is repeating itself, which is a
     fault, not an input to absorb."""
     if max_clusters < 1:
@@ -142,10 +259,20 @@ def cluster_civic_documents(
         document for document in ordered if document.dedupe_key not in consumed)
 
     by_key = {document.dedupe_key: document for document in remaining}
-    groups = group_by_title_similarity(
-        ((document.dedupe_key, document.title) for document in remaining),
-        similarity_threshold=similarity_threshold,
-        min_group_size=1)
+
+    def similar(group: Iterable[CivicDocument]) -> list[list[str]]:
+        return group_by_title_similarity(
+            ((document.dedupe_key, document.title) for document in group),
+            similarity_threshold=similarity_threshold,
+            min_group_size=1)
+
+    # A part is grouped again on its own: its members may have been similar only through a
+    # document that has just been split off.
+    groups = [
+        keys
+        for group in similar(remaining)
+        for part in _split_developments([by_key[key] for key in group], party_of)
+        for keys in similar(part)]
 
     clusters = tuple(
         CivicDocumentCluster(

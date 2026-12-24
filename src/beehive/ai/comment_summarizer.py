@@ -12,14 +12,14 @@ session."""
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 
 from beehive.ai.llm_client import run_data_only_prompt
 from beehive.ai.model_selection import DEFAULT_MODEL
+from beehive.ai.structured_response import NoJsonBlockError, decode_json_block
+from beehive.ai.untrusted_text import contain
 from beehive.localization import Language
 
-_FENCE_RE = re.compile(r"```json\s*(.*?)\s*```", re.DOTALL)
 _SUMMARY_CAP = 150
 
 
@@ -37,11 +37,10 @@ class CommentSummaryParseError(ValueError):
 def _render_candidates(candidates: list[CommentCandidate]) -> str:
     blocks = []
     for candidate in candidates:
-        blocks.append(
-            f'<item id="{candidate.item_key}">\n'
+        content = contain(
             f"item_title: {candidate.title}\n"
-            f"top_comment: |\n  {candidate.comment_text}\n"
-            f"</item>")
+            f"top_comment: |\n  {candidate.comment_text}")
+        blocks.append(f'<item id="{candidate.item_key}">\n{content}\n</item>')
     return "\n".join(blocks)
 
 
@@ -75,20 +74,18 @@ chars) if it is worth showing, or an empty string "" if it is not.
 
 
 def parse_comment_summary_response(raw_text: str, expected_ids: set[str]) -> dict[str, str]:
-    match = _FENCE_RE.search(raw_text)
-    if match is None:
-        raise CommentSummaryParseError("no fenced ```json block found in LLM response")
-
     try:
-        parsed = json.loads(match.group(1))
+        parsed = decode_json_block(raw_text)
+    except NoJsonBlockError as exc:
+        raise CommentSummaryParseError("no fenced ```json block found in LLM response") from exc
     except json.JSONDecodeError as exc:
         raise CommentSummaryParseError(f"fenced block is not valid JSON: {exc}") from exc
 
     if not isinstance(parsed, dict) or "judged" not in parsed:
         raise CommentSummaryParseError("JSON block is missing the top-level 'judged' key")
 
-    entries = parsed["judged"]
-    seen_ids = {e.get("id") for e in entries if isinstance(e, dict)}
+    entries = [entry for entry in parsed["judged"] if isinstance(entry, dict)]
+    seen_ids = {str(entry.get("id")) for entry in entries}
 
     missing = expected_ids - seen_ids
     if missing:
@@ -98,7 +95,8 @@ def parse_comment_summary_response(raw_text: str, expected_ids: set[str]) -> dic
         raise CommentSummaryParseError(
             f"response has unexpected ids not in the batch: {sorted(unexpected)}")
 
-    return {entry["id"]: str(entry.get("summary", ""))[:_SUMMARY_CAP] for entry in entries}
+    return {
+        str(entry["id"]): str(entry.get("summary") or "")[:_SUMMARY_CAP] for entry in entries}
 
 
 async def summarize_comments(candidates: list[CommentCandidate], language: Language,

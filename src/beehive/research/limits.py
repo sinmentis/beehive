@@ -43,6 +43,12 @@ MAX_GAP_LENGTH = 300
 # -fails a run that overruns it rather than letting it run unbounded.
 MAX_RUN_DURATION = timedelta(minutes=20)
 
+# The end of that time belongs to sealing the evidence and writing the synthesis (two to three AI
+# calls). A run that is still collecting at its deadline fails and loses everything it found, so
+# no new round starts once less than this reserve plus one useful minute is left.
+RUN_FINALIZATION_RESERVE = timedelta(minutes=5)
+MIN_ROUND_DURATION = timedelta(minutes=1)
+
 # ResearchRun.deep_fetch_count ceiling for a single run -- the maximum number of full-article
 # deep fetches one Research Run may perform while collecting evidence.
 MAX_DEEP_FETCHES_PER_RUN = 30

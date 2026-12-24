@@ -9,6 +9,7 @@ from beehive.db.connection import connect, init_schema
 from beehive.db.items import insert_new
 from beehive.db.ranking_requests import claim_next_ranking_request, create_ranking_request
 from beehive.db.sources import create_source
+from beehive.email_routing import EmailConfigurationError
 from beehive.localization import save_language
 
 
@@ -45,6 +46,24 @@ def test_a_channel_deleted_before_its_fetch_is_skipped(db_path, capsys):
 
     cycle.assert_not_awaited()
     assert "Channel 999 no longer exists" in capsys.readouterr().out
+
+
+def test_an_invalid_environment_address_does_not_stop_fetching(db_path, monkeypatch, capsys):
+    monkeypatch.setenv("ACS_CONNECTION_STRING", "endpoint=https://acs.example.com/;accesskey=eA==")
+    monkeypatch.setenv("DIGEST_EMAIL_TO", "me@example.com, you@example.com")
+    conn = connect(db_path)
+    channel_id = create_channel(conn, "News", "profile")
+    conn.close()
+
+    with patch("beehive.collector.jobs.run_channel_cycle", new=AsyncMock()) as cycle:
+        run_fetch_job(db_path, channel_id, force=False)
+
+    cycle.assert_awaited_once()
+    assert cycle.await_args.kwargs["recipient"] is None
+    # An alert must not go to the invalid address behind the caller's back.
+    with pytest.raises(EmailConfigurationError):
+        cycle.await_args.args[2].send("subject", "text", to_addr=None)
+    assert "default email recipient is invalid" in capsys.readouterr().out
 
 
 def test_a_channel_with_an_invalid_alert_address_is_skipped_not_raised(db_path, capsys):

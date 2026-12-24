@@ -151,6 +151,116 @@ async def test_civic_model_failure_happens_before_scheduling(tmp_path, monkeypat
     conn.close()
 
 
+async def _daily_civic_job(tmp_path, monkeypatch, at, *, models=None):
+    """One start of the real daily job at `at`, with an empty source and no network."""
+    from beehive.civic import worker as worker_module
+    from beehive.civic.documents import CivicFetchResult, CivicSourceHealth
+    from scripts import run_collector
+    from tests.civic.civic_worker_support import SOURCE_ENTRY
+
+    real = worker_module.CivicWorker
+
+    async def fetch(entry, now):
+        return CivicFetchResult(
+            source_key=entry.source_key, documents=(), health=CivicSourceHealth.EMPTY,
+            fetched_at=now)
+
+    def worker(*args, **kwargs):
+        kwargs["source_entries"] = (SOURCE_ENTRY,)
+        return real(*args, source_executor=fetch, now_fn=lambda: at, **kwargs)
+
+    monkeypatch.setenv("CIVIC_SPOOL_ROOT", str(tmp_path / "spool"))
+    monkeypatch.setattr(run_collector, "_utc_now", lambda: at)
+    monkeypatch.setattr(run_collector, "require_available_civic_models", models or AsyncMock())
+    with patch("beehive.civic.worker.CivicWorker", side_effect=worker):
+        await run_collector.run_civic_cycle(str(tmp_path / "civic.db"))
+
+
+def _civic_watch_db(tmp_path):
+    from beehive.db.connection import connect, init_schema
+    from tests.civic.civic_worker_support import create_partymap_watch
+
+    conn = connect(str(tmp_path / "civic.db"))
+    init_schema(conn)
+    create_partymap_watch(conn)
+    return conn
+
+
+async def test_civic_job_fails_and_tells_the_owner_when_an_active_run_blocks_the_slot(
+    tmp_path, monkeypatch,
+):
+    from datetime import timedelta
+
+    from beehive.civic.scheduling import schedule_partymap_civic_run
+    from beehive.db.civic_notifications import list_sendable_notifications
+    from beehive.db.civic_runs import claim_civic_run, get_civic_run
+    from scripts import run_collector
+    from tests.civic.civic_worker_support import T0
+
+    conn = _civic_watch_db(tmp_path)
+    old = schedule_partymap_civic_run(conn, T0)[0].run
+    day = T0 + timedelta(days=1)
+    claim_civic_run(conn, old.id, day, 300, 3000)
+
+    with pytest.raises(run_collector._CivicReportedFailure, match="1 slot"):
+        await _daily_civic_job(tmp_path, monkeypatch, day)
+    assert [n.dedupe_key.rsplit(":", 1)[1] for n in list_sendable_notifications(conn, day)] == [
+        "blocked_active_run"]
+
+    # Started again the same day, once the old Run is gone, the job serves today's slot.
+    await _daily_civic_job(tmp_path, monkeypatch, day + timedelta(hours=1))
+    assert get_civic_run(conn, old.id).status.value == "failed"
+    assert [row["status"] for row in conn.execute(
+        "SELECT status FROM civic_runs WHERE id != ?", (old.id,))] == ["completed"]
+    conn.close()
+
+
+async def test_civic_catch_up_settles_a_run_left_pending_past_its_deadline(
+    tmp_path, monkeypatch,
+):
+    from datetime import timedelta
+
+    from beehive.civic.scheduling import schedule_partymap_civic_run
+    from beehive.db.civic_runs import claim_civic_run, get_civic_run, recover_expired_civic_runs
+    from scripts import run_collector
+    from tests.civic.civic_worker_support import T0
+
+    conn = _civic_watch_db(tmp_path)
+    daily = schedule_partymap_civic_run(conn, T0)[0].run
+    claim_civic_run(conn, daily.id, T0, 60, 600)
+    recover_expired_civic_runs(conn, T0 + timedelta(minutes=5))
+    later = T0 + timedelta(hours=2)
+    monkeypatch.setattr(run_collector, "_utc_now", lambda: later)
+    monkeypatch.setattr(run_collector, "require_available_civic_models", AsyncMock())
+    with patch("beehive.civic.worker.CivicWorker", side_effect=RuntimeError("stop")):
+        with pytest.raises(ValueError, match="failed daily Run before the recovery slot"):
+            await run_collector.run_civic_cycle(str(tmp_path / "civic.db"), catch_up_at=later)
+        assert get_civic_run(conn, daily.id).error_code == "deadline_exceeded"
+
+        later += timedelta(minutes=1)
+        with pytest.raises(RuntimeError, match="stop"):
+            await run_collector.run_civic_cycle(str(tmp_path / "civic.db"), catch_up_at=later)
+    assert conn.execute("SELECT count(*) FROM civic_runs WHERE status = 'pending'").fetchone()[0]
+    conn.close()
+
+
+async def test_civic_job_that_fails_before_a_run_exists_tells_the_owner_once_a_day(
+    tmp_path, monkeypatch,
+):
+    from beehive.civic.ai_gateway import CivicModelError
+    from beehive.db.civic_notifications import list_sendable_notifications
+    from tests.civic.civic_worker_support import T0
+
+    conn = _civic_watch_db(tmp_path)
+    missing = AsyncMock(side_effect=CivicModelError("model_unavailable", "verifier"))
+    for _ in range(2):
+        with pytest.raises(CivicModelError):
+            await _daily_civic_job(tmp_path, monkeypatch, T0, models=missing)
+    notice, = list_sendable_notifications(conn, T0)
+    assert notice.subject == "Civic daily job failed: model_unavailable"
+    conn.close()
+
+
 async def test_civic_cycle_drafts_with_vetted_model_when_global_choice_is_unvetted(
     tmp_path, monkeypatch,
 ):

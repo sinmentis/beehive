@@ -304,15 +304,53 @@ def _parse_timestamp(value: object) -> datetime | None:
         return None
 
 
-def _append_until(
-    items: dict[str, RawItem],
-    item: RawItem | None,
-    *,
-    limit: int | None,
-) -> bool:
-    if item is not None:
-        items[item.external_id] = item
-    return limit is not None and len(items) >= limit
+class _Snapshot:
+    """The listings one fetch has collected, and how many products it could not read.
+
+    A listing missing from a successful fetch is retired, so products that raised (a renamed
+    field, another currency) must not pass for products that left the sale. Only products that
+    raised count as failures; one filtered out on purpose (too small a discount, sold out) is
+    neither a failure nor a candidate."""
+
+    _MINIMUM_CANDIDATES = 10
+
+    def __init__(self, retailer: str, *, limit: int | None):
+        self._retailer = retailer
+        self._limit = limit
+        self._items: dict[str, RawItem] = {}
+        self._usable = 0
+        self._failed = 0
+        self._last_error: Exception | None = None
+
+    def add(self, item: RawItem | None) -> bool:
+        """Keeps the listing, if there is one. True once a preview has all it asked for."""
+        if item is not None:
+            self._items[item.external_id] = item
+            self._usable += 1
+        return self._limit is not None and len(self._items) >= self._limit
+
+    def skip(self, error: Exception, where: str) -> None:
+        self._failed += 1
+        self._last_error = error
+        print(f"[international_clearance:{self._retailer}] skipping product {where}: {error}")
+
+    def partial(self) -> list[RawItem]:
+        """What a preview collected before it stopped early."""
+        return list(self._items.values())
+
+    def complete(self) -> list[RawItem]:
+        """The whole sale. Raises when nothing was usable although products failed to parse, or
+        when more than half of at least _MINIMUM_CANDIDATES candidates failed."""
+        candidates = self._usable + self._failed
+        if self._failed and (
+            not self._usable
+            or (candidates >= self._MINIMUM_CANDIDATES and self._failed * 2 > candidates)
+        ):
+            raise RuntimeError(
+                f"{RETAILER_LABELS[self._retailer]} returned {self._failed} unreadable products "
+                f"out of {candidates}; last error: {self._last_error}"
+            ) from self._last_error
+        return self.partial()
 
 
 def _outnet_item(node: dict[str, Any], minimum_percent: int) -> RawItem | None:
@@ -406,7 +444,7 @@ def _fetch_outnet(
     *,
     limit: int | None,
 ) -> list[RawItem]:
-    items: dict[str, RawItem] = {}
+    snapshot = _Snapshot("the_outnet", limit=limit)
     cursor: str | None = None
     seen_cursors: set[str] = set()
     for page in range(_OUTNET_MAX_PAGES):
@@ -448,19 +486,16 @@ def _fetch_outnet(
             except TruncatedSnapshotError:
                 raise
             except Exception as exc:
-                print(
-                    "[international_clearance:the_outnet] skipping product "
-                    f"page={page} index={index}: {exc}"
-                )
+                snapshot.skip(exc, f"page={page} index={index}")
                 continue
-            if _append_until(items, item, limit=limit):
-                return list(items.values())
+            if snapshot.add(item):
+                return snapshot.partial()
 
         has_next_page = page_info.get("hasNextPage")
         if not isinstance(has_next_page, bool):
             raise ValueError("THE OUTNET Storefront response needs hasNextPage")
         if not has_next_page:
-            return list(items.values())
+            return snapshot.complete()
         cursor = page_info.get("endCursor")
         if not isinstance(cursor, str) or not cursor:
             raise ValueError("THE OUTNET Storefront response needs an end cursor")
@@ -667,7 +702,7 @@ def _fetch_end(
         if minimum_percent >= 60
         else "Sale / All Sale"
     )
-    items: dict[str, RawItem] = {}
+    snapshot = _Snapshot("end", limit=limit)
     total_pages: int | None = None
     total_hits: int | None = None
     for page in range(_END_MAX_PAGES):
@@ -737,13 +772,12 @@ def _fetch_end(
             try:
                 item = _end_item(hit, minimum_percent)
             except Exception as exc:
-                print(f"[international_clearance:end] skipping product page={page} "
-                      f"index={index}: {exc}")
+                snapshot.skip(exc, f"page={page} index={index}")
                 continue
-            if _append_until(items, item, limit=limit):
-                return list(items.values())
+            if snapshot.add(item):
+                return snapshot.partial()
         if page + 1 >= total_pages:
-            return list(items.values())
+            return snapshot.complete()
 
     raise TruncatedSnapshotError("END. sale pagination exceeded its page cap")
 
@@ -838,7 +872,7 @@ def _fetch_mytheresa(
         for tier in _MYTHERESA_TIERS
         if tier + 10 > minimum_percent
     ]
-    items: dict[str, RawItem] = {}
+    snapshot = _Snapshot("mytheresa", limit=limit)
     for section in _MYTHERESA_SECTIONS:
         headers = {
             "Accept-Language": "en",
@@ -968,20 +1002,19 @@ def _fetch_mytheresa(
                             minimum_percent=minimum_percent,
                         )
                     except Exception as exc:
-                        print(
-                            "[international_clearance:mytheresa] skipping product "
-                            f"section={section} tier={tier} page={page} index={index}: {exc}"
+                        snapshot.skip(
+                            exc, f"section={section} tier={tier} page={page} index={index}"
                         )
                         continue
-                    if _append_until(items, item, limit=limit):
-                        return list(items.values())
+                    if snapshot.add(item):
+                        return snapshot.partial()
                 if page >= total_pages:
                     break
             else:
                 raise TruncatedSnapshotError(
                     f"Mytheresa {section} {tier}% sale pagination exceeded its page cap"
                 )
-    return list(items.values())
+    return snapshot.complete()
 
 
 class _YooxSliceOverflow(RuntimeError):
@@ -1245,7 +1278,7 @@ def _fetch_yoox(
     *,
     limit: int | None,
 ) -> list[RawItem]:
-    items: dict[str, RawItem] = {}
+    snapshot = _Snapshot("yoox", limit=limit)
 
     def consume_band(
         department: str,
@@ -1272,22 +1305,19 @@ def _fetch_yoox(
             try:
                 item = _yoox_item(hit, minimum_percent)
             except Exception as exc:
-                print(
-                    "[international_clearance:yoox] skipping product "
-                    f"department={department} index={index}: {exc}"
-                )
+                snapshot.skip(exc, f"department={department} index={index}")
                 continue
-            if _append_until(items, item, limit=limit):
+            if snapshot.add(item):
                 return True
         return False
 
     for band in _YOOX_WOMEN_PRICE_BANDS:
         if consume_band("Clearance_W", *band, 0):
-            return list(items.values())
+            return snapshot.partial()
     for department in _YOOX_OTHER_DEPARTMENTS:
         if consume_band(department, None, None, 0):
-            return list(items.values())
-    return list(items.values())
+            return snapshot.partial()
+    return snapshot.complete()
 
 
 class InternationalClearanceConnector:

@@ -50,11 +50,26 @@ def test_login_form_still_renders_with_an_expired_or_invalid_session_cookie(clie
     assert "Password" in resp.text
 
 
-def test_login_form_shows_last_login_after_an_attempt(client):
-    client.post("/admin/login", data={"password": "wrong"})
-    resp = client.get("/admin/login")
-    assert "Last login" in resp.text
-    assert "Failed" in resp.text
+def test_the_last_sign_in_attempt_is_shown_only_after_signing_in(client, db_path):
+    """The sign-in form is public; it used to print the Owner's address, country and sign-in time
+    to anyone who opened it."""
+    conn = connect(db_path)
+    conn.execute(
+        "INSERT INTO admin_login_attempts (attempted_at, ip, country, success) "
+        "VALUES ('2099-07-09T00:00:00+00:00', '1.2.3.4', 'NZ', 1)")
+    conn.commit()
+    conn.close()
+
+    for page in (client.get("/admin/login"), client.post("/admin/login", data={"password": "no"})):
+        assert "1.2.3.4" not in page.text
+        assert "2099-07-09" not in page.text
+
+    login = client.post("/admin/login", data={"password": "correct-password"})
+    client.cookies.set(SESSION_COOKIE_NAME, login.cookies[SESSION_COOKIE_NAME])
+    system = client.get("/admin/?tab=system")
+    assert "Last login" in system.text
+    assert "2099-07-09 12:00" in system.text
+    assert "1.2.3.4" in system.text
 
 
 def test_correct_password_sets_cookie_and_redirects(client, db_path):
@@ -86,6 +101,36 @@ def test_lockout_after_max_failed_attempts(client):
     resp = client.post("/admin/login", data={"password": "correct-password"})
     assert resp.status_code == 429
     assert "Too many login attempts" in resp.text
+
+
+def test_guesses_sent_at_the_same_time_cannot_pass_the_limit(client, db_path, monkeypatch):
+    """Attempts were counted before the slow password check and recorded after it, so a burst of
+    parallel guesses all saw a count below the limit. The guess now takes its place first."""
+    from beehive.auth.rate_limit import MAX_FAILED_ATTEMPTS
+
+    checked = []
+    parallel = [client.post]
+
+    def slow_check(stored, password):
+        checked.append(password)
+        if len(checked) < 20:  # Another guess arrives while this one is still being checked.
+            parallel[0]("/admin/login", data={"password": "wrong"})
+        return False
+
+    monkeypatch.setattr("beehive.web.admin.auth.verify_password", slow_check)
+    client.post("/admin/login", data={"password": "wrong"})
+
+    assert len(checked) == MAX_FAILED_ATTEMPTS
+
+
+def test_changing_the_password_signs_every_device_out(client, db_path):
+    login = client.post("/admin/login", data={"password": "correct-password"})
+    client.cookies.set(SESSION_COOKIE_NAME, login.cookies[SESSION_COOKIE_NAME])
+    assert client.get("/admin/").status_code == 200
+
+    set_admin_password(db_path, "a-new-password")
+
+    assert client.get("/admin/").status_code == 303
 
 
 def test_a_spoofed_forwarded_header_cannot_reset_the_lockout(client):
@@ -149,17 +194,6 @@ def test_login_form_logo_links_to_dashboard(client):
     resp = client.get("/admin/login")
     assert 'class="adm-brand"' in resp.text
     assert 'href="/"' in resp.text
-
-
-def test_last_login_time_uses_shared_host_local_formatting(client, db_path):
-    conn = connect(db_path)
-    conn.execute(
-        "INSERT INTO admin_login_attempts (attempted_at, ip, country, success) "
-        "VALUES ('2026-07-09T00:00:00+00:00', '1.2.3.4', 'NZ', 1)")
-    conn.commit()
-
-    resp = client.get("/admin/login")
-    assert "2026-07-09 12:00" in resp.text
 
 
 def test_login_page_renders_in_chinese_when_platform_language_is_zh_cn(client, db_path):

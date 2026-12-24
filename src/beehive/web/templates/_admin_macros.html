@@ -75,16 +75,20 @@
 
 {#- A destructive row that opens in place. With a confirmation value the Owner types it before
     the button works; without one the open row asks once in words. The hint says whether the
-    action can be undone, so pass one whenever the admin's seven-day undo does not apply. -#}
+    action can be undone, so pass one whenever the admin's seven-day undo does not apply. A page
+    whose confirmation did not match renders with confirm_error (id, value, message), and the row
+    it belongs to opens with what was typed. -#}
 {% macro danger(id, title, body, button_label, action, confirmation_value=None, submit_label='', hint=None, confirm_text=None) -%}
-<details class="note note-danger" id="{{ id }}">
+{% set refused = confirm_error if confirm_error and confirm_error.id == id else None %}
+<details class="note note-danger" id="{{ id }}"{% if refused %} open{% endif %}>
   <summary class="note-row"><span class="note-tag">{{ t('web.admin.note.danger') }}</span><span class="note-body"><b>{{ title }}</b> {{ body }}<small>{{ hint if hint is not none else t('web.admin.danger.undo_hint') }}</small></span><span class="note-act"><span class="btn btn-danger btn-sm when-closed">{{ button_label }}</span><span class="btn btn-sm when-open">{{ t('web.admin.danger.cancel') }}</span></span></summary>
   <div class="confirm">
     <form method="post" action="{{ action }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {% if confirmation_value is not none %}
       <label class="confirm-label" for="{{ id }}-confirm">{{ t('web.admin.channel_edit.type_to_confirm', value=confirmation_value) }}</label>
-      <div class="row"><input class="inp inp-grow" id="{{ id }}-confirm" type="text" name="confirmation" required autocomplete="off" spellcheck="false"><button class="btn btn-danger" type="submit">{{ submit_label }}</button></div>
+      <div class="row"><input class="inp inp-grow" id="{{ id }}-confirm" type="text" name="confirmation" required autocomplete="off" spellcheck="false"{% if refused %} value="{{ refused.value }}" aria-invalid="true" aria-describedby="{{ id }}-error" autofocus{% endif %}><button class="btn btn-danger" type="submit">{{ submit_label }}</button></div>
+      {% if refused %}<p class="field-error" id="{{ id }}-error" role="alert">{{ refused.message }}</p>{% endif %}
       {% else %}
       <p class="confirm-label">{{ confirm_text }}</p>
       <div class="row"><button class="btn btn-danger" type="submit">{{ submit_label }}</button></div>

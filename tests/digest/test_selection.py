@@ -29,6 +29,7 @@ def _event(event_id, *, age_hours=1, event_type="discovered", kind="editorial", 
     metadata = {"source_name": publisher} if publisher else {}
     return {
         "id": event_id,
+        "item_id": event_id,
         "event_type": event_type,
         "observed_at": (NOW - timedelta(hours=age_hours)).isoformat(),
         "item_created_at": created_at,

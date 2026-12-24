@@ -1,10 +1,11 @@
 """Ties connector -> persistence -> AI ranking -> actionable events together for one Channel, with
 the per-Source/per-Channel failure isolation described in ADR-0002: a Source fetch failure is
-recorded (not raised) and the cycle continues with the other Sources; an AI/LLM failure
-alerts immediately and aborts only this Channel's ranking step. Ranking always re-queries
+recorded (not raised) and the cycle continues with the other Sources; an AI/LLM outage
+alerts immediately and aborts only this Channel's ranking step, while an Item the model cannot
+handle is isolated so the rest of the Channel still gets scored. Ranking always re-queries
 for EVERY currently-unscored item in the Channel (not just this cycle's fresh fetches), so
 an item stranded unscored by a past LLM failure gets retried automatically on the next
-cycle instead of staying stuck forever.
+cycle instead of staying stuck forever -- up to db.items.MAX_RANKING_FAILURES isolated failures.
 
 Persistence and event staging are owned by a ChannelCollection resolved from the Channel's kind:
 after a successful fetch it inserts (editorial APPEND) or reconciles a snapshot (monitor/tracker
@@ -25,6 +26,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 from beehive.ai.comment_summarizer import CommentCandidate, summarize_comments
@@ -37,13 +40,17 @@ from beehive.collector.ranking_candidates import (
     RANKING_ATTEMPTS,
     RANKING_CHUNK_SIZE,
     build_ranking_candidates,
+    control_candidate,
     load_ranking_votes,
 )
 from beehive.connectors.base import CommentFetchTarget
 from beehive.connectors.registry import get as get_connector
 from beehive.db import app_state
+from beehive.db.connection import write_transaction
 from beehive.db.items import (
+    MAX_RANKING_FAILURES,
     list_unranked_by_channel,
+    record_ranking_failure,
     update_ai_ranking_by_id,
     update_best_comment,
 )
@@ -75,20 +82,185 @@ _RANKING_CHUNK_SIZE = RANKING_CHUNK_SIZE
 # chunking means a retry (next cycle) would otherwise regroup the exact same items together
 # again -- without loosening the strict validation itself.
 _CHUNK_ATTEMPTS = RANKING_ATTEMPTS
+# A first fetch can leave thousands of unscored items, more than the jobs worker's one-hour limit
+# on a fetch can rank. The rest of the backlog waits, still unscored, for the next cycle.
+_RANKING_TIME_BUDGET_SECONDS = 20 * 60
 
 
 def _failure_alert_key(channel_id: int) -> str:
     return f"failure_alert_at:{channel_id}"
 
 
-def _failure_alert_due(conn: sqlite3.Connection, channel_id: int, now: datetime) -> bool:
-    last = app_state.get(conn, _failure_alert_key(channel_id))
+def _item_failure_alert_key(channel_id: int) -> str:
+    # Its own window, so an alert about one odd item never delays the alert about an outage.
+    return f"item_failure_alert_at:{channel_id}"
+
+
+def _failure_alert_due(conn: sqlite3.Connection, key: str, now: datetime) -> bool:
+    last = app_state.get(conn, key)
     if last is None:
         return True
     try:
         return now - datetime.fromisoformat(last) >= _FAILURE_ALERT_INTERVAL
     except ValueError:
         return True
+
+
+def _alert_ranking_failure(
+    conn: sqlite3.Connection,
+    channel: dict,
+    notifier: Notifier,
+    *,
+    key: str,
+    error: str,
+    recipient: str | None,
+    localizer: Localizer,
+    now: datetime,
+) -> None:
+    if _failure_alert_due(conn, key, now):
+        subject, body = format_llm_failure(localizer, channel["name"], error)
+        notifier.send(subject, body, to_addr=recipient)
+        app_state.set(conn, key, now.isoformat())
+    else:
+        print(
+            f'[fetch] AI ranking failed again for Channel "{channel["name"]}"; an alert '
+            f"already went out in the last {_FAILURE_ALERT_INTERVAL.total_seconds() / 3600:g} "
+            f"hours: {error}",
+            flush=True,
+        )
+
+
+async def _rank_backlog(
+    conn: sqlite3.Connection,
+    collection: ChannelCollection,
+    unscored: list[dict],
+    notifier: Notifier,
+    *,
+    editorial: bool,
+    model: str,
+    recipient: str | None,
+    localizer: Localizer,
+    now: datetime,
+) -> list[RankedItem]:
+    """Score the Channel's backlog in chunks and return what was scored.
+
+    A failed group is followed by one call for a harmless control item, which tells the two causes
+    of a failure apart. If the control fails too the model is not answering: ranking stops there
+    with one alert, so an outage costs three calls however long the backlog is, and no Item is
+    blamed for it. If the control is ranked, something in the group is the problem: its Items are
+    ranked one at a time, and one that fails on its own gets a ranking failure recorded. Items with
+    such a failure are later ranked alone, after everything else, so they never sink a chunk again.
+    """
+    channel = collection.channel
+    votes = load_ranking_votes(conn, channel["id"], editorial=editorial)
+
+    async def rank(candidates: list) -> list[RankedItem]:
+        if editorial:
+            return await rank_channel(
+                profile=channel["profile"],
+                votes=votes,
+                candidates=candidates,
+                language=localizer.language,
+                model=model,
+            )
+        return await rank_monitor_channel(
+            profile=channel["profile"],
+            candidates=candidates,
+            language=localizer.language,
+            model=model,
+        )
+
+    # (Items, attempts) still to rank. A chunk gets a second attempt; a single Item split out of a
+    # failed chunk, or known to have failed before, gets one per cycle.
+    fresh = [item for item in unscored if not item["ranking_failures"]]
+    groups = deque(
+        (fresh[start : start + _RANKING_CHUNK_SIZE], _CHUNK_ATTEMPTS)
+        for start in range(0, len(fresh), _RANKING_CHUNK_SIZE)
+    )
+    groups.extend(([item], 1) for item in unscored if item["ranking_failures"])
+
+    ranked: list[RankedItem] = []
+    newly_failed: list[tuple[dict, Exception]] = []
+    outage: Exception | None = None
+    deadline = time.monotonic() + _RANKING_TIME_BUDGET_SECONDS
+    while groups:
+        if time.monotonic() >= deadline:
+            print(
+                f'[fetch] AI ranking for Channel "{channel["name"]}" used its '
+                f"{_RANKING_TIME_BUDGET_SECONDS // 60} minutes for this cycle; "
+                f"{sum(len(items) for items, _ in groups)} item(s) wait for the next one",
+                flush=True,
+            )
+            break
+        items, attempts = groups.popleft()
+        candidates = build_ranking_candidates(items, editorial=editorial)
+        group_ranked: list[RankedItem] | None = None
+        error: Exception | None = None
+        for _attempt in range(attempts):
+            try:
+                group_ranked = await rank(candidates)
+                break
+            except Exception as exc:
+                error = exc
+        if group_ranked is not None:
+            for ranked_item in group_ranked:
+                item_id = int(ranked_item.item_key)
+                # One transaction: an Item scored without its events being settled would never be
+                # ranked again, so those events would never be emailed.
+                with write_transaction(conn):
+                    update_ai_ranking_by_id(
+                        conn,
+                        item_id,
+                        score=ranked_item.score,
+                        summary=ranked_item.summary,
+                        rationale=ranked_item.rationale,
+                    )
+                    # Now that this Item has a score, resolve its pending actionable events: keep
+                    # them for Email Group delivery at/above the Channel's minimum_score, drop them
+                    # below it. A no-op for an Item that staged nothing this cycle (an editorial
+                    # backlog row, an unchanged listing), so ranking such an Item just scores it.
+                    collection.settle_item_events(
+                        conn, item_id, ranked_item.score, now_iso=now.isoformat()
+                    )
+            ranked.extend(group_ranked)
+            continue
+
+        assert error is not None
+        try:
+            await rank([control_candidate(editorial=editorial)])
+        except Exception:
+            outage = error
+            break
+        if len(items) > 1:
+            groups.extendleft(([item], 1) for item in reversed(items))
+            continue
+        item = items[0]
+        failures = record_ranking_failure(conn, item["id"])
+        print(
+            f"[fetch] AI ranking failed for item {item['id']} alone "
+            f"({failures} of {MAX_RANKING_FAILURES} before it is left unscored): {error}",
+            flush=True,
+        )
+        if not item["ranking_failures"]:
+            newly_failed.append((item, error))
+
+    alert = {"recipient": recipient, "localizer": localizer, "now": now}
+    if newly_failed:
+        item, error = newly_failed[0]
+        _alert_ranking_failure(
+            conn, channel, notifier, key=_item_failure_alert_key(channel["id"]),
+            error=localizer.text(
+                "web.workspace.ranking_items_failed", count=len(newly_failed),
+                title=item["title"], error=str(error),
+            ),
+            **alert,
+        )
+    if outage is not None:
+        _alert_ranking_failure(
+            conn, channel, notifier, key=_failure_alert_key(channel["id"]),
+            error=str(outage), **alert,
+        )
+    return ranked
 
 
 def _record_source_failure(
@@ -176,9 +348,11 @@ async def run_channel_cycle(
             # Persist and stage events only after a successful fetch: a MUTABLE_SNAPSHOT Channel
             # reconciles absent listings to inactive inside ingest_fetch, which would wrongly
             # retire everything a failed fetch could not return.
-            baseline = collection.is_mutable and not source.get("last_fetch_at")
+            baseline = collection.is_mutable and bool(
+                not source.get("last_fetch_at") or source.get("baseline_pending"))
             new_count = collection.ingest_fetch(
-                conn, source["id"], raw_items, now_iso=now_iso, baseline=baseline
+                conn, source["id"], raw_items, now_iso=now_iso, baseline=baseline,
+                fetched_config=source["config"],
             )
         except Exception as exc:
             # Persistence was previously outside the guard even though it is the more likely
@@ -217,66 +391,17 @@ async def run_channel_cycle(
         return
 
     items_by_key = {str(item["id"]): item for item in unscored}
-    candidates = build_ranking_candidates(unscored, editorial=uses_editorial_ranking)
-    vote_examples = load_ranking_votes(conn, channel["id"], editorial=uses_editorial_ranking)
-
-    ranked: list[RankedItem] = []
-    for start in range(0, len(candidates), _RANKING_CHUNK_SIZE):
-        chunk = candidates[start : start + _RANKING_CHUNK_SIZE]
-        chunk_ranked = None
-        last_exc: Exception | None = None
-        for _attempt in range(_CHUNK_ATTEMPTS):
-            try:
-                if uses_editorial_ranking:
-                    chunk_ranked = await rank_channel(
-                        profile=channel["profile"],
-                        votes=vote_examples,
-                        candidates=chunk,
-                        language=localizer.language,
-                        model=model,
-                    )
-                else:
-                    chunk_ranked = await rank_monitor_channel(
-                        profile=channel["profile"],
-                        candidates=chunk,
-                        language=localizer.language,
-                        model=model,
-                    )
-                break
-            except Exception as exc:
-                last_exc = exc
-        if chunk_ranked is None:
-            if _failure_alert_due(conn, channel["id"], cycle_now):
-                subject, body = format_llm_failure(
-                    localizer, channel["name"], str(last_exc)
-                )
-                notifier.send(subject, body, to_addr=recipient)
-                app_state.set(conn, _failure_alert_key(channel["id"]), cycle_now.isoformat())
-            else:
-                print(
-                    f'[fetch] AI ranking failed again for Channel "{channel["name"]}"; an alert '
-                    f"already went out in the last {_FAILURE_ALERT_INTERVAL.total_seconds() / 3600:g} "
-                    f"hours: {last_exc}",
-                    flush=True,
-                )
-            break
-        for ranked_item in chunk_ranked:
-            item = items_by_key[ranked_item.item_key]
-            update_ai_ranking_by_id(
-                conn,
-                item["id"],
-                score=ranked_item.score,
-                summary=ranked_item.summary,
-                rationale=ranked_item.rationale,
-            )
-            # Now that this Item has a score, resolve its pending actionable events: keep them for
-            # Email Group delivery at/above the Channel's minimum_score, drop them below it. A no-op
-            # for an Item that staged nothing this cycle (an editorial backlog row, an unchanged
-            # listing), so ranking such an Item just scores it, as required.
-            collection.settle_item_events(
-                conn, item["id"], ranked_item.score, now_iso=now_iso
-            )
-        ranked.extend(chunk_ranked)
+    ranked = await _rank_backlog(
+        conn,
+        collection,
+        unscored,
+        notifier,
+        editorial=uses_editorial_ranking,
+        model=model,
+        recipient=recipient,
+        localizer=localizer,
+        now=cycle_now,
+    )
 
     if not ranked or not uses_editorial_ranking:
         # Best-comment enrichment is an editorial-only nicety -- a product listing has no

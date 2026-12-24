@@ -158,12 +158,12 @@
     <td class="c-name"><a href="/admin/email-groups/{{ group.id }}/edit">{{ group.name }}</a><small>{{ t('web.admin.settings.group_subject_label', subject=group.subject_template) }}</small></td>
     <td data-label="{{ t('web.admin.groups.col_schedule') }}" title="{{ group.frequency_label }}"><span class="nw">{{ group.schedule_short }}</span></td>
     <td class="c-num" data-label="{{ t('web.admin.groups.col_channels') }}">{{ group.member_count }}</td>
-    <td class="c-wrap" data-label="{{ t('web.admin.groups.col_recipient') }}">{% if group.effective_email %}<span class="nw">{{ group.effective_email }}</span>{% else %}{{ t('web.admin.settings.not_configured') }}{% endif %}{% if group.uses_default %}<small>{{ t('web.admin.settings.group_recipient_default') }}</small>{% endif %}</td>
+    <td class="c-wrap" data-label="{{ t('web.admin.groups.col_recipient') }}">{% if group.effective_email %}{{ group.effective_email }}{% else %}{{ t('web.admin.settings.not_configured') }}{% endif %}{% if group.uses_default %}<small>{{ t('web.admin.settings.group_recipient_default') }}</small>{% endif %}</td>
     <td class="c-nw" data-label="{{ t('web.admin.email_group.last_sent') }}"{% if group.last_sent_label %} title="{{ group.last_sent_label }}"{% endif %}><span class="nw">{{ group.last_sent_short or t('web.admin.email_group.not_yet') }}</span>
       {% if group.last_error %}<span class="err-line" role="status">{{ t('web.admin.email_group.last_error', time=group.last_error_label, error=group.last_error) }}</span>
       {% elif group.last_sent_short %}<small>{{ t('web.admin.groups.sent_ok') }}</small>{% endif %}</td>
     <td class="c-nw" data-label="{{ t('web.admin.email_group.next_due') }}" title="{{ group.next_due_label }}"><span class="nw">{{ group.next_due_short }}</span></td>
-    <td class="c-ops c-ops-wrap"><a class="lnk" href="/admin/email-groups/{{ group.id }}/edit">{{ t('web.admin.settings.edit_group') }}</a>
+    <td class="c-ops"><a class="lnk" href="/admin/email-groups/{{ group.id }}/edit">{{ t('web.admin.settings.edit_group') }}</a>
       <a class="lnk" href="/admin/email-groups/{{ group.id }}/preview">{{ t('web.admin.groups.preview') }}</a></td>
   </tr>
   {% endfor %}
@@ -262,6 +262,8 @@
 <div class="adm-head"><div><h1>{{ t('web.admin.chapter.system') }}</h1><p class="adm-meta">{{ t('web.admin.health.lede') }}</p></div></div>
 {% if action_id %}{{ ui.flash(t('web.admin.activity.recovery_saved')) }}{% endif %}
 {% if undone %}{{ ui.flash(t('web.admin.activity.undo_success')) }}{% endif %}
+{% for left_out in undo_left_out %}{{ ui.flash(left_out, 'caution') }}{% endfor %}
+{% if undo_error %}{{ ui.flash(undo_error, 'danger') }}{% endif %}
 
 <h2 id="health"><span class="no">4.1</span><span>{{ t('web.admin.health.heading') }}</span></h2>
 <div class="tbl-wrap"><table class="tbl tbl-stack">
@@ -278,6 +280,7 @@
   {% endfor %}
   </tbody>
 </table></div>
+{% if last_login %}<div class="fn"><p>{{ last_login }}</p></div>{% endif %}
 
 <h2 id="activity"><span class="no">4.2</span><span>{{ t('web.admin.activity.heading') }}</span>
   {% if recent_actions %}<span class="tools">{{ t('web.admin.activity.shown', count=recent_actions|length) }}</span>{% endif %}</h2>
@@ -291,7 +294,7 @@
   <tr{% if action.id == action_id %} class="is-highlighted"{% endif %}>
     <td class="c-nw" data-label="{{ t('web.admin.activity.col_time') }}"><time datetime="{{ action.created_at }}">{{ action.created_label }}</time></td>
     <td class="c-wide">{{ action.action_label }}{% if action.target_context %}<small>{{ action.target_context }}</small>{% endif %}</td>
-    <td data-label="{{ t('web.admin.activity.col_result') }}">{% if action.impact_label %}{{ action.impact_label }}{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td data-label="{{ t('web.admin.activity.col_result') }}">{% if action.impact_label %}{{ action.impact_label }}{% else %}<span class="muted">—</span>{% endif %}{% for left_out in action.left_out %}<small>{{ left_out }}</small>{% endfor %}</td>
     <td class="c-ops">{% if action.can_undo %}
       <form class="inline-form" method="post" action="/admin/actions/{{ action.id }}/undo">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

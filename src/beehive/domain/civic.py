@@ -117,7 +117,10 @@ class CivicCandidateStatus(str, Enum):
       receipts it already earned stand, and a later Run adopts it back to VERIFYING to resume at
       the first stage that has no receipt. Recording that as a rejection would destroy a
       publishable statement for a reason that has nothing to do with it, and recording it as
-      DEFERRED_CAPACITY would claim it was ready to publish when it was not."""
+      DEFERRED_CAPACITY would claim it was ready to publish when it was not.
+
+      A Run that ends before its seal also leaves its unfinished work here, whatever stage it had
+      reached. Such a Candidate resumes at that stage, never past it."""
     DRAFTED = "drafted"
     RESEARCHING = "researching"
     VERIFYING = "verifying"
@@ -370,7 +373,6 @@ def require_candidate_ai_refresh(candidate: CivicCandidate, batch: CivicBatch) -
 
 def require_candidate_ai_deferral(candidate: CivicCandidate, batch: CivicBatch) -> None:
     if (candidate.status in {CivicCandidateStatus.DRAFTED, CivicCandidateStatus.RESEARCHING}
-            and candidate.ai_revision > 0 and candidate.ai_refresh_reason
             and candidate.sealed_into_batch_at is None
             and batch.status is CivicBatchStatus.BUILDING
             and (candidate.batch_id, candidate.run_id, candidate.watch_id)
@@ -379,16 +381,15 @@ def require_candidate_ai_deferral(candidate: CivicCandidate, batch: CivicBatch) 
     require_candidate_transition(candidate.status, CivicCandidateStatus.DEFERRED_AI)
 
 
-def require_candidate_refresh_adoption(
+def require_candidate_unfinished_adoption(
     candidate: CivicCandidate, target: CivicCandidateStatus,
 ) -> None:
+    """A carryover without a final evidence decision resumes before VERIFYING, never past it."""
     if (candidate.status is not CivicCandidateStatus.DEFERRED_AI
-            or not candidate.ai_refresh_reason
-            or (candidate.ai_revision <= 0
-                and not candidate.ai_refresh_reason.startswith("source_refresh:"))
             or candidate.sealed_into_batch_at is not None
             or target not in {CivicCandidateStatus.DRAFTED, CivicCandidateStatus.RESEARCHING}):
-        raise ValueError("refresh adoption requires an unsealed AI revision awaiting qualification")
+        raise ValueError(
+            "adoption before VERIFYING requires an unsealed carryover awaiting qualification")
 
 
 def require_candidate_source_hold(candidate: CivicCandidate, batch: CivicBatch) -> None:

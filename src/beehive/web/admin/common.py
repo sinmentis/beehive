@@ -83,6 +83,10 @@ _EMAIL_WEEKDAYS = (
 )
 
 
+# A year. Beyond this an interval is a typing mistake, and far beyond it date arithmetic overflows.
+MAX_INTERVAL_HOURS = 8760
+
+
 _CLEAR_DEFAULT_WITHOUT_ENV_ERROR = (
     "Cannot clear default recipient because DIGEST_EMAIL_TO is not configured"
 )
@@ -121,6 +125,31 @@ def _safe_return_path(value: str | None, fallback: str = "/admin/") -> str:
     if parsed.scheme or parsed.netloc:
         return fallback
     return value
+
+
+def _confirmation_matches(submitted: str, expected: str) -> bool:
+    """Whether the Owner typed the name a destructive action asks for. Case and the spaces around
+    it do not count: names saved with a trailing space would otherwise never match."""
+    return submitted.strip().casefold() == expected.strip().casefold()
+
+
+def _confirm_error(row_id: str, submitted: str, t: Localizer) -> dict:
+    """The confirm_error of a page whose destructive row `row_id` was not confirmed."""
+    return {
+        "id": row_id,
+        "value": submitted,
+        "message": t.text("web.admin.task.confirm_mismatch"),
+    }
+
+
+# What undo_admin_action can leave out because a newer arrangement took its place.
+_UNDO_LEFT_OUT = frozenset({"sources", "group", "group_channels", "discount"})
+
+
+def _undo_left_out_notes(parts: list[str], t: Localizer) -> list[str]:
+    return [
+        t.text(f"web.admin.task.undo_left_out_{part}") for part in parts if part in _UNDO_LEFT_OUT
+    ]
 
 
 def _fetch_interval_label(hours: int, t: Localizer) -> str:

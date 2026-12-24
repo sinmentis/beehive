@@ -7,10 +7,11 @@ Persistence follows the definition's persistence_mode:
     row stages a DISCOVERED event.
   * MUTABLE_SNAPSHOT (monitor/tracker): each fetched RawItem refreshes the single current row for
     its stable external_id in place (preserving id/read/interactions), a newly inserted row stages
-    DISCOVERED, and an in-place change can stage PRICE_DROP / BACK_IN_STOCK; once the whole snapshot
-    is ingested, listings absent from it are reconciled to inactive. Reconciliation is why ingest
-    must be called ONLY after a complete, successful fetch -- doing it on a partial/failed fetch
-    would wrongly retire everything the connector could not return this time.
+    DISCOVERED, and an in-place change can stage PRICE_DROP / BACK_IN_STOCK, after the row's
+    undelivered events are checked against it and closed when they are no longer true. Once the
+    whole snapshot is ingested, listings absent from it are reconciled to inactive. Reconciliation
+    is why ingest must be called ONLY after a complete, successful fetch -- doing it on a
+    partial/failed fetch would wrongly retire everything the connector could not return this time.
 
 Which EmailEventTypes a kind may stage is exactly its definition.email_event_types, so a tracker
 (whose definition permits only DISCOVERED) never stages a price/stock event even though it shares
@@ -36,13 +37,17 @@ from beehive.channels.events import (
     DetectedEvent,
     detect_discovered,
     detect_snapshot_events,
+    refresh_open_event,
 )
 from beehive.connectors.base import RawItem
 from beehive.db.connection import write_transaction
 from beehive.db.item_events import (
+    list_open_item_events,
     mark_item_events_ready,
     record_or_coalesce_event,
+    suppress_events,
     suppress_item_events,
+    update_open_event_payload,
 )
 from beehive.db.items import (
     MutableUpsertOutcome,
@@ -52,8 +57,15 @@ from beehive.db.items import (
     mark_items_inactive,
     upsert_mutable_item,
 )
-from beehive.db.sources import clear_retire_hold, get_retire_hold, set_retire_hold
-from beehive.domain.channels import ChannelKind, PersistenceMode
+from beehive.db.sources import (
+    clear_baseline,
+    clear_retire_hold,
+    get_retire_hold,
+    require_baseline,
+    set_retire_hold,
+)
+from beehive.domain.channels import ChannelKind, EmailEventType, PersistenceMode
+from beehive.text import replace_lone_surrogates_in
 
 # A snapshot is a suspected mass retirement when it would retire at least this many listings and
 # at least this share of the Source's active catalogue. The absolute floor keeps small catalogues
@@ -77,6 +89,15 @@ def is_mass_retirement(absent_count: int, active_count: int) -> bool:
 RANKING_METADATA_KEYS: frozenset[str] = frozenset(
     field.name for field in dataclasses.fields(ProductCandidate)
 ) - {"item_key", "title", "description"}
+
+
+
+def _storable(raw_item: RawItem) -> RawItem:
+    """One listing with half an emoji in its title must not cost its Source the whole fetch."""
+    return dataclasses.replace(raw_item, **{
+        name: replace_lone_surrogates_in(getattr(raw_item, name))
+        for name in ("external_id", "title", "url", "body", "raw_metadata")
+    })
 
 
 @dataclass(frozen=True)
@@ -110,6 +131,7 @@ class ChannelCollection:
         *,
         now_iso: str,
         baseline: bool = False,
+        fetched_config: str | None = None,
     ) -> int:
         """Persist one complete, successful fetch for source_id and stage its actionable events.
         Returns the count of genuinely inserted rows (for last_fetch_new_count). MUST NOT be called
@@ -120,10 +142,19 @@ class ChannelCollection:
         part-way leaves the previous state untouched, and the database commits once rather than
         once per listing.
 
-        baseline marks a snapshot Source's first successful fetch: its listings are recorded
-        without DISCOVERED events, because a catalogue's existing stock is not news. Without it,
-        adding a store queued its whole catalogue for email."""
+        baseline marks a snapshot Source's first successful fetch, or the first after its target
+        changed: its listings are recorded without DISCOVERED events, because a catalogue's
+        existing stock is not news. Without it, adding a store queued its whole catalogue for
+        email. A Monitor baseline that found nothing is repeated on the next fetch: a store is
+        never really empty, while a tracker may well start with no open lots. fetched_config is
+        the Source config this snapshot was fetched with (see db/sources.py::clear_baseline)."""
+        raw_items = [_storable(raw_item) for raw_item in raw_items]
         with write_transaction(conn):
+            if baseline and self.kind is ChannelKind.MONITOR:
+                if raw_items:
+                    clear_baseline(conn, source_id, fetched_config=fetched_config)
+                else:
+                    require_baseline(conn, source_id)
             if self.is_mutable:
                 return self._ingest_snapshot(
                     conn, source_id, raw_items, now_iso=now_iso, baseline=baseline)
@@ -172,6 +203,8 @@ class ChannelCollection:
                 new_count += 1
                 events = [] if baseline else detect_discovered(permitted)
             else:
+                self._refresh_open_events(
+                    conn, result.item_id, result.after_metadata, now_iso)
                 events = detect_snapshot_events(
                     result.before_metadata or {}, result.after_metadata, permitted
                 )
@@ -183,9 +216,9 @@ class ChannelCollection:
         absent_item_ids = absent_active_item_ids(conn, source_id, present_external_ids)
         if self._hold_mass_retirement(conn, source_id, absent_item_ids, now_iso):
             return new_count
+        # Their pending events stay open: delivery already leaves out inactive listings, and a
+        # listing that was only missing from one snapshot must still be announced when it returns.
         mark_items_inactive(conn, absent_item_ids, now_iso=now_iso)
-        for item_id in absent_item_ids:
-            suppress_item_events(conn, item_id, now_iso)
         return new_count
 
     def _hold_mass_retirement(
@@ -197,7 +230,7 @@ class ChannelCollection:
     ) -> bool:
         """Debounce a snapshot that would retire most of a catalogue at once. A storefront that
         briefly returns an empty or partial page looks exactly like a mass delisting, and acting on
-        it would retire every listing and permanently suppress their pending events. The first such
+        it would retire every listing and hold back their pending events. The first such
         snapshot is held (listings stay active, the hold is recorded and logged); a second one in a
         row confirms it and is applied. Any ordinary snapshot in between clears the hold."""
         if not self.definition.guard_mass_retirement:
@@ -222,6 +255,23 @@ class ChannelCollection:
                     flush=True,
                 )
         return False
+
+    def _refresh_open_events(
+        self,
+        conn: sqlite3.Connection,
+        item_id: int,
+        current_metadata: dict,
+        now_iso: str,
+    ) -> None:
+        """Keep an Item's undelivered events true to the listing as just fetched, so an email never
+        announces a price drop or a restock that has since been undone."""
+        for event in list_open_item_events(conn, item_id):
+            payload = refresh_open_event(
+                EmailEventType(event["event_type"]), event["payload"], current_metadata)
+            if payload is None:
+                suppress_events(conn, [event["id"]], now_iso)
+            elif payload != event["payload"]:
+                update_open_event_payload(conn, event["id"], payload)
 
     def _stage_events(
         self,
@@ -248,6 +298,6 @@ class ChannelCollection:
         no-op for an Item that staged no events (an unchanged listing or an editorial backlog row),
         since both calls only touch still-open events."""
         if score >= self.channel["minimum_score"]:
-            mark_item_events_ready(conn, item_id, now_iso)
+            mark_item_events_ready(conn, item_id, now_iso, rescored=True)
         else:
             suppress_item_events(conn, item_id, now_iso)

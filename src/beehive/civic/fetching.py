@@ -50,6 +50,7 @@ from defusedxml.ElementTree import fromstring as defused_fromstring
 from beehive.civic.documents import CivicSourceError, CivicTombstoneError
 from beehive.connectors import http
 from beehive.connectors.http import ConnectorHttpError, ConnectorHttpErrorKind
+from beehive.deep_read.fetch import decode_body
 
 # The descriptive agent these sources' operators asked to see. Identifies the crawler, the
 # product and a contact page, so an operator who wants it slowed down or stopped can find us.
@@ -182,6 +183,12 @@ class CivicResponse:
     body: bytes
     content_type: str
     final_url: str
+
+    @property
+    def html(self) -> str:
+        """The body of an HTML page as text: UTF-8 wherever that is valid, else the charset its
+        own <meta> names."""
+        return decode_body(self.body, None, truncated=False)
 
 
 class CivicTransport:

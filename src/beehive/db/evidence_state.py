@@ -170,6 +170,18 @@ def get_latest_evidence_state_revision(conn: sqlite3.Connection,
     return _row_to_revision(conn, row) if row else None
 
 
+def is_current_evidence(conn: sqlite3.Connection, session_id: int, revision_id: int) -> bool:
+    """Whether a revision still holds exactly the session's active evidence. A refresh that added
+    nothing, or an exclusion that was undone, makes a new revision with the same items: what was
+    written from the earlier one remains valid."""
+    latest = get_latest_evidence_state_revision(conn, session_id)
+    if latest is None or latest.id == revision_id:
+        return latest is not None
+    revision = get_evidence_state_revision(conn, revision_id)
+    return (revision is not None and revision.session_id == session_id
+            and revision.evidence_item_ids == latest.evidence_item_ids)
+
+
 def get_evidence_state_revision_for_snapshot(
         conn: sqlite3.Connection, snapshot_id: int) -> EvidenceStateRevision | None:
     """Returns the EARLIEST (lowest-version) Evidence State Revision built from `snapshot_id`,

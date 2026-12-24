@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from beehive.db.connection import commit_unless_nested
+
 
 def get(conn: sqlite3.Connection, key: str, default: str | None = None) -> str | None:
     row = conn.execute("SELECT value FROM app_state WHERE key = ?", (key,)).fetchone()
@@ -15,7 +17,7 @@ def set(conn: sqlite3.Connection, key: str, value: str) -> None:
         "INSERT INTO app_state (key, value) VALUES (?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (key, value))
-    conn.commit()
+    commit_unless_nested(conn)
 
 
 def compare_and_set(

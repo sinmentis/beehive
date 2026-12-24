@@ -3,12 +3,17 @@ section 5). WAL mode lets the collector and web containers write the same file c
 without DuckDB-style single-writer contention (ADR-0004)."""
 from __future__ import annotations
 
+import fcntl
 import os
 import re
 import sqlite3
+import threading
+import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
+
+from beehive.text_search import contains
 
 _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
@@ -25,10 +30,11 @@ _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Raise COMPATIBLE_SCHEMA_VERSION to the new version only when older code cannot safely use the
 # new shape (a dropped or renamed column, a changed meaning). Additive changes leave it alone, so
 # rolling back to an older image keeps working.
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 # Schema 10 moved the Monitor discount threshold out of email_groups. Code at schema 9 reads and
 # writes that column, so it must refuse the new shape instead of silently dropping the threshold.
 COMPATIBLE_SCHEMA_VERSION = 10
+_MONITOR_POLICY_SCHEMA_VERSION = 10
 _COMPATIBLE_VERSION_KEY = "schema_compatible_version"
 
 
@@ -55,6 +61,29 @@ _LEGACY_PRICE_SUFFIX_RE = re.compile(r"\d+\.\d{1,2}")
 # being introduced with a valid default.)
 _COLUMNS_TO_ENSURE = [
     ("deep_reads", "result_completed_at", "TEXT"),
+    # Schema version 11. Attempt caps for work that used to be retried without limit, the failures
+    # of a Research run's sources, and a one-shot "treat the next fetch as a silent baseline" flag.
+    (
+        "deep_reads",
+        "attempt_count",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0)",
+    ),
+    (
+        "items",
+        "ranking_failures",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (ranking_failures >= 0)",
+    ),
+    (
+        "sources",
+        "baseline_pending",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (baseline_pending IN (0, 1))",
+    ),
+    ("research_runs", "source_failures_json", "TEXT"),
+    (
+        "research_completion_notifications",
+        "attempt_count",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0)",
+    ),
     ("items", "opened_at", "TEXT"),
     ("sources", "last_fetch_raw_count", "INTEGER"),
     ("sources", "last_fetch_new_count", "INTEGER"),
@@ -370,15 +399,83 @@ def commit_unless_nested(conn: sqlite3.Connection) -> None:
         conn.commit()
 
 
+# How long the switch to WAL is retried while other processes are opening the same new file.
+_WAL_SWITCH_SECONDS = 5.0
+_BUSY_ERRORS = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_PROTOCOL)
+
+_setup_mutex = threading.RLock()
+_setup_paths: set[str] = set()
+
+
+@contextmanager
+def _exclusive_setup(conn: sqlite3.Connection) -> Iterator[None]:
+    """One process at a time may switch a database to WAL or migrate it. Web, jobs and research can
+    all start together on a new or old file, and neither step tolerates a second process halfway
+    through it: SQLite refuses the switch outright, and a column checked as missing may exist by
+    the time it is added.
+
+    The lock is an flock on `<database>.setup.lock`, dropped by the kernel when its process ends.
+    It is only taken when there is something to set up, so opening a current database never touches
+    it. An flock also conflicts with another one of the same process, hence the mutex and the
+    paths already held: a thread that holds it may open further connections. Where the file cannot
+    be created or locked (a read-only directory, a network volume) the setup goes on without it and
+    SQLite has the last word."""
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    with _setup_mutex:
+        if not path or path in _setup_paths:
+            yield
+            return
+        try:
+            # Read-only is enough for flock, and lets a process of another user share the file.
+            lock = os.open(f"{path}.setup.lock", os.O_RDONLY | os.O_CREAT, 0o644)
+        except OSError:
+            yield
+            return
+        try:
+            with suppress(OSError):
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            _setup_paths.add(path)
+            yield
+        finally:
+            _setup_paths.discard(path)
+            os.close(lock)
+
+
+def _uses_wal(conn: sqlite3.Connection) -> bool:
+    try:
+        return conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    except sqlite3.OperationalError:
+        return False  # another process is switching it right now
+
+
+def _switch_to_wal(conn: sqlite3.Connection) -> None:
+    with _exclusive_setup(conn):
+        deadline = time.monotonic() + _WAL_SWITCH_SECONDS
+        while True:
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as exc:
+                # The switch needs the file to itself for a moment and does not wait for it, so a
+                # process that is merely looking at the journal mode is enough to refuse it. Any
+                # other error (a read-only or missing volume) will not pass by waiting.
+                busy = exc.sqlite_errorcode & 0xFF in _BUSY_ERRORS
+                if not busy or time.monotonic() >= deadline:
+                    raise
+            time.sleep(0.02)
+
+
 def connect(db_path: str) -> sqlite3.Connection:
     # FastAPI may enter, use, and finalize one sync dependency on different worker threads.
     # Each request still owns its connection; this only disables sqlite3's thread-affinity guard.
     conn = sqlite3.connect(db_path, check_same_thread=False, factory=BeehiveConnection)
-    conn.execute("PRAGMA journal_mode=WAL")
+    if not _uses_wal(conn):
+        _switch_to_wal(conn)
     conn.execute(f"PRAGMA synchronous={_synchronous_mode()}")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.row_factory = sqlite3.Row
+    conn.create_function("search_contains", 2, contains, deterministic=True)
     return conn
 
 
@@ -812,21 +909,27 @@ def _migrate_stable_shopping_external_ids(conn: sqlite3.Connection) -> None:
 def _migrate_email_group_monitor_policies(conn: sqlite3.Connection) -> None:
     """Schema 9 kept the Monitor discount threshold on email_groups, where every group (even a
     news-only one) carried it. Move each threshold that still applies (above 0, with a Monitor
-    member) into email_group_monitor_policies, then drop the column."""
+    member) into email_group_monitor_policies, then drop the column.
+
+    The new version is stamped in the same transaction as the drop. Otherwise a migration killed
+    in between would leave a file that still says schema 9: rolled back to that release, its code
+    would accept the file and then fail on the missing column."""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(email_groups)")}
     if "minimum_discount_percent" not in columns:
         return
-    conn.execute(
-        "INSERT OR IGNORE INTO email_group_monitor_policies "
-        "(email_group_id, minimum_discount_percent) "
-        "SELECT email_groups.id, email_groups.minimum_discount_percent FROM email_groups "
-        "WHERE email_groups.minimum_discount_percent > 0 AND EXISTS ("
-        "SELECT 1 FROM email_group_channels "
-        "JOIN channels ON channels.id = email_group_channels.channel_id "
-        "WHERE email_group_channels.email_group_id = email_groups.id "
-        "AND channels.kind = 'monitor')"
-    )
-    conn.execute("ALTER TABLE email_groups DROP COLUMN minimum_discount_percent")
+    with write_transaction(conn):
+        conn.execute(
+            "INSERT OR IGNORE INTO email_group_monitor_policies "
+            "(email_group_id, minimum_discount_percent) "
+            "SELECT email_groups.id, email_groups.minimum_discount_percent FROM email_groups "
+            "WHERE email_groups.minimum_discount_percent > 0 AND EXISTS ("
+            "SELECT 1 FROM email_group_channels "
+            "JOIN channels ON channels.id = email_group_channels.channel_id "
+            "WHERE email_group_channels.email_group_id = email_groups.id "
+            "AND channels.kind = 'monitor')"
+        )
+        conn.execute("ALTER TABLE email_groups DROP COLUMN minimum_discount_percent")
+        _stamp_schema_version(conn, _MONITOR_POLICY_SCHEMA_VERSION)
 
 
 def _reconcile_schema(conn: sqlite3.Connection) -> None:
@@ -868,13 +971,20 @@ def _stored_compatible_version(conn: sqlite3.Connection) -> int:
     return int(row[0]) if row is not None and row[0] is not None else 0
 
 
-def init_schema(conn: sqlite3.Connection) -> None:
-    """Bring the database to SCHEMA_VERSION. Safe to call on every process start: a file that is
-    already current costs one PRAGMA read. Raises SchemaTooNewError, without writing anything,
-    when a newer release has migrated the file past what this code can safely use."""
+def _stamp_schema_version(conn: sqlite3.Connection, version: int) -> None:
+    """Record the version the file is now at, and the oldest code that may still use it. Call it
+    inside the write transaction that makes the file unusable for older code."""
+    compatible = max(COMPATIBLE_SCHEMA_VERSION, _stored_compatible_version(conn))
+    conn.execute(
+        "INSERT INTO app_state (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (_COMPATIBLE_VERSION_KEY, str(compatible)),
+    )
+    conn.execute(f"PRAGMA user_version = {int(version)}")
+
+
+def _needs_migration(conn: sqlite3.Connection) -> bool:
     current = schema_version(conn)
-    if current == SCHEMA_VERSION:
-        return
     if current > SCHEMA_VERSION:
         required = _stored_compatible_version(conn)
         if required > SCHEMA_VERSION:
@@ -883,14 +993,20 @@ def init_schema(conn: sqlite3.Connection) -> None:
                 f"{required} or newer, but this build is at {SCHEMA_VERSION}. Deploy a newer "
                 "image, or restore a backup taken before the upgrade."
             )
-        # A newer, backward-compatible file: use it as is and never lower its version.
+    # A newer, backward-compatible file is used as it is; its version is never lowered.
+    return current < SCHEMA_VERSION
+
+
+def init_schema(conn: sqlite3.Connection) -> None:
+    """Bring the database to SCHEMA_VERSION. Safe to call on every process start: a file that is
+    already current costs one PRAGMA read. Raises SchemaTooNewError, without writing anything,
+    when a newer release has migrated the file past what this code can safely use."""
+    if not _needs_migration(conn):
         return
-    _reconcile_schema(conn)
-    compatible = max(COMPATIBLE_SCHEMA_VERSION, _stored_compatible_version(conn))
-    with write_transaction(conn):
-        conn.execute(
-            "INSERT INTO app_state (key, value) VALUES (?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            (_COMPATIBLE_VERSION_KEY, str(compatible)),
-        )
-        conn.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
+    with _exclusive_setup(conn):
+        # Another process may have migrated the file while this one waited for the lock.
+        if not _needs_migration(conn):
+            return
+        _reconcile_schema(conn)
+        with write_transaction(conn):
+            _stamp_schema_version(conn, SCHEMA_VERSION)

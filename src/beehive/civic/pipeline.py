@@ -497,7 +497,9 @@ def qualify_civic_candidate(
                     continue
                 items.append(evidence_item_for(evidence))
             context = build_dedup_context(
-                conn, candidate.watch_id, now, exclude_candidate_id=candidate_id)
+                conn, candidate.watch_id, now,
+                canonical_urls=[item.canonical_url for item in items],
+                exclude_candidate_id=candidate_id)
             input_hash = qualification_input_hash(
                 claim, items, registry=registry,
                 dedup_fingerprints=[record.fingerprint

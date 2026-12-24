@@ -1,4 +1,7 @@
 import asyncio
+import json
+import sqlite3
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
@@ -9,7 +12,7 @@ from beehive.collector.deep_read_worker import process_deep_read_queue
 from beehive.connectors.base import RawItem
 from beehive.db.channels import create_channel
 from beehive.db.connection import connect, init_schema
-from beehive.db.deep_reads import get_deep_read, request_deep_read
+from beehive.db.deep_reads import MAX_ATTEMPTS, get_deep_read, request_deep_read
 from beehive.db.items import insert_new, update_ai_ranking_by_id
 from beehive.db.sources import create_source
 from beehive.deep_read.extract import ExtractionQuality, ExtractionResult, PartialReason
@@ -499,3 +502,68 @@ async def test_worker_requeues_claim_when_cancelled(queued_db):
         )
 
     assert get_deep_read(conn, item_id).status == "pending"
+    assert get_deep_read(conn, item_id).attempt_count == 0
+
+
+@pytest.mark.asyncio
+async def test_a_reply_with_half_an_emoji_is_saved_after_one_model_call(queued_db):
+    conn, item_id, _ = queued_db
+    generator = AsyncMock(return_value=replace(_result(item_id), bottom_line="Rates cut \ud83d"))
+
+    result = await _drain_once(conn, generator=generator)
+
+    assert result.succeeded == 1
+    assert generator.await_count == 1
+    stored = get_deep_read(conn, item_id)
+    assert stored.status == "ready"
+    assert json.loads(stored.result_json)["bottom_line"] == "Rates cut \ufffd"
+
+
+@pytest.mark.asyncio
+async def test_a_failure_quoting_half_an_emoji_is_saved(queued_db):
+    conn, item_id, _ = queued_db
+
+    await _drain_once(conn, generator=AsyncMock(side_effect=ValueError("bad reply: \ud83d")))
+
+    stored = get_deep_read(conn, item_id)
+    assert (stored.status, stored.error_code) == ("failed", "llm")
+    assert stored.error_detail == "ValueError: bad reply: \ufffd"
+
+
+@pytest.mark.asyncio
+async def test_a_deep_read_that_can_never_be_saved_stops_after_three_model_calls(
+    queued_db, monkeypatch
+):
+    conn, item_id, _ = queued_db
+    generator = AsyncMock(return_value=_result(item_id))
+
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr("beehive.collector.deep_read_worker.complete_deep_read_success", fail)
+    for _ in range(MAX_ATTEMPTS):
+        with pytest.raises(sqlite3.OperationalError):
+            await _drain_once(conn, generator=generator)
+    await _drain_once(conn, generator=generator)
+
+    assert generator.await_count == MAX_ATTEMPTS
+    stored = get_deep_read(conn, item_id)
+    assert (stored.status, stored.error_code) == ("failed", "interrupted")
+    assert "disk I/O error" in stored.error_detail
+
+
+async def _drain_once(conn, *, generator):
+    fetcher = _FakeFetcher(FetchedArticle(
+        url="https://example.com/article",
+        status_code=200,
+        content_type="text/html",
+        html="<article>full article</article>",
+        truncated=False,
+    ))
+    return await process_deep_read_queue(
+        conn,
+        fetcher_factory=lambda: fetcher,
+        extractor=_complete_extraction,
+        generator=generator,
+        now_factory=lambda: _NOW,
+    )

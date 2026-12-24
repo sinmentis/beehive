@@ -1051,6 +1051,28 @@ async def test_rejected_outcome_archives_and_replays_without_active_inbox(tmp_pa
     assert outcome_path.exists()
 
 
+@pytest.mark.parametrize("content", [
+    b'{"idempotency_key": "\\ud800"}',
+    b"[" * 200_000,
+    b'{"idempotency_key": ' + b"9" * 5000 + b"}",
+    b'{"idempotency_key": "\xff"}',
+    b"not json",
+], ids=["lone-surrogate", "nested-too-deeply", "huge-integer", "bad-utf-8", "not-json"])
+async def test_an_unreadable_outcome_file_does_not_stop_the_valid_one_after_it(tmp_path, content):
+    conn, batch_id = await _completed_batch(tmp_path)
+    spool = CivicSpool(tmp_path / "civic-spool")
+    spool.write_batch(conn, batch_id, T0)
+    spool.outcomes.mkdir(parents=True)
+    (spool.outcomes / "a-broken.json").write_bytes(content)
+    (spool.outcomes / "b-valid.json").write_text(
+        json.dumps(_outcome(get_civic_batch(conn, batch_id), "accepted")), encoding="utf-8")
+
+    broken, valid = spool.process_outcomes(conn, T0, now_fn=lambda: T0)
+
+    assert broken.disposition is CivicOutcomeDisposition.ERROR
+    assert valid.disposition is CivicOutcomeDisposition.ACCEPTED
+
+
 async def test_payload_mismatch_quarantines_and_shadow_acceptance_does_not_consume(tmp_path):
     conn, batch_id = await _completed_batch(tmp_path)
     spool = CivicSpool(tmp_path / "civic-spool")

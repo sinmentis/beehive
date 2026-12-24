@@ -84,6 +84,32 @@ def test_fetch_caps_at_fifty_items():
     assert items[49].external_id == "g49"
 
 
+def test_a_malformed_entry_is_skipped_and_a_bad_date_only_loses_the_date():
+    good = [_news_item(guid=f"g{i}") for i in range(5)]
+    connector = GoogleNewsQueryConnector(
+        fetch_rss=lambda query, limit: _feed(
+            *good,
+            _news_item(guid="bad-date", pub_date="soon"),
+            "<item><title>No guid</title><link>https://news.google.com/x</link></item>",
+            "<item><title></title><link>https://news.google.com/y</link><guid>y</guid></item>",
+        )
+    )
+
+    items = connector.fetch({"query": "x"})
+
+    assert [item.external_id for item in items] == ["g0", "g1", "g2", "g3", "g4", "bad-date"]
+    assert items[-1].created_at is None
+
+
+def test_a_feed_of_only_malformed_entries_fails():
+    connector = GoogleNewsQueryConnector(
+        fetch_rss=lambda query, limit: _feed("<item><title>No guid</title></item>" * 3)
+    )
+
+    with pytest.raises(ValueError, match="no usable entries"):
+        connector.fetch({"query": "x"})
+
+
 def test_fetch_requests_the_search_rss_endpoint_with_the_configured_query():
     captured = {}
 

@@ -8,10 +8,18 @@ container on the same network) carries whatever the client typed. Since `is_lock
 this value, a spoofed header meant every attempt looked like it came from a brand-new IP, so the
 five-failure lockout never fired and the password could be brute-forced.
 
-The rule here: a forwarded header is honoured only when the *direct peer* -- the address the TCP
-connection actually came from, which cannot be forged -- is in `TRUSTED_PROXY_IPS`. With that
-variable unset the header is ignored entirely, so the insecure configuration is also the default
-one. Note that the peer seen inside a container is the container network's gateway, not the
+Two rules here. First, a forwarded header is honoured only when the *direct peer* -- the address
+the TCP connection actually came from, which cannot be forged -- is in `TRUSTED_PROXY_IPS`. With
+that variable unset the header is ignored entirely, so an unconfigured app is not a spoofable one.
+
+Second, being behind a trusted proxy does not make everything it passes on true. Proxies usually
+*append* the address they saw to `X-Forwarded-For` and hand every other header through unchanged,
+so the chain's left end and `CF-Connecting-IP` can both be the client's own words. The chain is
+therefore read from the right, up to the first hop that is not itself a trusted proxy, and
+Cloudflare's headers count only when `TRUST_CLOUDFLARE_HEADERS=1` says that Cloudflare is really
+in front.
+
+Note that the peer seen inside a container is the container network's gateway, not the
 proxy's public address; `deploy/README.md` covers what to put in the variable.
 """
 from __future__ import annotations
@@ -19,9 +27,6 @@ from __future__ import annotations
 import ipaddress
 
 UNKNOWN_CLIENT_IP = "unknown"
-# In order of preference. CF-Connecting-IP is a single address; X-Forwarded-For is a
-# comma-separated chain whose *first* entry is the original client.
-_FORWARDED_HEADERS = ("CF-Connecting-IP", "X-Forwarded-For")
 
 
 def parse_trusted_proxies(raw: str | None) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
@@ -54,35 +59,49 @@ def _peer_is_trusted(peer: str | None, trusted_proxies) -> bool:
     return any(address in network for network in trusted_proxies)
 
 
-def _first_forwarded_address(header_value: str) -> str | None:
-    """The left-most entry of an X-Forwarded-For style chain, which is the original client."""
-    for candidate in header_value.split(","):
-        candidate = candidate.strip()
-        if not candidate:
-            continue
-        # Strip an optional port; IPv6 in this position may or may not be bracketed.
-        if candidate.startswith("["):
-            candidate = candidate[1:].split("]", 1)[0]
-        elif candidate.count(":") == 1:
-            candidate = candidate.split(":", 1)[0]
-        try:
-            return str(ipaddress.ip_address(candidate))
-        except ValueError:
-            return None
-    return None
+def _parse_address(candidate: str) -> str | None:
+    candidate = candidate.strip()
+    # Strip an optional port; IPv6 in this position may or may not be bracketed.
+    if candidate.startswith("["):
+        candidate = candidate[1:].split("]", 1)[0]
+    elif candidate.count(":") == 1:
+        candidate = candidate.split(":", 1)[0]
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return None
 
 
-def resolve_client_ip(peer: str | None, headers, trusted_proxies) -> str:
+def resolve_client_ip(
+    peer: str | None, headers, trusted_proxies, *, trust_cloudflare: bool = False
+) -> str:
     """The address to attribute this request to.
 
-    `headers` is anything with a case-insensitive `.get(name)`, i.e. Starlette's `request.headers`.
+    `headers` is Starlette's `request.headers`, or anything with its case-insensitive `.get(name)`
+    and `.getlist(name)`.
     """
-    if _peer_is_trusted(peer, trusted_proxies):
-        for name in _FORWARDED_HEADERS:
-            value = headers.get(name)
-            if not value:
-                continue
-            forwarded = _first_forwarded_address(value)
-            if forwarded is not None:
-                return forwarded
-    return peer or UNKNOWN_CLIENT_IP
+    if not _peer_is_trusted(peer, trusted_proxies):
+        return peer or UNKNOWN_CLIENT_IP
+    if trust_cloudflare:
+        forwarded = _parse_address(headers.get("CF-Connecting-IP") or "")
+        if forwarded is not None:
+            return forwarded
+    client = peer
+    # A proxy may add its own header line rather than extend the client's, so read them all.
+    for hop in reversed(",".join(headers.getlist("X-Forwarded-For")).split(",")):
+        address = _parse_address(hop)
+        if address is None:
+            break
+        client = address
+        if not _peer_is_trusted(address, trusted_proxies):
+            break
+    return client
+
+
+def resolve_client_country(
+    peer: str | None, headers, trusted_proxies, *, trust_cloudflare: bool = False
+) -> str | None:
+    """Cloudflare's country code for this request, under the same rules as its address header."""
+    if not trust_cloudflare or not _peer_is_trusted(peer, trusted_proxies):
+        return None
+    return headers.get("CF-IPCountry")

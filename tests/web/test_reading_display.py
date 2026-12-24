@@ -147,15 +147,6 @@ def test_brand_keeps_the_package_version_without_commit_metadata(conn, monkeypat
     assert 'title="Version 1.2.3" data-build-revision="dev">v1.2.3</span>' in response.text
 
 
-def test_openapi_uses_the_same_numeric_package_version(conn, monkeypatch):
-    path, _ = conn
-    monkeypatch.setattr("beehive.web.app.package_version", lambda _: "1.2.3")
-
-    response = _client(path).get("/openapi.json")
-
-    assert response.json()["info"]["version"] == "1.2.3"
-
-
 @pytest.mark.parametrize("language", [language.code for language in SUPPORTED_LANGUAGES])
 def test_reading_brand_has_no_redundant_mode_label(conn, language):
     path, connection = conn
@@ -344,7 +335,7 @@ def test_price_reference_and_observed_drop_remain_distinct_in_both_views(conn, l
     for view in ("list", "gallery"):
         page = client.get(f"/channels/{channel_id}", params={"view": view})
         assert localizer.text("web.reading.merchant_reference") in page.text
-        assert localizer.text("web.monitor.discount", percent=47) in page.text
+        assert localizer.text("web.monitor.discount", percent=46) in page.text
         assert localizer.text("web.reading.observed_price_change") in page.text
         assert "NZD 99" in page.text
         assert "historical low" not in page.text.lower()
@@ -751,7 +742,7 @@ def test_a_store_plate_leads_with_the_brand_and_reads_was_now_cut(conn):
     # The brand leads and the name drops the brand it repeats.
     assert '<b class="plate-brand">Arc&#39;teryx</b> <span class="plate-name">Beta Jacket</span>' in plate
     assert plate.index('class="price-was"') < plate.index('class="price-now"') < plate.index('class="price-cut"')
-    assert "−47%" in plate
+    assert "−46%" in plate
     # The list keeps the score and the Owner's relevance toggles; the plate shows neither.
     assert "plate-score" not in plate and 'class="vote"' not in plate
 

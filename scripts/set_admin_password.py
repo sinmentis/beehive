@@ -3,7 +3,8 @@
 `python -m scripts.set_admin_password --db-path /data/beehive.db` (or let --db-path default to
 DB_PATH/the standard path like the other scripts). Prompts via getpass (never echoed, never in
 shell history or the process list) and stores only the Argon2id hash, in the app's own DB — so
-rotating the password later is just re-running this command, no redeploy needed."""
+rotating the password later is just re-running this command, no redeploy needed. Changing it signs
+every device out, so a stolen or forgotten session does not outlive the old password."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +13,8 @@ import os
 
 from beehive.auth.passwords import hash_password
 from beehive.db import app_state
-from beehive.db.connection import connect, init_schema
+from beehive.db.connection import connect, init_schema, write_transaction
+from beehive.db.sessions import delete_all_sessions
 
 _PASSWORD_HASH_KEY = "admin_password_hash"
 
@@ -21,7 +23,10 @@ def set_admin_password(db_path: str, password: str) -> None:
     conn = connect(db_path)
     try:
         init_schema(conn)
-        app_state.set(conn, _PASSWORD_HASH_KEY, hash_password(password))
+        password_hash = hash_password(password)
+        with write_transaction(conn):
+            app_state.set(conn, _PASSWORD_HASH_KEY, password_hash)
+            delete_all_sessions(conn)
     finally:
         conn.close()
 
@@ -41,7 +46,7 @@ def main() -> None:
         raise SystemExit(1)
 
     set_admin_password(args.db_path, password)
-    print("Admin password updated.")
+    print("Admin password updated. Every device was signed out; sign in again with the new password.")
 
 
 if __name__ == "__main__":

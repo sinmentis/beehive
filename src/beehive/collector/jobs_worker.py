@@ -3,7 +3,7 @@ research, which keeps its own worker (ADR-0009). It replaced the fetch, digest, 
 deep-read timers, the "Fetch now" and deep-read marker files, and their oneshot containers.
 
 === Lanes ===
-Six lanes, each running at most one job at a time on its own thread (collector/threads.py), each
+Seven lanes, each running at most one job at a time on its own thread (collector/threads.py), each
 job with its own SQLite connection:
   * manual_fetch: "Fetch now" requests (db/fetch_requests.py), oldest first. The worker holds a
     lease on the request and renews it while the fetch runs.
@@ -17,6 +17,7 @@ job with its own SQLite connection:
     and guarded writes. Applies yield between batches. Never shares a Channel with either fetch lane.
   * digest: research completion emails and due Email group digests, every 15 minutes.
   * reminders: due Tracker reminders, every 5 minutes.
+  * retention: removes undo copies, rule-job snapshots and sessions past their time, once a day.
 Interval lanes run at start-up too, which catches up after downtime: what is due is database
 state, not the clock. Fetching and rule jobs never work on the same Channel at once.
 
@@ -34,7 +35,16 @@ A job's own failure is logged and its lane moves on. A job that runs past its la
 worker hands back its claims and exits with EXIT_STUCK, and systemd restarts it. The stuck job's
 own claim counts as a failed try: a "Fetch now" request is dropped after three, and a deep read is
 marked failed so the Owner can retry it, so one hopeless job cannot restart the worker forever.
+A stuck scheduled fetch is recorded as a failure of the Source it was working on, which then waits
+out its backoff. The first sweep of a new worker starts after the Channel the last worker was
+fetching when it ended, however it ended, so a Channel that takes the worker down every time still
+lets all the others be fetched.
 Expired leases from a worker that died are recovered at start-up and every minute.
+
+A poll that meets a database error (another process holding the write lock for longer than the
+busy timeout, say) is logged and tried again on the next poll. After database_failure_limit
+failed polls in a row the fault counts as permanent: the worker shuts down as below and exits with
+an error, so systemd restarts it and the failure is visible.
 
 === Shutdown ===
 request_stop() stops new work. run() then waits up to shutdown_grace_seconds and hands back any
@@ -54,7 +64,8 @@ import os
 import sqlite3
 import traceback
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -66,11 +77,13 @@ from beehive.collector.jobs import (
     run_fetch_job,
     run_ranking_job,
     run_reminder_job,
+    run_retention_job,
 )
 from beehive.collector.jobs_lock import JobsLock
-from beehive.collector.jobs_status import LaneStatus, save_status
+from beehive.collector.jobs_status import LaneStatus, load_status, save_status
 from beehive.collector.threads import run_in_thread
-from beehive.db.channels import list_channels
+from beehive.connectors.http import ConnectorHttpErrorKind
+from beehive.db.channels import get_channel, list_channels
 from beehive.db.connection import connect
 from beehive.db.deep_reads import (
     DeepRead,
@@ -94,7 +107,10 @@ from beehive.db.ranking_requests import (
     recover_expired_ranking_requests,
     requeue_ranking_request,
 )
+from beehive.db.sources import list_by_channel as list_sources
+from beehive.db.sources import record_fetch_error
 from beehive.db.tracker_watches import release_tracker_reminder_claim
+from beehive.scheduling import ChannelFetchSchedule, source_is_due
 
 EXIT_STUCK = 75
 
@@ -113,6 +129,7 @@ class JobsWorkerConfig:
     sweep_minutes: int = 15
     digest_minutes: int = 15
     reminder_minutes: int = 5
+    retention_minutes: int = 24 * 60
     recover_interval_seconds: float = 60.0
     lease_heartbeat_seconds: float = 60.0
     fetch_lease_seconds: float = 180.0
@@ -124,6 +141,9 @@ class JobsWorkerConfig:
     reminder_limit_seconds: float = 900.0
     ranking_lease_seconds: float = 180.0
     ranking_limit_seconds: float = 3600.0
+    retention_limit_seconds: float = 1800.0
+    # A poll that fails on a held write lock takes about 10 s, so this is about five minutes.
+    database_failure_limit: int = 30
 
     def __post_init__(self) -> None:
         if not self.db_path:
@@ -189,6 +209,7 @@ class JobsWorker:
         ranking_runner: Callable[..., object] = run_ranking_job,
         digest_runner: Callable[[str], None] = run_digest_job,
         reminder_runner: Callable[..., None] = run_reminder_job,
+        retention_runner: Callable[[str], None] = run_retention_job,
         exit_process: Callable[[int], None] = os._exit,
         # Flushed, because the stuck-job exit is os._exit, which drops buffered stdout.
         log: Callable[[str], None] = functools.partial(print, flush=True),
@@ -205,6 +226,7 @@ class JobsWorker:
         self._ranking_runner = ranking_runner
         self._digest_runner = digest_runner
         self._reminder_runner = reminder_runner
+        self._retention_runner = retention_runner
         self._exit_process = exit_process
         self._log = log
         self._lanes = {
@@ -214,12 +236,13 @@ class JobsWorker:
             "deep_read": _Lane("deep_read", config.deep_read_limit_seconds),
             "digest": _Lane("digest", config.digest_limit_seconds),
             "reminders": _Lane("reminders", config.reminder_limit_seconds),
+            "retention": _Lane("retention", config.retention_limit_seconds),
         }
         self._sweep: deque[int] = deque()
         self._sweep_again = False
         self._last_sweep_started_at: datetime | None = None
         self._last_slots: dict[str, int | None] = {
-            "scheduled_fetch": None, "digest": None, "reminders": None}
+            "scheduled_fetch": None, "digest": None, "reminders": None, "retention": None}
         self._last_recover: datetime | None = None
         self._last_status_write: datetime | None = None
         self._status_dirty = True
@@ -260,14 +283,42 @@ class JobsWorker:
 
     async def run(self) -> None:
         try:
-            while not self._stopping.is_set():
-                await self.poll_once()
-                if self._stopping.is_set():
-                    break
-                await self._sleep(self._config.poll_interval_seconds)
+            try:
+                await self._poll_until_stopped()
+            except Exception as exc:
+                self._log(f"[jobs] the worker cannot go on ({type(exc).__name__}: {exc}); stopping")
+                with self._log_failure("shut down cleanly"):
+                    await self._shutdown()
+                raise
             await self._shutdown()
         finally:
             self.close()
+
+    async def _poll_until_stopped(self) -> None:
+        failures = 0
+        while not self._stopping.is_set():
+            try:
+                await self.poll_once()
+                failures = 0
+            except sqlite3.OperationalError as exc:
+                failures += 1
+                self._log(f"[jobs] database error, {failures} in a row: {exc}")
+                if failures >= self._config.database_failure_limit:
+                    raise
+                if self._conn is not None:
+                    # Nothing of the failed poll may linger in a half-open transaction.
+                    self._conn.rollback()
+            if self._stopping.is_set():
+                break
+            await self._sleep(self._config.poll_interval_seconds)
+
+    @contextmanager
+    def _log_failure(self, step: str) -> Iterator[None]:
+        """For the steps of an exit that must go ahead even when one of them fails."""
+        try:
+            yield
+        except Exception as exc:  # noqa: BLE001 -- see above
+            self._log(f"[jobs] could not {step}: {type(exc).__name__}: {exc}")
 
     async def poll_once(self) -> None:
         """One pass: hold the jobs lock, enforce limits, renew held leases, recover expired
@@ -293,6 +344,8 @@ class JobsWorker:
             self._start_interval_job(
                 "digest", self._config.digest_minutes, self._digest_runner, now)
             self._start_reminders(now)
+            self._start_interval_job(
+                "retention", self._config.retention_minutes, self._retention_runner, now)
         self._save_status(conn, now)
 
     def _hold_lock(self) -> bool:
@@ -370,12 +423,14 @@ class JobsWorker:
         if lane.busy:
             return
         if self._sweep_again:
+            channel_ids = [channel["id"] for channel in list_channels(conn)]
+            if self._last_sweep_started_at is None:
+                channel_ids = self._resume_after_last_worker(conn, channel_ids)
             self._sweep_again = False
             # Deferred ranking Channels must not keep the next sweep from admitting other work.
             pending = set(self._sweep)
             self._sweep.extend(
-                channel["id"] for channel in list_channels(conn) if channel["id"] not in pending
-            )
+                channel_id for channel_id in channel_ids if channel_id not in pending)
             self._last_sweep_started_at = now
             self._status_dirty = True
         manual = self._lanes["manual_fetch"]
@@ -396,6 +451,17 @@ class JobsWorker:
                 channel_id=channel_id,
             )
             return
+
+    def _resume_after_last_worker(
+        self, conn: sqlite3.Connection, channel_ids: list[int]
+    ) -> list[int]:
+        """The Channels in the order this worker's first sweep takes them: the one the last worker
+        was fetching when it ended comes last, in case it is what ended it."""
+        status = load_status(conn)
+        if status is None or status.sweeping_channel_id not in channel_ids:
+            return channel_ids
+        start = channel_ids.index(status.sweeping_channel_id) + 1
+        return channel_ids[start:] + channel_ids[:start]
 
     def _start_deep_read(self, conn: sqlite3.Connection, now: datetime) -> None:
         lane = self._lanes["deep_read"]
@@ -515,7 +581,7 @@ class JobsWorker:
                       "after repeated interrupted tries; the next sweep fetches them")
         deep_reads = recover_expired_deep_reads(conn, now)
         if deep_reads:
-            self._log(f"[jobs] requeued {deep_reads} deep read(s) after their worker stopped")
+            self._log(f"[jobs] recovered {deep_reads} deep read(s) after their worker stopped")
         rankings = recover_expired_ranking_requests(conn, now)
         if rankings:
             self._log(f"[jobs] recovered {rankings} interrupted rule job(s)")
@@ -559,7 +625,10 @@ class JobsWorker:
                 f"{elapsed / 60:.0f} min, past its {lane.limit_seconds / 60:.0f} min limit; "
                 "restarting the worker")
             try:
-                self._release_claims(conn, now, stuck=lane)
+                with self._log_failure("hand back the running jobs' claims"):
+                    self._release_claims(conn, now, stuck=lane)
+                with self._log_failure("record the stuck fetch"):
+                    self._record_stuck_fetch(conn, lane, now)
                 self._save_status(conn, now, force=True)
             finally:
                 # The jobs lock goes with the process, so the stuck thread can never overlap
@@ -567,6 +636,34 @@ class JobsWorker:
                 self._exit_process(EXIT_STUCK)
             return True
         return False
+
+    def _record_stuck_fetch(self, conn: sqlite3.Connection, lane: _Lane, now: datetime) -> None:
+        """Records the failure of the Source a stuck fetch was working on, which the job itself
+        can no longer do. Sources are fetched in order and each records its attempt as it ends, so
+        that is the first one whose turn had come but that has no attempt since the job started.
+        There is none when the job got stuck after fetching, while ranking."""
+        if lane.name not in ("manual_fetch", "scheduled_fetch"):
+            return
+        scheduled = lane.name == "scheduled_fetch"
+        channel = get_channel(conn, lane.channel_id)
+        if channel is None:
+            return
+        schedule = ChannelFetchSchedule.from_channel(channel)
+        for source in list_sources(conn, channel["id"]):
+            attempted_at = source["last_attempt_at"]
+            if (
+                source["paused_at"]
+                or (attempted_at and datetime.fromisoformat(attempted_at) >= lane.started_at)
+                or (scheduled and not source_is_due(source, schedule, lane.started_at))
+            ):
+                continue
+            record_fetch_error(
+                conn, source["id"],
+                f"Stopped after running past the {lane.limit_seconds / 60:.0f}-minute limit",
+                now.isoformat(), scheduled=scheduled,
+                error_kind=ConnectorHttpErrorKind.TRANSIENT.value)
+            self._log(f"[jobs] recorded the stuck fetch as a failure of source {source['id']}")
+            return
 
     async def _shutdown(self) -> None:
         running = [lane.task for lane in self._lanes.values() if lane.busy]
@@ -594,6 +691,7 @@ class JobsWorker:
                 seen_at=now,
                 last_sweep_started_at=self._last_sweep_started_at,
                 lanes=tuple(lane.status() for lane in self._lanes.values()),
+                sweeping_channel_id=self._lanes["scheduled_fetch"].channel_id,
             )
         except sqlite3.Error as exc:
             self._log(f"[jobs] could not save the worker status: {exc}")

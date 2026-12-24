@@ -252,21 +252,97 @@ def test_a_run_that_fails_after_verifying_keeps_its_own_material_too(conn, watch
     assert list_sealed_candidate_ids(conn, sealed.id) == [fresh.id]
 
 
-def test_unsettled_candidates_are_settled_rather_than_stranded(conn, watch_id):
-    """Never verified, so there is nothing publishable to keep -- but leaving them unsettled
-    would park them in an envelope no seal can ever close. The rejection code names the Run's
-    end, so the record does not imply the material was judged and refused."""
+def _unfinished(conn, slot, key, stage):
+    """A Candidate with evidence that the Run had brought exactly as far as `stage`."""
+    candidate = create_candidate(
+        conn, slot.batch.id, key, f"Title {key}", f"Body {key}", slot.at)
+    add_candidate_evidence(
+        conn, candidate.id, "official_feed", f"e-{key}", f"https://example.test/{key}",
+        "Release", CivicEvidenceTier.OFFICIAL, CivicEvidenceStance.SUPPORTING, slot.at,
+        publisher="Beehive")
+    if stage is not CivicCandidateStatus.DRAFTED:
+        outcome, disposition = (
+            ("deferred_evidence", "deferred") if stage is CivicCandidateStatus.RESEARCHING
+            else ("qualified", "publishable"))
+        conn.execute(
+            "INSERT INTO civic_qualifications (candidate_id, run_id, engine_version, input_hash, "
+            "output_hash, outcome, disposition, reasons, decided_at) "
+            "VALUES (?, ?, 'v1', ?, ?, ?, ?, 'test', ?)",
+            (candidate.id, slot.id, "a" * 64, "b" * 64, outcome, disposition,
+             slot.at.isoformat()))
+        conn.commit()
+        set_candidate_status(conn, candidate.id, stage, slot.at)
+    return candidate
+
+
+@pytest.mark.parametrize("stage", [
+    CivicCandidateStatus.DRAFTED, CivicCandidateStatus.RESEARCHING,
+    CivicCandidateStatus.VERIFYING])
+@pytest.mark.parametrize(("error_code", "reason"), [
+    ("boom", "ai_transient_failed"), ("deadline_exceeded", "ai_budget_exhausted")])
+def test_unfinished_work_resumes_at_the_stage_it_had_reached(
+    conn, watch_id, stage, error_code, reason,
+):
     slot = Slot(conn, watch_id, T0)
-    open_candidate = create_candidate(conn, slot.batch.id, "dk-open", "Open", "Body", T0)
-    verifying = create_candidate(conn, slot.batch.id, "dk-verifying", "Mid", "Body", T0)
-    set_candidate_status(conn, verifying.id, CivicCandidateStatus.VERIFYING, T0)
+    candidate = _unfinished(conn, slot, "dk-open", stage)
+    now = T0 + timedelta(hours=2) if error_code == "deadline_exceeded" else T0
+    if error_code == "deadline_exceeded":
+        recover_expired_civic_runs(conn, now)
+    else:
+        slot.finish(conn, CivicRunStatus.FAILED, error_code=error_code)
+
+    held = get_candidate(conn, candidate.id)
+    assert (held.status, held.rejection_code) == (CivicCandidateStatus.DEFERRED_AI, None)
+    assert [row.reason for row in list_candidate_capacity_deferrals(conn, candidate.id)] == [
+        reason]
+
+    later = Slot(conn, watch_id, T0 + DAY)
+    assert later.adopt(conn).adopted_candidate_ids == (candidate.id,)
+    resumed = get_candidate(conn, candidate.id)
+    assert (resumed.status, resumed.settled_at) == (stage, None)
+    # Never sealed on the strength of an unfinished decision.
+    with pytest.raises(ValueError, match="unsettled"):
+        later.seal(conn)
+
+
+def test_a_reserved_research_attempt_survives_the_run_that_paid_for_it(conn, watch_id):
+    slot = Slot(conn, watch_id, T0)
+    candidate = _unfinished(conn, slot, "dk-open", CivicCandidateStatus.RESEARCHING)
+    conn.execute("UPDATE civic_candidates SET research_attempt_count = 1")
+    conn.commit()
+    slot.finish(conn, CivicRunStatus.FAILED, error_code="boom")
+    Slot(conn, watch_id, T0 + DAY).adopt(conn)
+    assert _status(conn, candidate.id) is CivicCandidateStatus.RESEARCHING
+    assert get_candidate(conn, candidate.id).research_attempt_count == 1
+
+
+def test_unfinished_work_is_not_carried_for_ever(conn, watch_id):
+    slot = Slot(conn, watch_id, T0)
+    candidate = _unfinished(conn, slot, "dk-open", CivicCandidateStatus.VERIFYING)
+    for day in range(1, 4):
+        slot.finish(conn, CivicRunStatus.FAILED, error_code="boom")
+        assert _status(conn, candidate.id) is CivicCandidateStatus.DEFERRED_AI
+        slot = Slot(conn, watch_id, T0 + day * DAY)
+        slot.adopt(conn)
     slot.finish(conn, CivicRunStatus.FAILED, error_code="boom")
 
-    for candidate in (open_candidate, verifying):
-        settled = get_candidate(conn, candidate.id)
-        assert settled.status is CivicCandidateStatus.REJECTED
-        assert settled.rejection_code == "run_failed"
-        assert settled.settled_at == T0
+    settled = get_candidate(conn, candidate.id)
+    assert settled.status is CivicCandidateStatus.REJECTED
+    assert settled.rejection_code == "ai_transient_failed_lifetime_exhausted"
+
+
+def test_candidates_without_evidence_are_settled_rather_than_stranded(conn, watch_id):
+    """The Run ended before storing what they were created from, so nothing can resume them.
+    Leaving them unsettled would park them in an envelope no seal can ever close. The rejection
+    code names the Run's end, so the record does not imply the material was judged and refused."""
+    slot = Slot(conn, watch_id, T0)
+    open_candidate = create_candidate(conn, slot.batch.id, "dk-open", "Open", "Body", T0)
+    slot.finish(conn, CivicRunStatus.FAILED, error_code="boom")
+
+    settled = get_candidate(conn, open_candidate.id)
+    assert settled.status is CivicCandidateStatus.REJECTED
+    assert settled.rejection_code == "run_failed"
+    assert settled.settled_at == T0
     assert count_pending_capacity_deferrals(conn, watch_id) == 0
 
 

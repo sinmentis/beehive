@@ -39,6 +39,7 @@ from beehive.channels.views import (
     build_tracker_item_view,
     build_tracker_item_views,
     build_watchlist_page,
+    editorial_search_ids,
 )
 from beehive.db.tracker_watches import (
     add_tracker_watch,
@@ -48,7 +49,7 @@ from beehive.db.tracker_watches import (
 )
 from beehive.email_routing import resolve_default_email
 from beehive.notify import build_notifier
-from beehive.db.channels import get_channel, list_channels
+from beehive.db.channels import get_channel
 from beehive.db.deep_reads import (
     get_deep_read,
     request_deep_read,
@@ -57,13 +58,13 @@ from beehive.db.items import (
     count_archive_by_day,
     count_dashboard_signals,
     count_dashboard_signals_by_channel,
-    count_search_results_by_channel,
     get_item,
     list_archive,
     list_dashboard_highlights,
     list_search_results,
     mark_dashboard_signals_read,
     mark_channel_read,
+    mark_items_read,
     mark_item_opened,
     mark_read,
     mark_unread,
@@ -88,6 +89,8 @@ from beehive.web.deep_read_view import (
     build_brief_context,
 )
 from beehive.web.deps import (
+    MAX_SQL_INTEGER,
+    RowId,
     get_db,
     get_localizer,
     get_optional_session,
@@ -103,7 +106,12 @@ from beehive.web.formatting import (
 )
 from beehive.web.link_safety import safe_external_href
 from beehive.web.home import build_channel_desk, build_ranked_stories
-from beehive.web.reading import channel_chapter_number, number_sections, render_reading
+from beehive.web.reading import (
+    channel_chapter_number,
+    number_sections,
+    reading_channels,
+    render_reading,
+)
 from beehive.web.reading_prefs import (
     DEFAULT_PER_PAGE as DEFAULT_LISTING_PER_PAGE,
     PER_PAGE_CHOICES,
@@ -153,8 +161,6 @@ def _require_editorial_item(item: dict) -> None:
 _ONE_RENDER_KEYS = frozenset({
     "keep", "read_batch", "reading_action", "reading_result", "hide", "show",
 })
-# SQLite stores integers in 64 bits; a larger id could never match and would not bind.
-_MAX_SQL_INTEGER = 2**63 - 1
 
 
 def _url_without(request: Request, keys: frozenset[str]) -> str:
@@ -532,7 +538,7 @@ def dashboard(
     view: Literal["all", "unread", "read"] | None = Query(default=None),
     minimum_score: int | None = Query(default=None, ge=0, le=100),
     page: int | None = Query(default=None, ge=1),
-    keep: int | None = Query(default=None, ge=1, le=_MAX_SQL_INTEGER),
+    keep: int | None = Query(default=None, ge=1, le=MAX_SQL_INTEGER),
     read_batch: str | None = Query(default=None, max_length=64),
     session: dict | None = Depends(get_optional_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -555,7 +561,7 @@ def dashboard(
     story_counts = count_dashboard_signals_by_channel(conn, **day_filters)
     all_signal_count = sum(counts["all"] for counts in story_counts.values())
     unread_signal_count = sum(counts["unread"] for counts in story_counts.values())
-    channels = list_channels(conn)
+    channels = reading_channels(conn, is_owner=is_admin)
     context = {
         "is_admin": is_admin,
         "csrf_token": csrf_token,
@@ -658,7 +664,7 @@ def dashboard(
 
 @router.get("/items/{item_id}/open")
 def open_item(
-    item_id: int,
+    item_id: RowId,
     session: dict | None = Depends(get_optional_session),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -682,7 +688,7 @@ def channels_index() -> RedirectResponse:
 
 @router.get("/channels/{channel_id}", response_class=HTMLResponse)
 def channel_drilldown(
-    channel_id: int,
+    channel_id: RowId,
     request: Request,
     show_read: int | None = None,
     page_number: int = Query(1, alias="page", ge=1),
@@ -709,7 +715,7 @@ def channel_drilldown(
     history_page: int = Query(1, ge=1),
     view: str | None = None,
     per_page: int | None = None,
-    keep: int | None = Query(None, ge=1, le=_MAX_SQL_INTEGER),
+    keep: int | None = Query(None, ge=1, le=MAX_SQL_INTEGER),
     read_batch: str | None = Query(None, max_length=64),
     hide: str | None = Query(None, max_length=40),
     show: str | None = Query(None, max_length=40),
@@ -718,9 +724,9 @@ def channel_drilldown(
     t: Localizer = Depends(get_localizer),
 ):
     channel = get_channel(conn, channel_id)
-    if channel is None:
-        raise HTTPException(status_code=404, detail="Channel not found")
     is_admin = session is not None
+    if channel is None or (channel["setup_stage"] and not is_admin):
+        raise HTTPException(status_code=404, detail="Channel not found")
     csrf_token = session["csrf_token"] if is_admin else None
     now = datetime.now(timezone.utc)
     # A store or auction Channel remembers its list or gallery view and its page size.
@@ -783,7 +789,7 @@ def channel_drilldown(
     )
 
     sources = list_sources(conn, channel_id)
-    channels = list_channels(conn)
+    channels = reading_channels(conn, is_owner=is_admin)
     context = {
         "page": page,
         "freshness": freshness_label(sources, t),
@@ -1079,7 +1085,7 @@ def watchlist(
 @router.post("/watchlist/remove-selected")
 def remove_selected_watches(
     csrf_token: str = Form(...),
-    item_ids: list[int] | None = Form(None),
+    item_ids: list[RowId] | None = Form(None),
     next_url: str | None = Form(None),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -1107,7 +1113,7 @@ def clear_closed_watches(
 
 @router.post("/items/{item_id}/retry-reminder")
 def retry_tracker_reminder(
-    item_id: int,
+    item_id: RowId,
     csrf_token: str = Form(...),
     next_url: str | None = Form(None),
     session: dict = Depends(require_admin_session),
@@ -1138,7 +1144,7 @@ def retry_tracker_reminder(
 
 @router.post("/items/{item_id}/watch", response_class=HTMLResponse)
 def toggle_tracker_watch(
-    item_id: int,
+    item_id: RowId,
     request: Request,
     csrf_token: str = Form(...),
     origin: str = Form("channel"),
@@ -1209,7 +1215,7 @@ def toggle_tracker_watch(
 
 @router.post("/items/{item_id}/vote")
 def vote_on_item(
-    item_id: int,
+    item_id: RowId,
     value: int = Form(...),
     csrf_token: str = Form(...),
     reason: str | None = Form(None),
@@ -1267,7 +1273,7 @@ def _url_with_param(url: str, key: str, value: str) -> str:
 
 @router.post("/items/{item_id}/relevance", response_class=HTMLResponse)
 def set_listing_relevance(
-    item_id: int,
+    item_id: RowId,
     request: Request,
     value: int = Form(...),
     csrf_token: str = Form(...),
@@ -1320,7 +1326,7 @@ def set_listing_relevance(
 
 @router.post("/items/{item_id}/read-state")
 def set_item_read_state(
-    item_id: int,
+    item_id: RowId,
     csrf_token: str = Form(...),
     is_read: bool = Form(...),
     next_url: str | None = Form(None),
@@ -1359,7 +1365,7 @@ def undo_reading_action_route(
 @router.post("/dashboard/mark-all-read")
 def mark_dashboard_read_route(
     csrf_token: str = Form(...),
-    minimum_score: int | None = Form(None),
+    minimum_score: int | None = Form(None, ge=0, le=100),
     next_url: str | None = Form(None),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -1408,13 +1414,17 @@ def undo_read_batch_route(
 
 @router.post("/channels/{channel_id}/mark-all-read")
 def mark_all_read_route(
-    channel_id: int,
+    channel_id: RowId,
     csrf_token: str = Form(...),
     next_url: str | None = Form(None),
-    include_history: bool = Form(False),
+    q: str = Form(""),
+    show_below: bool = Form(False),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
+    t: Localizer = Depends(get_localizer),
 ):
+    """Marks what the Channel page lists: the stories in its window, or for a search its results,
+    which reach back through the Channel's whole history."""
     verify_csrf(session, csrf_token)
     channel = get_channel(conn, channel_id)
     if channel is None:
@@ -1426,11 +1436,13 @@ def mark_all_read_route(
             detail="This Channel does not use read state",
         )
     now = datetime.now(timezone.utc)
-    publication_bounds = {}
-    if not include_history:
+    if q.strip():
+        marked = mark_items_read(conn, editorial_search_ids(
+            conn, channel, search=q, show_below_score=show_below, t=t))
+    else:
         published_from, published_to = featured_utc_bounds(now, load_featured_window_days(conn))
-        publication_bounds = {"published_from": published_from, "published_to": published_to}
-    marked = mark_channel_read(conn, channel_id, **publication_bounds)
+        marked = mark_channel_read(
+            conn, channel_id, published_from=published_from, published_to=published_to)
     return _redirect_after_read_batch(
         conn,
         marked,
@@ -1454,7 +1466,7 @@ def search(
     conn: sqlite3.Connection = Depends(get_db),
     t: Localizer = Depends(get_localizer),
 ):
-    items, total = list_search_results(
+    items, totals = list_search_results(
         conn,
         search=q,
         page=page,
@@ -1463,13 +1475,12 @@ def search(
     is_admin = session is not None
     csrf_token = session["csrf_token"] if is_admin else None
     now = datetime.now(timezone.utc)
-    channels = list_channels(conn)
+    channels = reading_channels(conn, is_owner=is_admin)
     # The page's hits, newest first, sorted into one section per Channel in rail order. Each
     # section uses its Channel's own rows: stories, listings or lots.
     hits_by_channel: dict[int, list[dict]] = {}
     for item in items:
         hits_by_channel.setdefault(item["item_channel_id"], []).append(item)
-    totals = count_search_results_by_channel(conn, search=q) if items else {}
     sections = []
     for channel in channels:
         hits = hits_by_channel.get(channel["id"])
@@ -1492,7 +1503,7 @@ def search(
                 "name": channel["name"],
                 "kind": channel["kind"],
                 "rows": rows,
-                "total": totals.get(channel["id"], len(hits)),
+                "total": totals[channel["id"]],
                 "href": f"/channels/{channel['id']}?{urlencode(channel_query)}",
             }
         )
@@ -1500,6 +1511,7 @@ def search(
         1, [(section["anchor"], section["name"], f"#{section['anchor']}") for section in sections]
     )
 
+    total = sum(totals.values())
     pagination = Pagination(page=page, per_page=_SEARCH_PAGE_SIZE, total=total)
     previous_url = _search_url(q, pagination.previous_page) if pagination.has_previous else None
     next_url = _search_url(q, page + 1) if pagination.has_next else None
@@ -1539,7 +1551,7 @@ def archive(
     read_state: str | None = None,
     q: str | None = None,
     page: int = Query(1, ge=1),
-    keep: int | None = Query(None, ge=1, le=_MAX_SQL_INTEGER),
+    keep: int | None = Query(None, ge=1, le=MAX_SQL_INTEGER),
     session: dict | None = Depends(get_optional_session),
     conn: sqlite3.Connection = Depends(get_db),
     t: Localizer = Depends(get_localizer),
@@ -1557,6 +1569,8 @@ def archive(
     try:
         channel_id = int(channel) if channel else None
     except ValueError:
+        channel_id = None
+    if channel_id is not None and abs(channel_id) > MAX_SQL_INTEGER:
         channel_id = None
     from_ = from_ or None
     to = to or None
@@ -1596,7 +1610,7 @@ def archive(
         keep_item_id=keep if is_admin else None,
     )
     days = _archive_days(groups, day_totals, t)
-    channels = list_channels(conn)
+    channels = reading_channels(conn, is_owner=is_admin)
     # The Archive is the rail's last chapter; its sections are the days on this page.
     toc_sections, section_numbers = number_sections(
         len(channels) + 2,
@@ -1732,12 +1746,12 @@ def _brief_sections(
 
 @router.post("/items/{item_id}/deep-read")
 def request_deep_read_route(
-    item_id: int,
+    item_id: RowId,
     request: Request,
     csrf_token: str = Form(...),
     origin: str = Form(...),
     regenerate: bool = Form(False),
-    channel_id: int | None = Form(None),
+    channel_id: RowId | None = Form(None),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -1772,10 +1786,10 @@ def request_deep_read_route(
 
 @router.get("/items/{item_id}/brief", response_class=HTMLResponse)
 def deep_read_brief(
-    item_id: int,
+    item_id: RowId,
     request: Request,
     origin: str | None = None,
-    channel_id: int | None = None,
+    channel_id: RowId | None = None,
     session: dict | None = Depends(get_optional_session),
     conn: sqlite3.Connection = Depends(get_db),
     t: Localizer = Depends(get_localizer),
@@ -1802,7 +1816,7 @@ def deep_read_brief(
         t=t,
     )
 
-    channels = list_channels(conn)
+    channels = reading_channels(conn, is_owner=is_owner)
     context["current_chapter"], chapter_number = _brief_chapter(
         channels, resolved_origin, resolved_channel_id
     )
@@ -1814,10 +1828,10 @@ def deep_read_brief(
 
 @router.get("/items/{item_id}/brief/status", response_class=HTMLResponse)
 def deep_read_brief_status(
-    item_id: int,
+    item_id: RowId,
     request: Request,
     origin: str | None = None,
-    channel_id: int | None = None,
+    channel_id: RowId | None = None,
     session: dict | None = Depends(get_optional_session),
     conn: sqlite3.Connection = Depends(get_db),
     t: Localizer = Depends(get_localizer),
@@ -1847,7 +1861,9 @@ def deep_read_brief_status(
     templates = request.app.state.templates
     # Each poll re-renders the status section with its numbered heading, so it is numbered the
     # same way as on the page.
-    _, chapter_number = _brief_chapter(list_channels(conn), resolved_origin, resolved_channel_id)
+    _, chapter_number = _brief_chapter(
+        reading_channels(conn, is_owner=is_owner), resolved_origin, resolved_channel_id
+    )
     _, context["sec"] = _brief_sections(t, context, chapter_number)
     response = templates.TemplateResponse(request, "_deep_read_status.html", context)
     # Ready is terminal regardless of whether the cached result later turns out to parse (a

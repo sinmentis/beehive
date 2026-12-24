@@ -22,14 +22,14 @@ number: there is exactly one item per call, so there is no batch position to dis
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 
 from beehive.ai.llm_client import run_data_only_prompt
 from beehive.ai.model_selection import DEFAULT_MODEL
+from beehive.ai.structured_response import NoJsonBlockError, decode_json_block
+from beehive.ai.untrusted_text import contain
 from beehive.localization import Language
 
-_FENCE_RE = re.compile(r"```json\s*(.*?)\s*```", re.DOTALL)
 _SUMMARY_CAP = 300
 
 _INJECTION_GUARD = (
@@ -77,12 +77,11 @@ def _render_source(context: RewriteItemContext) -> str:
 
 
 def _render_item(item_id: int, context: RewriteItemContext) -> str:
-    return (
-        f'<item id="{item_id}">\n'
+    content = contain(
         f"title: {context.title}\n"
         f"source: {_render_source(context)}\n"
-        f"body: |\n  {context.body}\n"
-        f"</item>")
+        f"body: |\n  {context.body}")
+    return f'<item id="{item_id}">\n{content}\n</item>'
 
 
 def build_summary_rewrite_prompt(item_id: int, context: RewriteItemContext,
@@ -117,12 +116,10 @@ like "This article discusses..." or "This post is about...".
 
 
 def parse_summary_rewrite_response(raw_text: str, expected_item_id: int) -> RewrittenSummary:
-    match = _FENCE_RE.search(raw_text)
-    if match is None:
-        raise SummaryRewriteParseError("no fenced ```json block found in LLM response")
-
     try:
-        parsed = json.loads(match.group(1))
+        parsed = decode_json_block(raw_text)
+    except NoJsonBlockError as exc:
+        raise SummaryRewriteParseError("no fenced ```json block found in LLM response") from exc
     except json.JSONDecodeError as exc:
         raise SummaryRewriteParseError(f"fenced block is not valid JSON: {exc}") from exc
 

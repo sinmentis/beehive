@@ -5,8 +5,8 @@ import pytest
 
 from beehive.db.channels import create_channel
 from beehive.db.connection import connect, init_schema
-from beehive.db.deep_reads import (DeepRead, claim_deep_read, complete_deep_read_success,
-                                    fail_deep_read, get_deep_read, get_deep_reads_for_items,
+from beehive.db.deep_reads import (MAX_ATTEMPTS, DeepRead, claim_deep_read,
+                                    complete_deep_read_success, fail_deep_read, get_deep_read, get_deep_reads_for_items,
                                     heartbeat_deep_read, list_pending_deep_reads,
                                     recover_expired_deep_reads, request_deep_read,
                                     requeue_deep_read)
@@ -556,6 +556,32 @@ def test_recover_expired_only_touches_processing_rows(conn, item_id):
 
     assert recovered_count == 0
     assert get_deep_read(conn, item_id).status == "pending"
+
+
+def test_a_deep_read_that_keeps_losing_its_worker_ends_as_failed(conn, item_id):
+    request_deep_read(conn, item_id, T0)
+    now = T0
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        assert claim_deep_read(conn, item_id, now, lease_seconds=30).attempt_count == attempt
+        now += timedelta(seconds=31)
+        assert recover_expired_deep_reads(conn, now) == 1
+
+    ended = get_deep_read(conn, item_id)
+    assert (ended.status, ended.error_code) == ("failed", "interrupted")
+    assert (ended.claim_token, ended.lease_expires_at) == (None, None)
+    assert ended.completed_at == now.isoformat()
+    assert list_pending_deep_reads(conn) == []
+
+    retried = request_deep_read(conn, item_id, now, regenerate=True)
+    assert (retried.status, retried.attempt_count, retried.error_code) == ("pending", 0, None)
+
+
+def test_a_clean_shutdown_does_not_use_up_an_attempt(conn, item_id):
+    request_deep_read(conn, item_id, T0)
+    for _ in range(MAX_ATTEMPTS + 2):
+        claimed = claim_deep_read(conn, item_id, T0, lease_seconds=30)
+        assert claimed.attempt_count == 1
+        assert requeue_deep_read(conn, item_id, claimed.request_version, claimed.claim_token)
 
 
 # -- get_deep_read: cache lookup ---------------------------------------------------------

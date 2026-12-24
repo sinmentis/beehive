@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from beehive.db.connection import connect, init_schema
+from beehive.db.evidence_items import get_evidence_items, upsert_evidence_item
 from beehive.db.research_sessions import create_research_session
 from beehive.db.research_sources import (
     create_research_source,
@@ -12,7 +13,7 @@ from beehive.db.research_sources import (
     upsert_owner_research_source,
     update_research_source,
 )
-from beehive.domain.research import ResearchSourceOrigin
+from beehive.domain.research import EvidenceQuality, ResearchSourceOrigin
 
 T0 = datetime(2026, 7, 15, 0, 0, 0, tzinfo=timezone.utc)
 
@@ -144,3 +145,38 @@ def test_source_deleted_when_session_hard_deleted(conn, session_id):
         conn, session_id, "web_search", {}, ResearchSourceOrigin.OWNER, T0)
     hard_delete_research_session(conn, session_id)
     assert get_research_source(conn, source.id) is None
+
+
+def test_editing_a_source_with_evidence_keeps_the_old_one_as_history(conn, session_id):
+    source = create_research_source(
+        conn, session_id, "web_search", {"query": "old"}, ResearchSourceOrigin.OWNER, T0)
+    item = upsert_evidence_item(
+        conn, session_id, source.id, "e1", "Post", "https://x/1", EvidenceQuality.REPORTING, T0)
+
+    edited = update_research_source(conn, source.id, {"query": "new"}, T0)
+
+    assert edited.id != source.id
+    assert (edited.config, edited.origin) == ({"query": "new"}, ResearchSourceOrigin.OWNER)
+    assert [s.id for s in list_research_sources(conn, session_id)] == [edited.id]
+    assert get_evidence_items(conn, [item.id])[item.id].research_source_id == source.id
+    assert get_research_source(conn, source.id).config == {"query": "old"}
+    assert update_research_source(conn, edited.id, {"query": "new"}, T0).id == edited.id
+
+
+def test_editing_a_source_without_evidence_changes_it_in_place(conn, session_id):
+    source = create_research_source(
+        conn, session_id, "web_search", {"query": "old"}, ResearchSourceOrigin.OWNER, T0)
+
+    assert update_research_source(conn, source.id, {"query": "new"}, T0).id == source.id
+    assert len(list_research_sources(conn, session_id, include_inactive=True)) == 1
+
+
+def test_editing_a_source_to_a_removed_ones_config_brings_that_one_back(conn, session_id):
+    first, second = [
+        create_research_source(
+            conn, session_id, "web_search", {"query": query}, ResearchSourceOrigin.OWNER, T0)
+        for query in ("first", "second")]
+    deactivate_research_source(conn, second.id)
+
+    assert update_research_source(conn, first.id, {"query": "second"}, T0).id == second.id
+    assert [s.id for s in list_research_sources(conn, session_id)] == [second.id]

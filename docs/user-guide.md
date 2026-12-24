@@ -23,7 +23,8 @@ against what you tell it you care about.
    a fixed interval or a daily local time. Select **Start this channel** when ready.
 
 Setup is saved as a draft. Its sources stay paused, and no content is collected until you select
-**Start this channel**. Starting queues the first collection.
+**Start this channel**. Starting queues the first collection. Until then only you see the channel
+on the reading pages, while you are signed in.
 
 Each channel has five task tabs: **Overview**, **Sources**, **Organization rules**, **Email**, and
 **Settings**. They remain available on a phone. Each task saves its own settings without replacing
@@ -81,7 +82,8 @@ Saving **What to focus on** changes future ranking, not existing scores or summa
    Progress and cancellation are available on the same page.
 
 Reprocessing preserves item identity, read state, votes, watches and source history. Items that
-change while processing are skipped. Cancelling keeps results already applied.
+change while processing, or that the AI cannot score, are skipped. Cancelling keeps results
+already applied.
 
 The score cutoff filters current results and pending emails without another AI call. A cutoff of
 `0` includes score-zero items. Raising it can exclude pending content; lowering it or reprocessing
@@ -103,7 +105,8 @@ filter to unread, read, or a score of 90 and above.
   when it scores new stories. **Not relevant** also marks the story read and opens a field for an
   optional reason.
 - **Mark all as read** follows the current news window and can be undone for 10 minutes. Older
-  archived stories are not marked by this action unless you explicitly enter a history search.
+  archived stories are not marked. During a search it marks the stories the search found, however
+  old, and nothing else. Undo leaves a story read if you opened or voted on it in the meantime.
 - Individual read/unread changes also offer **Undo** in a visible notice near the bottom of the
   screen. The latest individual action is recoverable for 10 minutes, unless a newer action
   replaces it or the item's state changes.
@@ -119,7 +122,7 @@ filter to unread, read, or a score of 90 and above.
   gallery entries put the title and price before the photo. **More** holds Admin and Sign out.
 - The archive keeps every story, day by day. Invalid or reversed dates show an error beside the
   retained inputs instead of looking like an empty search. Search covers stories, listings and
-  lots; opening a channel from its results includes read items and below-threshold matches.
+  lots, and ignores capitals and accents; opening a channel from its results includes read items and below-threshold matches.
   A news-channel search is labelled **All stored history** and is not limited to the current
   news window. Clear the search to return to recent news.
 
@@ -243,7 +246,8 @@ limits and how it handles fetched text.
 
 When you delete a channel, a source or an email group, or clear a channel's data, Beehive keeps a
 copy for seven days. To bring it back, open **System**, find it under **Activity** and select
-**Undo**.
+**Undo**. What you did since then stays: new stories, votes, deep reads and watches are kept, and a
+channel that now belongs to another email group stays there. Beehive tells you what it left out.
 
 ## Check that everything works
 

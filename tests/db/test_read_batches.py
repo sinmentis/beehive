@@ -5,7 +5,7 @@ import pytest
 from beehive.connectors.base import RawItem
 from beehive.db.channels import create_channel
 from beehive.db.connection import connect, init_schema
-from beehive.db.items import insert_new, mark_channel_read, mark_read
+from beehive.db.items import insert_new, mark_channel_read, mark_item_opened, mark_items_read, mark_read
 from beehive.db.read_batches import (
     UNDO_WINDOW,
     get_read_batch,
@@ -13,6 +13,7 @@ from beehive.db.read_batches import (
     undo_read_batch,
 )
 from beehive.db.sources import create_source
+from beehive.db.votes import upsert_vote
 
 _NOW = datetime(2026, 9, 30, 12, 0, tzinfo=timezone.utc)
 
@@ -54,6 +55,27 @@ def test_undo_restores_exactly_the_batch(items):
     # An undone batch is gone.
     assert get_read_batch(conn, batch.token, _NOW) is None
     assert undo_read_batch(conn, batch.token, _NOW) == 0
+
+
+def test_undo_leaves_a_story_opened_or_voted_on_since_read(items):
+    conn, channel_id, (a, b, c) = items
+    upsert_vote(conn, c, 1)
+    conn.execute("UPDATE votes SET voted_at = '2020-01-01T00:00:00'")
+    now = datetime.now(timezone.utc)
+    batch = record_read_batch(conn, mark_channel_read(conn, channel_id), now)
+    mark_item_opened(conn, a)
+    upsert_vote(conn, b, -1)
+
+    assert undo_read_batch(conn, batch.token, now + timedelta(minutes=5)) == 1
+    # c's vote is older than the batch, so the batch is what read it.
+    assert _unread(conn) == [c]
+
+
+def test_marking_listed_items_read_returns_only_the_ones_it_changed(items):
+    conn, _, (a, b, c) = items
+    mark_read(conn, a)
+    assert mark_items_read(conn, [a, b, *range(1000, 3000)]) == [b]
+    assert _unread(conn) == [c]
 
 
 def test_a_batch_expires_and_needs_its_own_token(items):

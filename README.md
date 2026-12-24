@@ -75,8 +75,13 @@ You need:
    other devices on your network can open it too.
 
 4. Open <http://127.0.0.1:8000/admin> and sign in. Select **New channel**, keep the type
-   **Editorial**, describe what you care about under **What to focus on**, and select **Create
-   channel**. Then select **Add source** and add one, such as Hacker News.
+   **Editorial**, give it a name and select **Save and continue**. The same button takes you
+   through the next steps:
+   - **Sources**: select **Add source** and choose one, such as Hacker News.
+   - **Organization rules**: describe what you care about under **What to focus on**.
+   - **Email**: keep **Website only**.
+
+   Then select **Start this channel**. Beehive collects nothing before that.
 
 5. In a second terminal, in the `beehive` folder, start the jobs worker. It fetches and scores
    the first stories right away:
@@ -116,8 +121,9 @@ job, plus a nightly backup.
 
 ## Project status
 
-Beehive 0.1.0 is an alpha. Its maintainer uses it every day, but database upgrades between versions
-aren't guaranteed yet.
+One person maintains Beehive and uses it every day. Each release upgrades the database of the one
+before it; back up first, as the [release steps](deploy/README.md#releases) do. The
+[changelog](CHANGELOG.md) lists the versions and any step an upgrade needs.
 
 ## Support
 

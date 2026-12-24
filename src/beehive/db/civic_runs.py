@@ -44,6 +44,7 @@ from datetime import datetime, timedelta
 
 from beehive.db.civic_batches import (DEADLINE_RELEASE_REASON, RELEASE_REASON_BY_RUN_STATUS,
                                       release_terminal_run_holds_locked)
+from beehive.db.civic_notifications import queue_notification_locked
 from beehive.domain.civic import (CivicRun, CivicRunPhase, CivicRunStatus, CivicVocabularyStatus,
                                    CivicWatchStatus, is_terminal_run_status,
                                    require_run_phase_advance, require_run_transition)
@@ -51,6 +52,8 @@ from beehive.domain.civic import (CivicRun, CivicRunPhase, CivicRunStatus, Civic
 # Global cap on simultaneously-processing Civic Runs, checked under the same BEGIN IMMEDIATE as
 # the claim itself so two workers racing to claim different Runs can never both push past it.
 _MAX_PROCESSING_RUNS = 2
+
+_MAX_NOTICE_CHARS = 4000
 
 _TERMINAL_STATUSES = frozenset({
     CivicRunStatus.COMPLETED, CivicRunStatus.CANCELLED, CivicRunStatus.FAILED})
@@ -178,6 +181,24 @@ def _require_pinnable_vocabulary_version(
             "'published' -- only the vocabulary currently in force can be pinned to a Civic Run")
 
 
+def _settle_failed_run_locked(
+    conn: sqlite3.Connection, run_id: int, reason: str, now: datetime,
+) -> None:
+    """Everything that follows from a Run becoming FAILED, in the transaction that failed it: hand
+    back what it was holding, and tell the Owner. Whoever notices the failure -- the worker, the
+    next day's Run, the five-minute maintenance job -- the message is queued once per Run."""
+    release_terminal_run_holds_locked(conn, run_id=run_id, reason=reason, now=now)
+    row = _fetch(conn, run_id)
+    queue_notification_locked(
+        conn, row["watch_id"], "civic_run_failed", f"civic-run:{run_id}:failed",
+        f"Civic Run {run_id} failed: {row['error_code']}", now, run_id=run_id,
+        body="\n".join(filter(None, (
+            f"Slot: {row['slot_at']}",
+            row["error_detail"],
+            "Nothing was published for this slot. Unfinished candidates wait for the next run.",
+        )))[:_MAX_NOTICE_CHARS])
+
+
 def enqueue_civic_run(
     conn: sqlite3.Connection,
     watch_id: int,
@@ -292,8 +313,7 @@ def claim_civic_run(
                 if expired.rowcount:
                     # A *requeued* Run can already hold carryovers it adopted on its first
                     # attempt, so failing it here strands them like any other terminal path.
-                    release_terminal_run_holds_locked(
-                        conn, run_id=run_id, reason=DEADLINE_RELEASE_REASON, now=now)
+                    _settle_failed_run_locked(conn, run_id, DEADLINE_RELEASE_REASON, now)
                 result = None
             elif count_active_processing_runs(conn, now) >= _MAX_PROCESSING_RUNS:
                 result = None
@@ -373,8 +393,7 @@ def heartbeat_civic_run(
                     "WHERE id = ? AND claim_token = ? AND status = 'processing'",
                     (now.isoformat(), run_id, claim_token))
                 if expired.rowcount:
-                    release_terminal_run_holds_locked(
-                        conn, run_id=run_id, reason=DEADLINE_RELEASE_REASON, now=now)
+                    _settle_failed_run_locked(conn, run_id, DEADLINE_RELEASE_REASON, now)
                 ok = False
             elif lease_expired:
                 ok = False
@@ -560,12 +579,14 @@ def complete_civic_run(
             if ok:
                 # Same transaction as the terminal transition, so a Run can never be observed
                 # ended while still holding Candidates no later Run can reach.
-                release_terminal_run_holds_locked(
-                    conn, run_id=run_id,
-                    reason=(DEADLINE_RELEASE_REASON
-                            if committed_error_code == "deadline_exceeded"
-                            else RELEASE_REASON_BY_RUN_STATUS[committed_status]),
-                    now=now)
+                reason = (DEADLINE_RELEASE_REASON
+                          if committed_error_code == "deadline_exceeded"
+                          else RELEASE_REASON_BY_RUN_STATUS[committed_status])
+                if committed_status is CivicRunStatus.FAILED:
+                    _settle_failed_run_locked(conn, run_id, reason, now)
+                else:
+                    release_terminal_run_holds_locked(
+                        conn, run_id=run_id, reason=reason, now=now)
     except BaseException:
         conn.rollback()
         raise
@@ -599,9 +620,8 @@ def fail_pending_civic_run(
             if failed:
                 # A never-claimed Run has no Batch and so nothing to hand back, but a *requeued*
                 # one does, and both arrive here.
-                release_terminal_run_holds_locked(
-                    conn, run_id=run_id,
-                    reason=RELEASE_REASON_BY_RUN_STATUS[CivicRunStatus.FAILED], now=now)
+                _settle_failed_run_locked(
+                    conn, run_id, RELEASE_REASON_BY_RUN_STATUS[CivicRunStatus.FAILED], now)
     except BaseException:
         conn.rollback()
         raise
@@ -615,13 +635,18 @@ def recover_expired_civic_runs(
 ) -> CivicRunRecoveryResult:
     """Reconciliation sweep over 'processing' Runs whose lease has expired (lease_expires_at
     <= now -- an equality match IS expired, exactly like the `now >= deadline_at` fencing
-    elsewhere in this module treats the exact deadline instant as already arrived).
+    elsewhere in this module treats the exact deadline instant as already arrived), and over
+    requeued 'pending' Runs whose fixed deadline has arrived.
 
     A Run whose fixed deadline_at has ALSO arrived (deadline_at <= now) is failed outright: no
     further attempt fits inside its budget. A Run whose deadline is still strictly in the future
     is requeued to 'pending' with its lease/claim/phase cleared -- but deadline_at, started_at and
     attempt_count untouched, because this is a retry of the same Run rather than a fresh budget,
     and the attempt was already counted when it was claimed.
+
+    A requeued Run that nobody claimed before its deadline can never run again, yet it still
+    counts as the Watch's one active Run. Left pending, it would block every later slot, so it is
+    failed here too. A Run that was never claimed has no deadline_at and is left alone.
 
     Both branches are one UPDATE each under a single BEGIN IMMEDIATE, so a Run can never be seen
     half-recovered and can never be both failed and requeued by two racing sweeps."""
@@ -631,19 +656,19 @@ def recover_expired_civic_runs(
         now_iso = now.isoformat()
         expiring = [
             row["id"] for row in conn.execute(
-                "SELECT id FROM civic_runs WHERE status = 'processing' "
-                "AND lease_expires_at <= ? AND deadline_at <= ? ORDER BY id",
+                "SELECT id FROM civic_runs WHERE deadline_at <= ? AND (status = 'pending' "
+                "OR (status = 'processing' AND lease_expires_at <= ?)) ORDER BY id",
                 (now_iso, now_iso)).fetchall()]
         failed = conn.execute(
             "UPDATE civic_runs SET status = 'failed', phase = NULL, claim_token = NULL, "
             "lease_expires_at = NULL, completed_at = ?, error_code = 'deadline_exceeded' "
-            "WHERE status = 'processing' AND lease_expires_at <= ? AND deadline_at <= ?",
+            "WHERE deadline_at <= ? AND (status = 'pending' "
+            "OR (status = 'processing' AND lease_expires_at <= ?))",
             (now_iso, now_iso, now_iso))
         for expired_run_id in expiring:
             # The deadline branch only. A requeued Run keeps everything it was holding, because
             # it is coming back to finish it.
-            release_terminal_run_holds_locked(
-                conn, run_id=expired_run_id, reason=DEADLINE_RELEASE_REASON, now=now)
+            _settle_failed_run_locked(conn, expired_run_id, DEADLINE_RELEASE_REASON, now)
         requeued = conn.execute(
             "UPDATE civic_runs SET status = 'pending', phase = NULL, claim_token = NULL, "
             "lease_expires_at = NULL "

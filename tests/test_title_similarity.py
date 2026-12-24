@@ -24,6 +24,17 @@ def test_punctuation_and_case_do_not_change_tokens():
     assert tokenize_title("Cash-Rate Decision!") == tokenize_title("cash rate decision")
 
 
+@pytest.mark.parametrize("accented, plain", [
+    ("Te Pāti Māori MPs suspended over haka", "Te Pati Maori MPs suspended over haka"),
+    ("ŌPŌTIKI floods", "Opotiki floods"),
+    ("Hūhana Lyndon", "Huhana Lyndon"),
+    ("Café prices", "Cafe prices"),
+    ("Ta\u0304maki by-election", "Tāmaki by-election"),  # combining and precomposed macron
+])
+def test_macrons_and_accents_do_not_change_tokens(accented, plain):
+    assert tokenize_title(accented) == tokenize_title(plain)
+
+
 def test_title_with_no_ascii_tokens_yields_no_tokens():
     assert tokenize_title("政策公告") == frozenset()
 

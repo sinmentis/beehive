@@ -28,7 +28,8 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen --extra dev --extra ai --extra email
+        # --locked fails on a stale uv.lock, which would otherwise only break the image build.
+        run: uv sync --locked --extra dev --extra ai --extra email
 
       - name: Check release version
         run: uv run --frozen python -m scripts.release_version

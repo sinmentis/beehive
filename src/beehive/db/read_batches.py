@@ -2,7 +2,7 @@
 
 Marking a Channel or the featured list read can clear thousands of stories in one click. The
 batch's item ids go into app_state, one batch at a time, so a new one replaces the last. Undoing
-it marks exactly those stories unread again."""
+it marks those stories unread again, except the ones the Owner has opened or voted on since."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import json
 import secrets
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from beehive.db import app_state
 
@@ -39,7 +39,9 @@ def record_read_batch(
     return ReadBatch(token=token, count=len(item_ids))
 
 
-def _load(conn: sqlite3.Connection, token: str | None, now: datetime) -> list[int] | None:
+def _load(
+    conn: sqlite3.Connection, token: str | None, now: datetime
+) -> tuple[list[int], datetime] | None:
     if not token:
         return None
     try:
@@ -53,27 +55,37 @@ def _load(conn: sqlite3.Connection, token: str | None, now: datetime) -> list[in
         return None
     if now - marked_at > UNDO_WINDOW:
         return None
-    return ids
+    return ids, marked_at
 
 
 def get_read_batch(
     conn: sqlite3.Connection, token: str | None, now: datetime
 ) -> ReadBatch | None:
     """The batch `token` names, while it can still be undone."""
-    ids = _load(conn, token, now)
-    return ReadBatch(token=token, count=len(ids)) if ids and token else None
+    batch = _load(conn, token, now)
+    return ReadBatch(token=token, count=len(batch[0])) if batch and batch[0] and token else None
 
 
 def undo_read_batch(conn: sqlite3.Connection, token: str | None, now: datetime) -> int:
-    """Marks the batch's stories unread again and forgets the batch. Returns how many it
-    restored: 0 when the batch has expired or was already undone."""
-    ids = _load(conn, token, now)
-    if not ids:
+    """Marks the batch's stories unread again and forgets the batch. A story opened or voted on
+    since then was read in its own right and stays read. Returns how many it restored: 0 when the
+    batch has expired or was already undone."""
+    batch = _load(conn, token, now)
+    if batch is None:
         return 0
+    ids, marked_at = batch
+    # opened_at and voted_at are UTC to the second, without an offset.
+    since = marked_at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    restored = 0
     for start in range(0, len(ids), _CHUNK):
         chunk = ids[start : start + _CHUNK]
         placeholders = ",".join("?" * len(chunk))
-        conn.execute(f"UPDATE items SET is_read = 0 WHERE id IN ({placeholders})", chunk)
+        restored += conn.execute(
+            f"UPDATE items SET is_read = 0 WHERE id IN ({placeholders}) AND is_read = 1 "
+            "AND (opened_at IS NULL OR opened_at < ?) AND NOT EXISTS "
+            "(SELECT 1 FROM votes WHERE votes.item_id = items.id AND votes.voted_at >= ?)",
+            [*chunk, since, since],
+        ).rowcount
     conn.commit()
     app_state.delete(conn, _KEY)
-    return len(ids)
+    return restored

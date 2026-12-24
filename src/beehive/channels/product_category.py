@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from enum import Enum
+from functools import lru_cache
 
 
 class ProductCategory(str, Enum):
@@ -43,7 +44,7 @@ _RULES = (
     # Equipment whose name contains a garment or bag word.
     _rule(
         ProductCategory.OTHER,
-        r"\b(?:sleeping bags?|bag liners?|bivv?y bags?|tents?|helmets?|snowboards?|"
+        r"\b(?:sleeping bags?|bag liners?|bivv?y bags?|tents?(?! dress)|helmets?|"
         r"bindings?|poles?|stoves?|bottles?|insoles?|laces|wetsuits?|"
         r"pack covers?|rain ?covers?|shoe care|waterproofing|gift cards?|dogs?)\b",
     ),
@@ -52,7 +53,9 @@ _RULES = (
         r"\b(?:bags?|backpacks?|daypacks?|rucksacks?|duffels?|duffles?|totes?|luggage|"
         r"suitcases?|bumbags?|satchels?|clutch(?:es)?|"
         r"(?:hip|waist|bum|day|hydration|running|race|travel|hiking|tramping) ?(?:packs?|belts?|vests?)|"
-        r"packs & storage)\b|(?<!\d )(?<!\d-)\bpacks?$",
+        r"packs & storage)\b|(?<!\d )(?<!\d-)\bpacks?$|"
+        # A pack sold by its volume: "65L Pack - Men's", "Pack 32L".
+        r"\b\d+ ?l packs?\b|(?<!\d )(?<!\d-)\bpacks? \d+ ?l\b",
     ),
     _rule(ProductCategory.SOCKS, r"\bsocks?\b"),
     _rule(
@@ -60,18 +63,19 @@ _RULES = (
         r"\b(?:gloves?|mitts?|mittens?|handwear|hats?|caps?|beanies?|headbands?|headwear|balaclavas?|"
         r"visors?|buffs?|neck ?(?:gaiters?|warmers?|tubes?)|neckwarmers?|scarf|scarves|belts?|"
         r"sunglasses|eyewear|goggles?|gaiters?|wallets?|watch(?:es)?|jewell?ery|"
+        r"necklaces?|bracelets?|hair ?slides?|"
         r"arm ?(?:warmers?|sleeves?))\b",
     ),
     _rule(
         ProductCategory.FOOTWEAR,
-        r"\b(?:shoes?|sneakers?|boots?|booties|sandals?|footwear|trainers|slides|jandals?|"
+        r"\b(?:shoes?|sneakers?|(?:gum)?boots?|booties|sandals?|footwear|trainers|slides|jandals?|"
         r"cleats|spikes|clogs?|loafers?|pumps|heels|mules|flats|espadrilles|slippers?|"
         r"flip[- ]flops?)\b",
     ),
     _rule(
         ProductCategory.UNDERWEAR,
         r"\b(?:bras?|bralettes?|briefs?|boxers?|underwear|undies|trunks?|thongs?|hipkinis?|"
-        r"hipsters?|lingerie|bikinis?|swimwear|swimsuits?|swim|beachwear|rash ?(?:guards?|vests?|ies)|"
+        r"hipsters?|lingerie|bikinis?|swimwear|swimsuits?|swim(?! shorts?\b)|beachwear|rash ?(?:guards?|vests?|ies)|"
         r"rashies)\b",
     ),
     _rule(
@@ -88,7 +92,8 @@ _RULES = (
     _rule(
         ProductCategory.PANTS,
         r"\b(?:pants?|trousers?|tights?|leggings?|joggers?|jeans|bibs?|overtrousers|"
-        r"sweatpants|trackpants|chinos?|salopettes?|bottoms?)\b",
+        r"sweatpants|trackpants|chinos?|salopettes?|bottoms?|"
+        r"overalls?|dungarees?)\b",
     ),
     # A sun hoody is a shirt with a hood, not a warm layer.
     _rule(ProductCategory.TOPS, r"\bsun (?:hood(?:y|ie)|shirt)\b"),
@@ -104,11 +109,21 @@ _RULES = (
     ),
     _rule(
         ProductCategory.TOPS,
-        r"\b(?:tees?|t-?shirts?|shirts?|tops?|polos?|singlets?|tanks?|jerseys?|crewe?s?|"
+        r"\b(?:tees?|t-?shirts?|(?:bush)?shirts?|tops?|polos?|singlets?|tanks?|jerseys?|crewe?s?|"
         r"blouses?|camis?|camisoles?|bodysuits?|"
         r"(?:long|short)[- ]?sleeved?|l/s|s/s|ls|ss)\b",
     ),
+    # Last, because the sport names its clothes too: only a listing that is nothing else is a board.
+    _rule(ProductCategory.OTHER, r"\bsnowboards?\b"),
 )
+# Phrases that name a colour, a cut, a print or a count with a word that is also a product.
+_DESCRIPTIONS = re.compile(
+    r"\b(?:bottle green|boot[- ]cut|cap[- ]sleeved?|helmet[- ]compatible|trunk show|hot dogs?|"
+    r"dogs? (?:graphic|prints?)|(?:two|twin|three|triple|four|five|six|multi)[- ]?packs?)\b",
+    re.IGNORECASE,
+)
+# What a listing comes with is not what it is: "Trousers with Belt".
+_INCLUDED = re.compile(r"(?<=\S)\s+with\b.*$", re.IGNORECASE)
 
 # A product type under one of these departments is equipment, where only a bag or footwear type
 # counts ("Gear>Packs & Storage>Backpacks", "Gear>Climbing>Climbing Shoes"). Everything else there
@@ -130,13 +145,23 @@ _UNDERWEAR_REFINEMENTS = frozenset({ProductCategory.TOPS, ProductCategory.PANTS}
 _BASE_LAYER = re.compile(r"\b(?:base ?layers?|thermals?|next to skin)\b", re.IGNORECASE)
 
 
+# A store's bare "Vests" type covers down vests and the vests runners carry water in.
+_VESTS_TYPE = re.compile(r"(?:^|>)\s*vests?\s*$", re.IGNORECASE)
+
+
 def _match(text: str) -> ProductCategory | None:
-    for category, pattern in _RULES:
-        if pattern.search(text):
-            return category
+    described = _DESCRIPTIONS.sub(" ", text)
+    # The part before "with" decides; the rest only counts when that part names nothing.
+    for candidate in dict.fromkeys((_INCLUDED.sub("", described), described)):
+        for category, pattern in _RULES:
+            if pattern.search(candidate):
+                return category
     return None
 
 
+# A channel page classifies every listing it has on every request, and the answer depends on
+# nothing but these two strings. The bound covers the largest stores several times over.
+@lru_cache(maxsize=16384)
 def classify_product(product_type: str | None, title: str | None) -> ProductCategory:
     """The shared category for a listing; OTHER when nothing names one."""
     product_type = (product_type or "").strip()
@@ -149,6 +174,8 @@ def classify_product(product_type: str | None, title: str | None) -> ProductCate
         return from_title if from_title in _TOPS_REFINEMENTS else from_type
     if from_type is ProductCategory.UNDERWEAR and _UNDERWEAR_DEPARTMENT.search(product_type):
         return from_title if from_title in _UNDERWEAR_REFINEMENTS else from_type
+    if from_title is ProductCategory.BAGS and _VESTS_TYPE.search(product_type):
+        return from_title
     if from_type is not None:
         return from_type
     if from_title is not None:

@@ -93,6 +93,7 @@ def _chat_scenario(conn, question="Why did RBNZ cut rates?", now=T0):
 def _sealed_outcome(run_id, status=RunOutcomeStatus.SUFFICIENT):
     return SealedEvidenceOutcome(
         status=status, run_id=run_id, snapshot_id=None, evidence_state_revision_id=None,
+        synthesis_id=None,
         sufficiency=None, rounds_completed=1, source_failures=())
 
 
@@ -1070,3 +1071,192 @@ async def test_a_busy_database_skips_the_refresh_check_without_stopping_the_work
     assert any("could not check for an LLM model list refresh" in line for line in logs)
     # The chat request was still claimed in the same poll.
     assert get_chat_request(conn, request_id).status is ChatRequestStatus.PROCESSING
+
+
+# ============================================================================
+# A database error in the bookkeeping never costs a slot
+# ============================================================================
+
+@pytest.fixture(params=["research", "chat"])
+def pool(request, db_path, conn):
+    """One kind of work with a pool of one slot: a function that builds its worker, and the
+    number of tasks in that pool."""
+    kind = request.param
+    if kind == "research":
+        entity_id = _pending_run(conn)[1]
+    else:
+        entity_id = _chat_scenario(conn)[1]
+        # The scenario's own run is still claimed; it is not what these tests are about.
+        conn.execute("UPDATE research_runs SET status = 'completed', phase = NULL, claim_token = NULL, "
+                     "lease_expires_at = NULL, completed_at = ?", (T0.isoformat(),))
+        conn.commit()
+
+    def build(work, connection_factory=lambda: connect(db_path)):
+        def research_runner(*, run_id, **_kwargs):
+            asyncio.run(work())
+            return _sealed_outcome(run_id)
+
+        async def chat_processor(*_args, **_kwargs):
+            await work()
+            return _FakeReply()
+
+        messages = []
+        worker = rw.ResearchWorker(
+            _config(db_path, research_pool_size=1, chat_pool_size=1,
+                    heartbeat_interval_seconds=0.05, lease_seconds=30.0),
+            connection_factory=connection_factory, research_task_runner=research_runner,
+            chat_processor=chat_processor, log=messages.append)
+        return worker, messages
+
+    return kind, entity_id, build
+
+
+async def _wait_until(condition, seconds=3.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and not condition():
+        await asyncio.sleep(0.02)
+    assert condition()
+
+
+@pytest.mark.asyncio
+async def test_a_busy_database_during_one_renewal_does_not_end_the_heartbeat(pool, monkeypatch):
+    kind, _, build = pool
+    name = "heartbeat_research_run" if kind == "research" else "heartbeat_chat_request"
+    real, calls = getattr(rw, name), []
+
+    def busy_once(*args, **kwargs):
+        calls.append(None)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        result = real(*args, **kwargs)
+        calls[-1] = result
+        return result
+
+    monkeypatch.setattr(rw, name, busy_once)
+
+    async def until_renewed():
+        await _wait_until(lambda: True in calls)
+
+    worker, messages = build(until_renewed)
+    try:
+        await worker.poll_once()
+        await _wait_until(lambda: not worker.active_research_count + worker.active_chat_count)
+    finally:
+        await worker.wait_idle()
+        worker.close()
+    assert True in calls
+    assert any("could not renew the lease" in message for message in messages)
+    assert [m for m in messages if "failed:" in m] == []
+
+
+@pytest.mark.asyncio
+async def test_a_heartbeat_that_died_still_frees_the_slot(pool, monkeypatch):
+    kind, _, build = pool
+    name = "heartbeat_research_run" if kind == "research" else "heartbeat_chat_request"
+    died = threading.Event()
+
+    def dies(*_args, **_kwargs):
+        died.set()
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(rw, name, dies)
+
+    async def until_dead():
+        await _wait_until(died.is_set)
+
+    worker, _ = build(until_dead)
+    try:
+        await worker.poll_once()
+        await _wait_until(lambda: not worker.active_research_count + worker.active_chat_count)
+    finally:
+        await worker.wait_idle()
+        worker.close()
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_cannot_open_its_connection_frees_the_slot(db_path, pool):
+    _, _, build = pool
+    coordinator_opened = []
+
+    def connection_factory():
+        if coordinator_opened:
+            raise sqlite3.OperationalError("unable to open database file")
+        coordinator_opened.append(True)
+        return connect(db_path)
+
+    async def work():
+        raise AssertionError("must not start")
+
+    worker, messages = build(work, connection_factory)
+    try:
+        await worker.poll_once()
+        await _wait_until(lambda: not worker.active_research_count + worker.active_chat_count)
+    finally:
+        await worker.wait_idle()
+        worker.close()
+    assert any("ended without recording its result" in message for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_a_write_lock_held_past_the_timeout_does_not_end_the_worker(pool, conn):
+    _, _, build = pool
+    started, polls = [], 0
+
+    async def work():
+        started.append(None)
+
+    def impatient_connection():
+        connection = connect(conn.execute("PRAGMA database_list").fetchone()[2])
+        connection.execute("PRAGMA busy_timeout=10")
+        return connection
+
+    async def sleep(seconds):
+        nonlocal polls
+        polls += 1
+        if polls == 3:
+            conn.rollback()  # the other process is done
+        if polls == 5:
+            await worker.wait_idle()
+            worker.request_stop()
+
+    worker, _ = build(work, impatient_connection)
+    worker._sleep = sleep
+    worker._heartbeat_loop = _no_heartbeat
+    conn.execute("BEGIN IMMEDIATE")
+
+    await worker.run()
+
+    assert len(started) == 1
+
+
+async def _no_heartbeat(**_kwargs):
+    await asyncio.Event().wait()
+
+
+@pytest.mark.asyncio
+async def test_a_permanent_database_fault_ends_the_worker_after_handing_back_its_runs(
+    db_path, conn, monkeypatch,
+):
+    _, run_id = _pending_run(conn)
+    event, polls = threading.Event(), 0
+    worker = rw.ResearchWorker(
+        _config(db_path, shutdown_grace_seconds=0.01, poll_interval_seconds=0.001),
+        connection_factory=lambda: connect(db_path),
+        research_task_runner=_blocking_research_runner(event), log=lambda _msg: None)
+    await worker.poll_once()
+
+    async def fail():
+        nonlocal polls
+        polls += 1
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(worker, "poll_once", fail)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            await worker.run()
+    finally:
+        event.set()
+
+    assert polls == rw._DATABASE_FAILURE_LIMIT
+    assert conn.execute(
+        "SELECT status FROM research_runs WHERE id = ?", (run_id,)).fetchone()[0] == "pending"

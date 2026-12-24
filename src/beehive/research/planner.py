@@ -43,7 +43,7 @@ from beehive.localization import Language, Localizer
 from beehive.research.connector_policy import (
     ALLOWED_CONNECTOR_TYPES,
     ConnectorPolicyError,
-    normalize_and_validate_sources,
+    normalize_and_validate_source,
 )
 from beehive.research.limits import (
     MAX_GAP_LENGTH,
@@ -212,7 +212,8 @@ def parse_plan_response(raw_text: str) -> ResearchPlan:
     """Strict-raise, no silent fallback: every failure mode below -- a missing fenced block,
     an unexpected top-level or per-source key, a missing/blank required field, an empty
     sources list, or any connector-policy violation (unknown connector type, bad config,
-    too many/duplicate sources) -- raises rather than returning a partial or default plan."""
+    too many sources) -- raises rather than returning a partial or default plan. An exact repeat
+    of a source is dropped: it adds nothing, but it is no reason to lose the rest of the plan."""
     parsed = extract_fenced_json_object(raw_text, context=_CONTEXT)
     require_exact_keys(parsed, allowed_keys=_TOP_LEVEL_KEYS, context=_CONTEXT)
 
@@ -228,8 +229,7 @@ def parse_plan_response(raw_text: str) -> ResearchPlan:
             f"{_CONTEXT} response proposes {len(raw_sources)} sources, exceeding the max of "
             f"{MAX_SOURCES_PER_PLAN}")
 
-    proposed: list[tuple[object, object]] = []
-    rationales: list[str] = []
+    plan_sources: list[ResearchPlanSource] = []
     for index, entry in enumerate(raw_sources):
         entry_context = f"{_CONTEXT} source at index {index}"
         entry = require_dict(entry, field="sources", context=entry_context)
@@ -240,19 +240,17 @@ def parse_plan_response(raw_text: str) -> ResearchPlan:
         rationale = require_string(
             entry.get("rationale"), field="rationale",
             max_len=MAX_RATIONALE_LENGTH, context=entry_context)
-        proposed.append((entry["connector_type"], entry["config"]))
-        rationales.append(rationale)
-
-    # Delegates every proposed source to the application's own allowlist/schema/connector
-    # validation -- raises ConnectorPolicyError (a distinct, typed error from
-    # StructuredResponseError) for anything that fails it. Never caught/downgraded here.
-    normalized_sources = normalize_and_validate_sources(proposed)
-
-    plan_sources = tuple(
-        ResearchPlanSource(connector_type=connector_type, config=config, rationale=rationale)
-        for (connector_type, config), rationale in zip(normalized_sources, rationales, strict=True)
-    )
-    return ResearchPlan(summary=plan_summary, sources=plan_sources)
+        # Delegates every proposed source to the application's own allowlist/schema/connector
+        # validation -- raises ConnectorPolicyError (a distinct, typed error from
+        # StructuredResponseError) for anything that fails it. Never caught/downgraded here.
+        connector_type, config = normalize_and_validate_source(
+            entry["connector_type"], entry["config"])
+        if any((source.connector_type, source.config) == (connector_type, config)
+               for source in plan_sources):
+            continue
+        plan_sources.append(ResearchPlanSource(
+            connector_type=connector_type, config=config, rationale=rationale))
+    return ResearchPlan(summary=plan_summary, sources=tuple(plan_sources))
 
 
 # ============================================================================

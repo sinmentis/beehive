@@ -23,9 +23,11 @@ import hmac
 import sqlite3
 from collections.abc import Generator
 from datetime import datetime, timezone
+from typing import Annotated
 from urllib.parse import parse_qsl, urlencode, urlparse
 
 from fastapi import Depends, HTTPException, Request
+from pydantic import Field
 
 from beehive.auth.tokens import verify_signed_session_id
 from beehive.db.connection import connect
@@ -34,6 +36,11 @@ from beehive.localization import Localizer, load_localizer
 from beehive.reading_access import reading_is_private
 
 SESSION_COOKIE_NAME = "admin_session"
+
+# The largest integer SQLite can hold. sqlite3 raises OverflowError for anything above it.
+MAX_SQL_INTEGER = 2**63 - 1
+# A row id taken from a path, query or form. An id SQLite cannot hold is a bad request, not a crash.
+RowId = Annotated[int, Field(ge=-MAX_SQL_INTEGER, le=MAX_SQL_INTEGER)]
 
 
 def get_db(request: Request) -> Generator[sqlite3.Connection, None, None]:
@@ -75,31 +82,52 @@ def _get_valid_session(request: Request, conn: sqlite3.Connection) -> dict | Non
     return session
 
 
+def same_site_page(request: Request, header: str) -> str | None:
+    """The path and query of the page a request came from, or None when `header` names no page on
+    this site. The value is the client's own words, so another site's address is never used."""
+    try:
+        page = urlparse(request.headers.get(header, ""))
+    except ValueError:
+        return None
+    if page.netloc and page.netloc != request.url.netloc:
+        return None
+    # A path of "//host" would lead off the site again as soon as it stood alone in a link.
+    if not page.path.startswith("/") or page.path.startswith("//"):
+        return None
+    return f"{page.path}?{page.query}" if page.query else page.path
+
+
+def _sign_in_required(
+    request: Request, *, fallback: str, mark_reauth: bool = False
+) -> HTTPException:
+    """The answer to a request that needs a session: sign in, then return to the page it came
+    from. For a form post or an htmx fragment that page is not the request's own URL, which may
+    not even answer a GET. An htmx request gets 401 with HX-Redirect, because htmx would follow a
+    303 itself and swap the sign-in page's missing fragment over the content on screen."""
+    own_url = f"{request.url.path}?{request.url.query}" if request.url.query else request.url.path
+    is_htmx = request.headers.get("hx-request") == "true"
+    is_read = request.method in ("GET", "HEAD")
+    if is_htmx:
+        target = same_site_page(request, "hx-current-url") or (own_url if is_read else fallback)
+    elif is_read:
+        target = own_url
+    else:
+        target = same_site_page(request, "referer") or fallback
+    if mark_reauth:
+        path, _, query = target.partition("?")
+        params = {**dict(parse_qsl(query, keep_blank_values=True)), "reauth": "1"}
+        target = f"{path}?{urlencode(params)}"
+    login = f"/admin/login?{urlencode({'next': target})}"
+    if is_htmx:
+        return HTTPException(status_code=401, headers={"HX-Redirect": login})
+    return HTTPException(status_code=303, headers={"Location": login})
+
+
 def require_admin_session(request: Request,
                            conn: sqlite3.Connection = Depends(get_db)) -> dict:
     session = _get_valid_session(request, conn)
     if session is None:
-        if request.method == "GET":
-            return_path = request.url.path
-            query = request.url.query
-        else:
-            referer = urlparse(request.headers.get("referer", ""))
-            if referer.path.startswith("/") and (
-                not referer.netloc or referer.netloc == request.url.netloc
-            ):
-                return_path = referer.path
-                query = referer.query
-            else:
-                return_path = "/admin/"
-                query = ""
-        return_params = dict(parse_qsl(query, keep_blank_values=True))
-        return_params["reauth"] = "1"
-        return_query = urlencode(return_params)
-        target = f"{return_path}?{return_query}" if return_query else return_path
-        raise HTTPException(
-            status_code=303,
-            headers={"Location": f"/admin/login?{urlencode({'next': target})}"},
-        )
+        raise _sign_in_required(request, fallback="/admin/", mark_reauth=True)
     return session
 
 
@@ -110,19 +138,10 @@ def get_optional_session(request: Request,
 
 def require_reader(request: Request, conn: sqlite3.Connection = Depends(get_db)) -> None:
     """The gate on every reading page (ADR-0011). Open to anyone unless the Owner made reading
-    private; then a signed-out browser is sent to sign in and brought back to the same page. An
-    htmx request gets 401 with HX-Redirect so the whole page moves to the sign-in form."""
+    private; then a signed-out browser is sent to sign in and brought back to the same page."""
     if not reading_is_private(conn) or _get_valid_session(request, conn) is not None:
         return
-    target = request.url.path
-    if request.url.query:
-        target = f"{target}?{request.url.query}"
-    login = f"/admin/login?{urlencode({'next': target})}"
-    if request.headers.get("hx-request") == "true":
-        raise HTTPException(status_code=401, headers={"HX-Redirect": login})
-    if request.method in ("GET", "HEAD"):
-        raise HTTPException(status_code=303, headers={"Location": login})
-    raise HTTPException(status_code=401)
+    raise _sign_in_required(request, fallback="/")
 
 
 def verify_csrf(session: dict, csrf_token: str) -> None:

@@ -9,7 +9,8 @@ write endpoints are protected — and only by a simple app-level password, not f
 since there is exactly one operator. Every admin login attempt, successful or failed, is logged
 with timestamp, source IP, and resolved geolocation, retained as full history (not just the most
 recent), so brute-force attempts against the password are visible after the fact even though the
-UI only surfaces the latest by default.
+UI only surfaces the latest. It does so on the admin's System page, after signing in: the sign-in
+form is public, and the attempt names the Owner's address and country.
 
 This is a conscious, content-based choice: the read surfaces stay open while the app itself gates
 every mutation behind the password login. ADR-0005 extends the same gate to Votes and read-state.

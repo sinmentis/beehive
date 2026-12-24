@@ -38,7 +38,8 @@ from datetime import datetime, timezone
 from beehive.db.evidence_clusters import list_evidence_clusters
 from beehive.db.evidence_curation import list_evidence_curation
 from beehive.db.evidence_items import get_evidence_items
-from beehive.db.evidence_state import get_latest_evidence_state_revision
+from beehive.db.evidence_state import (get_latest_evidence_state_revision,
+                                        is_current_evidence)
 from beehive.db.research_chat_requests import (ChatRequest, ChatRequestStatus,
                                                 get_active_chat_request, list_chat_requests)
 from beehive.db.research_messages import list_message_citations, list_messages
@@ -241,7 +242,7 @@ class RunStatusView:
 
 _RUN_ERROR_KEYS = frozenset({
     "synthesis_failed", "deadline_exceeded", "no_evidence_collected",
-    "sealed_snapshot_missing_revision",
+    "sealed_snapshot_missing_revision", "all_sources_failed",
 })
 
 
@@ -411,6 +412,13 @@ class EvidenceClusterView:
     items: tuple[EvidenceItemView, ...]
 
 
+def _sources_by_id(conn, session_id: int) -> dict[int, ResearchSource]:
+    return {
+        source.id: source
+        for source in list_research_sources(conn, session_id, include_inactive=True)
+    }
+
+
 def _latest_sealed_snapshot_id(conn, session_id: int) -> int | None:
     for snapshot in reversed(list_snapshots(conn, session_id)):
         if snapshot.status is EvidenceSnapshotStatus.SEALED:
@@ -461,10 +469,7 @@ def build_evidence_tab_view(conn, session_id: int, t: Localizer, page: int = 1) 
 
     items_by_id = get_evidence_items(conn, item_ids)
     curation = list_evidence_curation(conn, item_ids)
-    sources_by_id = {
-        source.id: source
-        for source in list_research_sources(conn, session_id, include_inactive=True)
-    }
+    sources_by_id = _sources_by_id(conn, session_id)
 
     def _is_excluded(item_id: int) -> bool:
         entry = curation.get(item_id)
@@ -546,10 +551,7 @@ def build_cited_evidence(
         return ()
     items_by_id = get_evidence_items(conn, wanted)
     curation = list_evidence_curation(conn, list(items_by_id))
-    sources_by_id = {
-        source.id: source
-        for source in list_research_sources(conn, session_id, include_inactive=True)
-    }
+    sources_by_id = _sources_by_id(conn, session_id)
     views = [
         _build_evidence_item_view(
             item, sources_by_id.get(item.research_source_id),
@@ -628,6 +630,36 @@ def build_synthesis_tab_view(document: ResearchSynthesisDocument | None,
         created_at_label=host_local_time_label(document.created_at.isoformat()),
         created_at=document.created_at.isoformat(),
     )
+
+
+def _failed_source_labels(
+        source_failures_json: str | None, sources_by_id: dict[int, ResearchSource],
+        t: Localizer) -> tuple[str, ...]:
+    """The sources a run recorded an error for, each named once. The stored error text is not
+    shown."""
+    labels = []
+    for failure in json.loads(source_failures_json or "[]"):
+        source = sources_by_id.get(failure["research_source_id"])
+        labels.append(_connector_label(
+            failure["connector_type"], source.config if source is not None else {}, t))
+    return tuple(dict.fromkeys(labels))
+
+
+def build_synthesis_failed_sources(
+        conn, document: ResearchSynthesisDocument | None, t: Localizer) -> tuple[str, ...]:
+    """The sources that had errors in the run that collected the conclusion's evidence."""
+    if document is None:
+        return ()
+    row = conn.execute(
+        "SELECT r.session_id, r.source_failures_json FROM research_evidence_state_revisions er "
+        "JOIN research_snapshots sn ON sn.id = er.snapshot_id "
+        "JOIN research_runs r ON r.id = sn.run_id WHERE er.id = ?",
+        (document.evidence_state_revision_id,),
+    ).fetchone()
+    if row is None:
+        return ()
+    return _failed_source_labels(
+        row["source_failures_json"], _sources_by_id(conn, row["session_id"]), t)
 
 
 def load_synthesis_document(conn, session_id: int) -> ResearchSynthesisDocument | None:
@@ -738,10 +770,8 @@ def build_conversation_view(
         else None
     )
 
-    latest_revision = get_latest_evidence_state_revision(conn, session.id)
-    synthesis_is_current = (
-        synthesis_document is not None and latest_revision is not None
-        and synthesis_document.evidence_state_revision_id == latest_revision.id)
+    synthesis_is_current = synthesis_document is not None and is_current_evidence(
+        conn, session.id, synthesis_document.evidence_state_revision_id)
 
     disabled_reason = None
     can_submit = session.status is ResearchSessionStatus.ACTIVE
@@ -896,6 +926,7 @@ class ResearchRunHistoryRowView:
     snapshot_item_count: int | None = None
     synthesis_version: int | None = None
     synthesis_sufficiency_label: str | None = None
+    failed_sources: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -938,6 +969,7 @@ def build_research_history_view(
     run_rows = conn.execute(
         "SELECT r.id, r.run_kind, r.status, r.requested_at, r.started_at, "
         "r.completed_at, r.attempt_count, r.deep_fetch_count, r.error_code, r.error_detail, "
+        "r.source_failures_json, "
         "(SELECT COUNT(*) FROM research_plan_revisions p WHERE p.run_id = r.id) "
         "AS plan_count "
         "FROM research_runs r WHERE r.session_id = ? ORDER BY r.id DESC",
@@ -1009,6 +1041,7 @@ def build_research_history_view(
     for synthesis in syntheses:
         synthesis_by_run.setdefault(synthesis.run_id, synthesis)
 
+    sources_by_id = _sources_by_id(conn, session_id)
     runs: list[ResearchRunHistoryRowView] = []
     for row in run_rows:
         snapshot = sealed_snapshot_by_run.get(row["id"])
@@ -1035,6 +1068,8 @@ def build_research_history_view(
                 synthesis_sufficiency_label=(
                     synthesis.sufficiency_label if synthesis is not None else None
                 ),
+                failed_sources=_failed_source_labels(
+                    row["source_failures_json"], sources_by_id, t),
             )
         )
     return ResearchHistoryView(

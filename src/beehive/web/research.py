@@ -57,7 +57,13 @@ from beehive.research.limits import (
 )
 from beehive.research.synthesis import SynthesisError, exclude_evidence_item, restore_evidence_item
 from beehive.web import research_view
-from beehive.web.deps import get_db, get_localizer, require_admin_session, verify_csrf
+from beehive.web.deps import (
+    RowId,
+    get_db,
+    get_localizer,
+    require_admin_session,
+    verify_csrf,
+)
 from beehive.web.workspace import render_workspace
 
 router = APIRouter(prefix="/research")
@@ -145,6 +151,17 @@ def _source_form_value(connector_type: str, config: dict) -> str:
     return ""
 
 
+def _keyword_from_question(question: str) -> str:
+    """The search text when the Owner gave no keyword. A question may be longer than a search
+    text, so a long one is cut, after a whole word where there is one."""
+    limit = research_view.MAX_KEYWORD_LENGTH
+    if len(question) <= limit:
+        return question
+    whole_words = question[:limit + 1].rsplit(maxsplit=1)[0]
+    # Text without spaces, such as Chinese, is cut at the limit itself.
+    return whole_words if limit // 2 < len(whole_words) <= limit else question[:limit]
+
+
 def _prepare_new_session(
     question: str,
     keyword: str,
@@ -153,7 +170,7 @@ def _prepare_new_session(
     t: Localizer,
 ) -> tuple[str, str, str, list[str], list[tuple[str, dict]], str | None]:
     question_clean = question.strip()
-    keyword_clean = keyword.strip() or question_clean
+    keyword_clean = keyword.strip() or _keyword_from_question(question_clean)
     reddit_clean = reddit_subreddit.strip()
     selected = [connector for connector in connectors if connector in _SELECTABLE_CONNECTORS]
     error = None
@@ -359,7 +376,7 @@ def _render_source_form(
     request: Request,
     session: dict,
     t: Localizer,
-    session_id: int,
+    session_id: RowId,
     *,
     question: str,
     source=None,
@@ -391,7 +408,7 @@ def _render_source_form(
 
 @router.get("/{session_id}/sources/new", response_class=HTMLResponse)
 def new_research_source(
-    session_id: int,
+    session_id: RowId,
     request: Request,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -405,7 +422,7 @@ def new_research_source(
 
 @router.post("/{session_id}/sources/new")
 def create_research_source_submit(
-    session_id: int,
+    session_id: RowId,
     request: Request,
     connector_type: str = Form(...),
     value: str = Form(""),
@@ -447,8 +464,8 @@ def create_research_source_submit(
 
 @router.get("/{session_id}/sources/{source_id}/edit", response_class=HTMLResponse)
 def edit_research_source(
-    session_id: int,
-    source_id: int,
+    session_id: RowId,
+    source_id: RowId,
     request: Request,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -484,8 +501,8 @@ def edit_research_source(
 
 @router.post("/{session_id}/sources/{source_id}/edit")
 def edit_research_source_submit(
-    session_id: int,
-    source_id: int,
+    session_id: RowId,
+    source_id: RowId,
     request: Request,
     value: str = Form(""),
     csrf_token: str = Form(...),
@@ -515,7 +532,7 @@ def edit_research_source_submit(
         _, config = normalize_and_validate_sources(
             [(source.connector_type, proposed)]
         )[0]
-        update_research_source(conn, source_id, config)
+        update_research_source(conn, source_id, config, research_view.utcnow())
     except (ConnectorPolicyError, ValueError, sqlite3.IntegrityError):
         return _render_source_form(
             request,
@@ -534,8 +551,8 @@ def edit_research_source_submit(
 
 @router.post("/{session_id}/sources/{source_id}/delete")
 def delete_research_source_submit(
-    session_id: int,
-    source_id: int,
+    session_id: RowId,
+    source_id: RowId,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -569,7 +586,7 @@ def delete_research_source_submit(
 
 @router.get("/{session_id}", response_class=HTMLResponse)
 def research_detail(
-    session_id: int,
+    session_id: RowId,
     request: Request,
     tab: str = "synthesis",
     page: int = 1,
@@ -635,6 +652,8 @@ def research_detail(
             research_view.evidence_all_excluded(conn, session_id), t)
         context.update({
             "synthesis": synthesis_view,
+            "failed_sources": research_view.build_synthesis_failed_sources(
+                conn, synthesis_document, t),
             "conversation": conversation_view,
             "cited_evidence": research_view.build_cited_evidence(
                 conn, session_id,
@@ -652,7 +671,7 @@ def research_detail(
 
 @router.get("/{session_id}/status", response_class=HTMLResponse)
 def research_status(
-    session_id: int,
+    session_id: RowId,
     request: Request,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -681,7 +700,7 @@ def research_status(
 
 @router.get("/{session_id}/messages/status", response_class=HTMLResponse)
 def research_messages_status(
-    session_id: int,
+    session_id: RowId,
     request: Request,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -713,7 +732,7 @@ def research_messages_status(
 
 @router.get("/{session_id}/refresh-preview", response_class=HTMLResponse)
 def research_refresh_preview(
-    session_id: int,
+    session_id: RowId,
     request: Request,
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -749,7 +768,7 @@ def research_refresh_preview(
 
 @router.post("/{session_id}/refresh")
 def research_refresh(
-    session_id: int,
+    session_id: RowId,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -773,7 +792,7 @@ def research_refresh(
 
 @router.post("/{session_id}/retry-synthesis")
 def research_retry_synthesis(
-    session_id: int,
+    session_id: RowId,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -808,7 +827,7 @@ def research_retry_synthesis(
 
 @router.post("/{session_id}/cancel")
 def research_cancel(
-    session_id: int,
+    session_id: RowId,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -845,8 +864,8 @@ def _evidence_return_url(session_id: int, return_to: str, page: int, *,
 
 @router.post("/{session_id}/evidence/{item_id}/exclude")
 def research_evidence_exclude(
-    session_id: int,
-    item_id: int,
+    session_id: RowId,
+    item_id: RowId,
     csrf_token: str = Form(...),
     return_to: str = Form("evidence"),
     page: int = Form(1),
@@ -868,8 +887,8 @@ def research_evidence_exclude(
 
 @router.post("/{session_id}/evidence/{item_id}/restore")
 def research_evidence_restore(
-    session_id: int,
-    item_id: int,
+    session_id: RowId,
+    item_id: RowId,
     csrf_token: str = Form(...),
     return_to: str = Form("evidence"),
     page: int = Form(1),
@@ -895,7 +914,7 @@ def research_evidence_restore(
 
 @router.post("/{session_id}/messages")
 def research_messages_submit(
-    session_id: int,
+    session_id: RowId,
     content: str = Form(...),
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
@@ -918,7 +937,7 @@ def research_messages_submit(
 
 @router.post("/{session_id}/archive")
 def research_archive(
-    session_id: int,
+    session_id: RowId,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -935,7 +954,7 @@ def research_archive(
 
 @router.post("/{session_id}/unarchive")
 def research_unarchive(
-    session_id: int,
+    session_id: RowId,
     csrf_token: str = Form(...),
     session: dict = Depends(require_admin_session),
     conn: sqlite3.Connection = Depends(get_db),
@@ -952,7 +971,7 @@ def research_unarchive(
 
 @router.post("/{session_id}/delete")
 def research_delete(
-    session_id: int,
+    session_id: RowId,
     csrf_token: str = Form(...),
     confirmation: str = Form(""),
     session: dict = Depends(require_admin_session),

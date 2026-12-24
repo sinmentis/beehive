@@ -85,31 +85,48 @@ def queue_notification(
     Idempotent by design: a worker retrying the same operational path after a crash presents the
     same key and gets the already-queued (or already-sent) row back, so the Owner is never
     notified twice about one event. Raises ValueError for an unknown Watch."""
-    if not dedupe_key.strip():
-        raise ValueError("Civic Notification needs a dedupe_key")
     conn.execute("BEGIN IMMEDIATE")
     try:
-        if conn.execute(
-                "SELECT 1 FROM civic_watches WHERE id = ?", (watch_id,)).fetchone() is None:
-            raise ValueError(f"no Civic Watch with id={watch_id}")
-        existing = conn.execute(
-            "SELECT * FROM civic_notifications WHERE watch_id = ? AND dedupe_key = ?",
-            (watch_id, dedupe_key)).fetchone()
-        if existing is not None:
-            notification = _row_to_notification(existing)
-        else:
-            cur = conn.execute(
-                "INSERT INTO civic_notifications (watch_id, run_id, kind, dedupe_key, subject, "
-                "body, status, max_attempts, queued_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
-                (watch_id, run_id, kind, dedupe_key, subject, body, max_attempts,
-                 now.isoformat()))
-            notification = _row_to_notification(_fetch(conn, cur.lastrowid))
+        notification = queue_notification_locked(
+            conn, watch_id, kind, dedupe_key, subject, now, run_id=run_id, body=body,
+            max_attempts=max_attempts)
     except BaseException:
         conn.rollback()
         raise
     else:
         conn.commit()
     return notification
+
+
+def queue_notification_locked(
+    conn: sqlite3.Connection,
+    watch_id: int,
+    kind: str,
+    dedupe_key: str,
+    subject: str,
+    now: datetime,
+    *,
+    run_id: int | None = None,
+    body: str = "",
+    max_attempts: int = _DEFAULT_MAX_ATTEMPTS,
+) -> CivicNotification:
+    """`queue_notification` inside the caller's transaction, for a message that must exist exactly
+    when the event it describes commits."""
+    if not dedupe_key.strip():
+        raise ValueError("Civic Notification needs a dedupe_key")
+    if conn.execute(
+            "SELECT 1 FROM civic_watches WHERE id = ?", (watch_id,)).fetchone() is None:
+        raise ValueError(f"no Civic Watch with id={watch_id}")
+    existing = conn.execute(
+        "SELECT * FROM civic_notifications WHERE watch_id = ? AND dedupe_key = ?",
+        (watch_id, dedupe_key)).fetchone()
+    if existing is not None:
+        return _row_to_notification(existing)
+    cur = conn.execute(
+        "INSERT INTO civic_notifications (watch_id, run_id, kind, dedupe_key, subject, "
+        "body, status, max_attempts, queued_at) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+        (watch_id, run_id, kind, dedupe_key, subject, body, max_attempts, now.isoformat()))
+    return _row_to_notification(_fetch(conn, cur.lastrowid))
 
 
 def get_notification(

@@ -440,3 +440,46 @@ def test_templates_avoid_inline_styles_and_nested_interactive_controls():
         assert not re.search(r"<a\b[^>]*>\s*<button\b", content), (
             f"{template_path.name} nests a button inside a link"
         )
+
+
+def test_a_focused_control_is_not_scrolled_under_a_sticky_bar():
+    css = (_STATIC_DIR / "admin.css").read_text()
+    # At least as tall as the bars: about 95px, or 155px where a phone wraps their buttons.
+    assert "html:has(.savebar){scroll-padding-bottom:6rem}" in css
+    assert "html:has(.savebar){scroll-padding-bottom:10rem}" in css
+    assert "html:has(:is(.workspace-tabs,.channel-bulk-tools)){scroll-padding-top:5rem}" in css
+
+
+def test_long_values_cannot_widen_their_column():
+    css = (_STATIC_DIR / "admin.css").read_text()
+    # A grid without columns grows to its longest word: a citation, an address, a button's row.
+    assert "grid-template-columns:minmax(0,1fr)" in _css_rule(css, ".nb-side")
+    assert "grid-template-columns:minmax(0,1fr)" in _css_rule(css, ".param-ctl")
+    assert "white-space:normal" in _css_rule(css, ".side-meta .nw")
+    assert "overflow-wrap:anywhere" in _css_rule(css, ".delivery-summary")
+    # The group list's two links need no room for the three a source row can have.
+    settings = (_TEMPLATES_DIR / "admin_settings.html").read_text()
+    assert "c-ops-wrap" not in settings
+
+
+def test_a_vote_form_names_its_buttons_as_a_group_without_changing_its_own_role():
+    for name in ("_reading_macros.html", "_listing_feedback_control.html"):
+        content = (_TEMPLATES_DIR / name).read_text()
+        assert '<span class="vote-set" role="group" aria-label=' in content
+        assert not re.search(r"<form[^>]*role=\"group\"", content), name
+
+
+def test_a_channel_page_heading_follows_the_page_title():
+    assert "<h2>{{ t('web.reading.score_explanation') }}</h2>" in (
+        _TEMPLATES_DIR / "_reading_macros.html").read_text()
+
+
+def test_the_brand_link_is_named_by_its_visible_text():
+    for name in ("datasheet_base.html", "error.html", "not_found.html"):
+        brand = re.search(r'<a class="adm-brand".*?>\s*<svg', (_TEMPLATES_DIR / name).read_text(), re.S)
+        assert brand is not None and "aria-label" not in brand.group(0), name
+
+
+def test_a_refused_new_form_is_not_mistaken_for_a_change_made_elsewhere():
+    content = (_STATIC_DIR / "beehive.js").read_text()
+    assert "submittedDraft === storageKey" in content

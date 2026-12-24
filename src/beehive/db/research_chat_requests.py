@@ -33,7 +33,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
-from beehive.db.evidence_state import get_latest_evidence_state_revision
+from beehive.db.evidence_state import (get_latest_evidence_state_revision,
+                                        is_current_evidence)
 from beehive.db.research_conversation_memory import _upsert_memory, get_conversation_memory
 from beehive.db.research_messages import (_insert_message, _insert_message_citations,
                                            get_message)
@@ -161,23 +162,24 @@ def submit_chat_request(
       can never be submitted before at least one exists. (pinned_synthesis_id stays nullable at
       the schema/enqueue_chat_request level for flexibility, but this entry point never actually
       leaves it NULL once this check has passed.)
-    - that Research Synthesis must be pinned to the SAME Evidence State Revision as the one just
-      looked up above -- i.e. it must actually be current, not merely exist. Curation
+    - that Research Synthesis must be pinned to an Evidence State Revision with the SAME active
+      evidence as the one just looked up above -- i.e. it must actually be current, not merely
+      exist. Curation
       (exclude/restore) always builds a fresh Evidence State Revision immediately, before any
       new Research Synthesis is generated against it, so an Owner can otherwise be looking at the
       latest Research Synthesis while the latest Evidence State Revision has already moved past
       it. Submitting in that window would pin a synthesis/revision pair that never actually
-      coexisted -- never falls back to the synthesis's own (now-superseded) revision instead.
+      coexisted. The request pins the synthesis's own revision, so the pair always matches.
 
-    Pins the CURRENT (latest) Evidence State Revision, Research Synthesis, and Conversation
+    Pins the CURRENT (latest) Research Synthesis, its Evidence State Revision, and Conversation
     Memory version at the moment of submission -- exactly what keeps a reply generated later
     reproducible even if the Owner curates evidence or a new Research Synthesis lands while this
     request is in flight.
 
     Raises ValueError -- with zero rows written in every case -- for a non-active session, an
     already-active chat request, a missing/empty Evidence State Revision, a missing Research
-    Synthesis, or a Research Synthesis that is not pinned to the current Evidence State
-    Revision."""
+    Synthesis, or a Research Synthesis that was not written from the current active
+    evidence."""
     conn.execute("BEGIN IMMEDIATE")
     try:
         if not _is_session_active(conn, session_id):
@@ -200,7 +202,7 @@ def submit_chat_request(
             raise ValueError(
                 f"Research Session {session_id} has no Research Synthesis yet -- the first "
                 "chat turn requires a completed Research Synthesis")
-        if synthesis.evidence_state_revision_id != revision.id:
+        if not is_current_evidence(conn, session_id, synthesis.evidence_state_revision_id):
             raise ValueError(
                 f"Research Session {session_id}'s latest Research Synthesis is pinned to "
                 f"Evidence State Revision {synthesis.evidence_state_revision_id}, not the "
@@ -216,8 +218,8 @@ def submit_chat_request(
             "INSERT INTO research_chat_requests (session_id, owner_message_id, status, "
             "pinned_evidence_state_revision_id, pinned_synthesis_id, pinned_memory_version, "
             "requested_at) VALUES (?, ?, 'pending', ?, ?, ?, ?)",
-            (session_id, message_id, revision.id, synthesis.id, pinned_memory_version,
-             now.isoformat()))
+            (session_id, message_id, synthesis.evidence_state_revision_id, synthesis.id,
+             pinned_memory_version, now.isoformat()))
         request_id = cur.lastrowid
     except BaseException:
         conn.rollback()
@@ -331,7 +333,7 @@ def recover_expired_chat_requests(conn: sqlite3.Connection, now: datetime) -> in
 def complete_chat_request_with_reply(
     conn: sqlite3.Connection, request_id: int, claim_token: str, session_id: int,
     owner_message_id: int, reply_content: str, reply_citations: tuple[EvidenceCitation, ...],
-    memory_content: str, memory_covers_through_message_id: int | None, now: datetime,
+    memory_content: str | None, memory_covers_through_message_id: int | None, now: datetime,
 ) -> tuple[ChatRequest, ConversationMessage] | None:
     """Atomically finishes a chat turn: writes the assistant's reply Conversation Message (and
     citations), marks this chat request completed with reply_message_id set, and bumps
@@ -352,6 +354,9 @@ def complete_chat_request_with_reply(
       load-bearing defense in depth against ever silently clobbering a newer memory version than
       the one this reply was generated against, since a memory update, once committed, has no
       history to recover from.
+
+    `memory_content=None` means no new memory could be written: the reply is saved, and memory
+    keeps its text, its version and the message it covers up to.
 
     Every mismatch above raises ValueError and rolls back the whole transaction -- nothing is
     ever partially written."""
@@ -385,8 +390,9 @@ def complete_chat_request_with_reply(
                 conn, session_id, ConversationRole.ASSISTANT, ConversationMessageStatus.READY,
                 reply_content, now)
             _insert_message_citations(conn, message_id, reply_citations)
-            _upsert_memory(conn, session_id, memory_content, memory_covers_through_message_id,
-                            now)
+            if memory_content is not None:
+                _upsert_memory(
+                    conn, session_id, memory_content, memory_covers_through_message_id, now)
             conn.execute(
                 "UPDATE research_chat_requests SET status = 'completed', "
                 "claim_token = NULL, lease_expires_at = NULL, reply_message_id = ?, "

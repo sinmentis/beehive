@@ -27,6 +27,11 @@ _STATUSES = frozenset({"pending", "processing", "ready", "failed"})
 
 _DEFAULT_CLAIM_LIST_LIMIT = 20
 
+# How often one request may be claimed. Every claim can cost a paid model call, so a deep read that
+# keeps failing to be saved, or keeps killing its worker, ends as failed instead of being retried
+# for ever. The Owner's retry starts a new request with a fresh count.
+MAX_ATTEMPTS = 3
+
 
 @dataclass(frozen=True)
 class DeepRead:
@@ -47,6 +52,7 @@ class DeepRead:
     started_at: str | None
     completed_at: str | None
     result_completed_at: str | None = None
+    attempt_count: int = 0
 
     def __post_init__(self) -> None:
         if self.status not in _STATUSES:
@@ -70,7 +76,8 @@ def _row_to_deep_read(row: sqlite3.Row) -> DeepRead:
         requested_at=row["requested_at"],
         started_at=row["started_at"],
         completed_at=row["completed_at"],
-        result_completed_at=row["result_completed_at"])
+        result_completed_at=row["result_completed_at"],
+        attempt_count=row["attempt_count"])
 
 
 def _fetch(conn: sqlite3.Connection, item_id: int) -> DeepRead | None:
@@ -148,7 +155,7 @@ def request_deep_read(conn: sqlite3.Connection, item_id: int, now: datetime,
                 "lease_expires_at = NULL, error_code = NULL, error_detail = NULL, "
                 "result_completed_at = CASE WHEN status = 'ready' THEN completed_at "
                 "ELSE result_completed_at END, "
-                "requested_at = ?, started_at = NULL, completed_at = NULL "
+                "requested_at = ?, started_at = NULL, completed_at = NULL, attempt_count = 0 "
                 "WHERE item_id = ? AND request_version = ? AND status IN ('ready', 'failed')",
                 (now.isoformat(), item_id, existing.request_version))
             result = _fetch(conn, item_id)
@@ -179,13 +186,16 @@ def claim_deep_read(conn: sqlite3.Connection, item_id: int, now: datetime,
     (rowcount > 0) if the row is still 'pending' at the moment of the UPDATE, so two workers
     racing to claim the same item_id can never both win. started_at is set only the first
     time a request_version is claimed (COALESCE) -- a later reclaim after
-    recover_expired_deep_reads keeps reporting when the *current* attempt truly started."""
+    recover_expired_deep_reads keeps reporting when the *current* attempt truly started. The
+    claim counts as one of the request's MAX_ATTEMPTS the moment it is made, so a worker that dies
+    without a word is counted too."""
     claim_token = secrets.token_urlsafe(32)
     now_iso = now.isoformat()
     lease_expires_at = (now + timedelta(seconds=lease_seconds)).isoformat()
     cur = conn.execute(
         "UPDATE deep_reads SET status = 'processing', claim_token = ?, "
-        "lease_expires_at = ?, started_at = COALESCE(started_at, ?) "
+        "lease_expires_at = ?, started_at = COALESCE(started_at, ?), "
+        "attempt_count = attempt_count + 1 "
         "WHERE item_id = ? AND status = 'pending'",
         (claim_token, lease_expires_at, now_iso, item_id))
     conn.commit()
@@ -243,17 +253,28 @@ def fail_deep_read(conn: sqlite3.Connection, item_id: int, request_version: int,
     return cur.rowcount > 0
 
 
+# Ends a try that did not finish: back to the queue, or failed once the request's tries are used up.
+_END_FAILED_TRY = (
+    "UPDATE deep_reads SET claim_token = NULL, lease_expires_at = NULL, "
+    f"status = CASE WHEN attempt_count >= {MAX_ATTEMPTS} THEN 'failed' ELSE 'pending' END, "
+    f"error_code = CASE WHEN attempt_count >= {MAX_ATTEMPTS} THEN 'interrupted' END, "
+    f"error_detail = CASE WHEN attempt_count >= {MAX_ATTEMPTS} THEN ? END, "
+    f"completed_at = CASE WHEN attempt_count >= {MAX_ATTEMPTS} THEN ? END "
+    "WHERE status = 'processing' "
+)
+
+
 def recover_expired_deep_reads(conn: sqlite3.Connection, now: datetime) -> int:
     """Reconciliation sweep: any 'processing' row whose lease has expired (its worker
     presumably crashed or was killed without a chance to requeue_deep_read) goes back to
     'pending' with its claim cleared, so list_pending_deep_reads/claim_deep_read can hand it
-    to another worker. request_version, started_at and any prior result are left untouched --
-    this is a retry of the same attempt, not a regenerate. Returns the number of rows
-    recovered."""
+    to another worker; after MAX_ATTEMPTS tries it is marked failed instead. request_version,
+    started_at and any prior result are left untouched -- this is a retry of the same attempt,
+    not a regenerate. Returns the number of rows recovered."""
     cur = conn.execute(
-        "UPDATE deep_reads SET status = 'pending', claim_token = NULL, lease_expires_at = NULL "
-        "WHERE status = 'processing' AND lease_expires_at < ?",
-        (now.isoformat(),))
+        _END_FAILED_TRY + "AND lease_expires_at < ?",
+        (f"The worker stopped {MAX_ATTEMPTS} times before the brief was finished",
+         now.isoformat(), now.isoformat()))
     conn.commit()
     return cur.rowcount
 
@@ -262,12 +283,26 @@ def requeue_deep_read(conn: sqlite3.Connection, item_id: int, request_version: i
                        claim_token: str) -> bool:
     """Voluntarily give back an active claim before its lease expires (e.g. a worker
     shutting down cleanly rearms its in-flight items instead of making them wait out the
-    full lease). Guarded the same way as heartbeat_deep_read/complete_deep_read_success, so
-    it can only requeue the claim it actually still holds."""
+    full lease), which does not count as a try. Guarded the same way as
+    heartbeat_deep_read/complete_deep_read_success, so it can only requeue the claim it actually
+    still holds."""
     cur = conn.execute(
-        "UPDATE deep_reads SET status = 'pending', claim_token = NULL, lease_expires_at = NULL "
+        "UPDATE deep_reads SET status = 'pending', claim_token = NULL, lease_expires_at = NULL, "
+        "attempt_count = MAX(attempt_count - 1, 0) "
         "WHERE item_id = ? AND request_version = ? AND claim_token = ? "
         "AND status = 'processing'",
         (item_id, request_version, claim_token))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def requeue_failed_deep_read(conn: sqlite3.Connection, item_id: int, request_version: int,
+                              claim_token: str, error_detail: str, now: datetime) -> bool:
+    """End a try that went wrong for a reason other than its article (an infrastructure error):
+    the request is tried again, or marked failed after MAX_ATTEMPTS tries. Same guard as
+    requeue_deep_read."""
+    cur = conn.execute(
+        _END_FAILED_TRY + "AND item_id = ? AND request_version = ? AND claim_token = ?",
+        (error_detail, now.isoformat(), item_id, request_version, claim_token))
     conn.commit()
     return cur.rowcount > 0

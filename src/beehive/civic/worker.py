@@ -6,8 +6,9 @@ import inspect
 import json
 import sqlite3
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import StrEnum
 from functools import partial
 from time import monotonic
@@ -15,7 +16,11 @@ from typing import Protocol
 
 from beehive.ai.model_selection import DEFAULT_MODEL, UnsupportedModelError
 from beehive.civic.ai_gateway import CivicModelGateway, verifier_model_for
-from beehive.civic.ai_pipeline import CivicClaimLostError, generate_civic_candidate
+from beehive.civic.ai_pipeline import (
+    AI_CALLS_PER_CANDIDATE,
+    CivicClaimLostError,
+    generate_civic_candidate,
+)
 from beehive.civic.clustering import (
     CivicClusteringResult,
     CivicDocumentCluster,
@@ -33,6 +38,7 @@ from beehive.civic.documents import (
 )
 from beehive.civic.events import CivicEventLogger
 from beehive.civic.evidence_refresh import EvidenceRefreshStatus, prepare_evidence_refresh
+from beehive.civic.limits import AI_CALL_TIMEOUT_SECONDS, MAX_AI_STAGE_ATTEMPTS
 from beehive.civic.pipeline import (
     begin_civic_research,
     ingest_civic_documents,
@@ -56,6 +62,7 @@ from beehive.civic.production import (
     persist_research_evidence,
     resolve_candidate_party_subject,
     resolve_cluster_party_subject,
+    resolve_party_subject,
 )
 from beehive.civic.source_extraction import has_current_article_capture, text_sha256
 from beehive.civic.source_outages import (
@@ -76,6 +83,7 @@ from beehive.civic.publication import (
 )
 from beehive.civic.scheduling import (
     PARTYMAP_GLOBAL_WATCH_SUBJECT,
+    CivicScheduleDisposition,
     CivicScheduleResult,
     require_partymap_global_watch,
     schedule_partymap_civic_run,
@@ -86,6 +94,8 @@ from beehive.connectors.civic_strategies import fetch_entry, party_media_transpo
 from beehive.db.civic_source_outages import observe_source_outages_if_claimed
 from beehive.db.civic_batches import (
     adopt_capacity_deferrals,
+    count_broken_run_deferrals,
+    defer_candidate_for_ai,
     get_batch_for_run,
     get_or_create_batch_if_claimed,
     list_publication_rejections,
@@ -123,6 +133,7 @@ from beehive.db.civic_runs import (
     get_civic_run,
     heartbeat_civic_run,
     list_pending_civic_runs,
+    recover_expired_civic_runs,
 )
 from beehive.db.civic_verifications import record_research_attempt_if_claimed
 from beehive.db.civic_vocabulary import (
@@ -134,12 +145,20 @@ from beehive.domain.civic import (
     CivicBatchStatus,
     CivicCandidateStatus,
     CivicResearchOutcome,
+    CivicRun,
     CivicRunPhase,
     CivicRunStatus,
 )
 
 DEFAULT_LEASE_SECONDS = 300
-DEFAULT_DEADLINE_SECONDS = 20 * 60
+# One Run's total budget, and the budget of one whole cycle. It must end well inside the Civic
+# unit's TimeoutStartSec=3600, so that the application settles its work before systemd kills it.
+DEFAULT_DEADLINE_SECONDS = 50 * 60
+# The time one Candidate may still need when it starts: every bounded model attempt running into
+# its timeout, plus a minute for the seal. Later than this before the deadline, a Candidate is
+# carried to the next Run instead, so that the work already verified is still published today.
+CANDIDATE_TIME_RESERVE_SECONDS = int(
+    AI_CALLS_PER_CANDIDATE * MAX_AI_STAGE_ATTEMPTS * AI_CALL_TIMEOUT_SECONDS) + 60
 MAX_SOURCE_CONCURRENCY = 6
 MAX_EVIDENCE_HYDRATIONS_PER_RUN = 25
 MAX_ERROR_DETAIL_CHARS = 500
@@ -315,6 +334,13 @@ class CivicCycleExecution:
     schedules: tuple[CivicScheduleResult, ...]
     runs: tuple[CivicRunExecution, ...]
 
+    @property
+    def blocked_schedules(self) -> tuple[CivicScheduleResult, ...]:
+        """Due slots this cycle could not serve, because an earlier Run still holds the Watch."""
+        return tuple(
+            schedule for schedule in self.schedules
+            if schedule.disposition is CivicScheduleDisposition.BLOCKED_ACTIVE_RUN)
+
 
 class _CivicWorkerClaimLost(RuntimeError):
     pass
@@ -392,6 +418,8 @@ class CivicWorker:
         self.now_fn = now_fn
         self.lease_seconds = lease_seconds
         self.deadline_seconds = deadline_seconds
+        self._candidate_reserve = timedelta(
+            seconds=min(CANDIDATE_TIME_RESERVE_SECONDS, deadline_seconds / 2))
         self.model = model
         self.verifier_model = expected_verifier
         self.global_watch_subject = global_watch_subject
@@ -402,12 +430,51 @@ class CivicWorker:
         self._active_phase: dict[int, CivicRunPhase] = {}
         self._batch_ids: dict[int, int] = {}
         self._run_started_at: dict[int, float] = {}
+        # The Candidate each Run is working on right now, so that a failure can be traced to it.
+        self._candidate_in_hand: dict[int, int] = {}
 
     async def run_due_cycle(self, *, pending_limit: int = 20) -> CivicCycleExecution:
+        """Serve the current slot, after settling anything an earlier process left behind.
+
+        A Run whose budget is gone is failed first, so it cannot block today's slot. One that may
+        still resume is finished first, and today's slot is then scheduled again. Every Run of
+        the cycle shares one `deadline_seconds`, because the service that starts the cycle is
+        stopped after a fixed time."""
         started_at = monotonic()
-        now = self.now_fn()
+        cycle_started = self.now_fn()
         self.event_logger.emit(
             "civic.cycle.started", phase="scheduling", status="started")
+        recover_expired_civic_runs(self.conn, cycle_started, now_fn=self.now_fn)
+        schedules = self._schedule(started_at)
+        executions = await self._execute_pending(
+            schedules[0].watch.id, pending_limit, started_at, self.deadline_seconds)
+        remaining = self.deadline_seconds - int(
+            (self.now_fn() - cycle_started).total_seconds())
+        if (executions and remaining > CANDIDATE_TIME_RESERVE_SECONDS
+                and schedules[0].disposition is CivicScheduleDisposition.BLOCKED_ACTIVE_RUN):
+            schedules = self._schedule(started_at)
+            executions += await self._execute_pending(
+                schedules[0].watch.id, pending_limit, started_at, remaining)
+        cycle = CivicCycleExecution(schedules=schedules, runs=tuple(executions))
+        failed_count = sum(
+            result.status is not CivicRunExecutionStatus.COMPLETED
+            or bool(result.source_failures)
+            for result in executions
+        ) + len(cycle.blocked_schedules)
+        self.event_logger.emit(
+            "civic.cycle.finished",
+            watch_id=schedules[0].watch.id,
+            phase="scheduling",
+            status="completed" if failed_count == 0 else "degraded",
+            scheduled_count=len(schedules),
+            run_count=len(executions),
+            failed_count=failed_count,
+            elapsed_ms=(monotonic() - started_at) * 1000,
+        )
+        return cycle
+
+    def _schedule(self, started_at: float) -> tuple[CivicScheduleResult, ...]:
+        now = self.now_fn()
         self.event_logger.emit(
             "civic.schedule.started", phase="scheduling", status="started")
         try:
@@ -450,7 +517,12 @@ class CivicWorker:
                 status=schedule.disposition,
                 elapsed_ms=(monotonic() - started_at) * 1000,
             )
-        global_watch_id = schedules[0].watch.id
+        return schedules
+
+    async def _execute_pending(
+        self, global_watch_id: int, pending_limit: int, started_at: float,
+        deadline_seconds: int,
+    ) -> list[CivicRunExecution]:
         executions: list[CivicRunExecution] = []
         for run in list_pending_civic_runs(self.conn, pending_limit):
             if run.watch_id != global_watch_id:
@@ -469,7 +541,7 @@ class CivicWorker:
                     run.id,
                     self.now_fn(),
                     self.lease_seconds,
-                    self.deadline_seconds,
+                    deadline_seconds,
                     now_fn=self.now_fn,
                 )
             except Exception as exc:
@@ -529,23 +601,7 @@ class CivicWorker:
                     elapsed_ms=(monotonic() - started_at) * 1000,
                 )
                 raise
-        cycle = CivicCycleExecution(schedules=schedules, runs=tuple(executions))
-        failed_count = sum(
-            result.status is not CivicRunExecutionStatus.COMPLETED
-            or bool(result.source_failures)
-            for result in executions
-        )
-        self.event_logger.emit(
-            "civic.cycle.finished",
-            watch_id=global_watch_id,
-            phase="scheduling",
-            status="completed" if failed_count == 0 else "degraded",
-            scheduled_count=len(schedules),
-            run_count=len(executions),
-            failed_count=failed_count,
-            elapsed_ms=(monotonic() - started_at) * 1000,
-        )
-        return cycle
+        return executions
 
     async def execute_run(self, run_id: int) -> CivicRunExecution | None:
         claim_started_at = monotonic()
@@ -711,6 +767,7 @@ class CivicWorker:
                         batch_id=batch.id, candidate_id=candidate_id,
                         phase=CivicRunPhase.GATHERING, status="adopted")
                 await self._refresh_run_evidence(run.id, token, watch.id, batch.id)
+                self._candidate_in_hand.pop(run.id, None)
 
             documents = tuple(
                 document
@@ -843,6 +900,7 @@ class CivicWorker:
                 if candidate is None:
                     self._require_claim(run.id, token)
                     continue
+                self._candidate_in_hand[run.id] = candidate.id
                 subject_started_at = monotonic()
                 self.event_logger.emit(
                     "civic.candidate.subject.started",
@@ -914,9 +972,11 @@ class CivicWorker:
                         subject_started_at,
                     )
                 self._require_claim(run.id, token)
+            self._candidate_in_hand.pop(run.id, None)
 
             if watch.subject == PARTYMAP_GLOBAL_WATCH_SUBJECT:
                 await self._refresh_run_evidence(run.id, token, watch.id, batch.id)
+                self._candidate_in_hand.pop(run.id, None)
 
             for candidate in list_run_candidates(self.conn, run.id):
                 self._require_claim(run.id, token)
@@ -965,6 +1025,7 @@ class CivicWorker:
                 if candidate.status is not CivicCandidateStatus.DRAFTED:
                     self._require_claim(run.id, token)
                     continue
+                self._candidate_in_hand[run.id] = candidate.id
                 subject_started_at = monotonic()
                 self.event_logger.emit(
                     "civic.candidate.subject.started",
@@ -1108,6 +1169,11 @@ class CivicWorker:
                 self._require_claim(run.id, token)
                 if candidate.status is not CivicCandidateStatus.RESEARCHING:
                     self._require_claim(run.id, token)
+                    continue
+                self._candidate_in_hand[run.id] = candidate.id
+                if self._carry_over_late_candidate(
+                        run, token, watch.id, batch.id, candidate.id,
+                        CivicRunPhase.RESEARCHING):
                     continue
                 claim = construct_candidate_claim(self.conn, candidate)
                 attempt = resume_civic_research(self.conn, candidate.id)
@@ -1301,10 +1367,16 @@ class CivicWorker:
 
             self._advance(run.id, token, CivicRunPhase.VERIFYING)
             verified_count = 0
+            model_failure_count = 0
             for candidate in list_run_candidates(self.conn, run.id):
                 self._require_claim(run.id, token)
                 if candidate.status is not CivicCandidateStatus.VERIFYING:
                     self._require_claim(run.id, token)
+                    continue
+                self._candidate_in_hand[run.id] = candidate.id
+                if self._carry_over_late_candidate(
+                        run, token, watch.id, batch.id, candidate.id,
+                        CivicRunPhase.VERIFYING):
                     continue
                 ai_started_at = monotonic()
                 self.event_logger.emit(
@@ -1438,7 +1510,19 @@ class CivicWorker:
                 )
                 if result.verified:
                     verified_count += 1
+                if "ai_transient_failed" in (
+                        result.deferral_reason or result.rejection_code or ""):
+                    model_failure_count += 1
                 self._require_claim(run.id, token)
+            if model_failure_count:
+                # One failing call no longer fails the Run, so an AI outage needs its own notice.
+                queue_notification(
+                    self.conn, watch.id, "civic_ai_unavailable",
+                    f"civic-run:{run.id}:ai-unavailable",
+                    f"Civic Run {run.id} AI calls failed", self.now_fn(), run_id=run.id,
+                    body=(
+                        f"The model provider failed twice in a row for {model_failure_count} "
+                        "candidates. Unfinished candidates wait for the next run."))
 
             self._advance(run.id, token, CivicRunPhase.PUBLISHING)
             seal_started_at = monotonic()
@@ -1536,6 +1620,7 @@ class CivicWorker:
             self._finish_run(run.watch_id, result)
             return result
         except Exception as exc:
+            self._limit_failing_candidate(run.id, token)
             return self._fail(
                 run.id,
                 token,
@@ -1543,6 +1628,52 @@ class CivicWorker:
                 f"{type(exc).__name__}: {exc}",
                 source_results=source_results,
             )
+
+    def _carry_over_late_candidate(
+        self, run: CivicRun, token: str, watch_id: int, batch_id: int, candidate_id: int,
+        phase: CivicRunPhase,
+    ) -> bool:
+        """Leave a Candidate for the next Run when too little time is left to finish it.
+
+        Starting it anyway could run into the deadline, which ends the Run without a seal and
+        publishes nothing at all today."""
+        now = self.now_fn()
+        if run.deadline_at is None or now < run.deadline_at - self._candidate_reserve:
+            return False
+        result = defer_candidate_for_ai(
+            self.conn, candidate_id=candidate_id, run_id=run.id, claim_token=token,
+            reason="ai_budget_exhausted", now=now, now_fn=self.now_fn)
+        if result is None:
+            raise _CivicWorkerClaimLost
+        self.event_logger.emit(
+            "civic.candidate.carried_over", watch_id=watch_id, run_id=run.id, batch_id=batch_id,
+            candidate_id=candidate_id, phase=phase,
+            status="rejected" if result.exhausted else "deferred", reason="run_time_reserved",
+            deadline_at=run.deadline_at)
+        self._require_claim(run.id, token)
+        return True
+
+    def _limit_failing_candidate(self, run_id: int, token: str) -> None:
+        """Settle the Candidate in hand when the Run broke, if an earlier Run broke with it too.
+
+        Unfinished work survives a failed Run, so a Candidate that itself breaks the Run would
+        come back and break the next ones until its carryovers run out. It gets one retry, in
+        case the cause was elsewhere; the rest keeps the full allowance."""
+        candidate_id = self._candidate_in_hand.get(run_id)
+        if candidate_id is None:
+            return
+        # Never let this hide the failure that is being reported.
+        with suppress(Exception):
+            candidate = get_candidate(self.conn, candidate_id)
+            if candidate is None or candidate.is_settled or (
+                    candidate.ai_refresh_reason or "").startswith("source_refresh:"):
+                return
+            if not count_broken_run_deferrals(self.conn, candidate_id):
+                return
+            defer_candidate_for_ai(
+                self.conn, candidate_id=candidate_id, run_id=run_id, claim_token=token,
+                reason="ai_transient_failed", now=self.now_fn(), now_fn=self.now_fn,
+                max_deferrals=0)
 
     async def _gather_sources(
         self, run_id: int, watch_id: int, batch_id: int,
@@ -1797,6 +1928,7 @@ class CivicWorker:
                 CivicCandidateStatus.VERIFYING, CivicCandidateStatus.VERIFIED,
             }:
                 continue
+            self._candidate_in_hand[run_id] = candidate.id
             try:
                 plan = candidate_source_plan(self.conn, candidate.id)
             except CivicCaptureIntegrityError:
@@ -1881,6 +2013,9 @@ class CivicWorker:
         plan = cluster_civic_documents(
             documents,
             consumed_item_keys=list_consumed_item_keys(self.conn, watch_id),
+            party_of=lambda document: resolve_party_subject(
+                (document,), source_keys=(document.source_key,),
+                profiles=self.profiles).subject_id,
         )
         watch = get_civic_watch(self.conn, watch_id)
         if watch is None:
@@ -2090,6 +2225,7 @@ class CivicWorker:
     ) -> None:
         self._phase_started_at[run_id] = monotonic()
         self._active_phase[run_id] = phase
+        self._candidate_in_hand.pop(run_id, None)
         self.event_logger.emit(
             "civic.phase.started",
             watch_id=watch_id,
@@ -2155,6 +2291,7 @@ class CivicWorker:
     ) -> None:
         started_at = self._run_started_at.pop(result.run_id, None)
         self._batch_ids.pop(result.run_id, None)
+        self._candidate_in_hand.pop(result.run_id, None)
         self.event_logger.emit(
             "civic.run.finished",
             watch_id=watch_id,

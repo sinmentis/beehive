@@ -137,8 +137,12 @@ class CopilotCivicGateway:
             raise CivicModelError("model_timeout", str(exc)) from exc
         except CivicModelError:
             raise
-        except RuntimeError as exc:
-            raise CivicModelError("model_provider_error", str(exc)) from exc
+        except Exception as exc:
+            # The SDK raises provider failures (a rate limit, a lost process, a failed stop) as
+            # bare Exception subclasses, so the type says nothing. Cancellation is a
+            # BaseException and still passes through.
+            raise CivicModelError(
+                "model_provider_error", f"{type(exc).__name__}: {exc}") from exc
         if not isinstance(text, str) or not text.strip():
             raise CivicModelError("model_empty_response", "the model returned no text")
         return CivicModelResponse(

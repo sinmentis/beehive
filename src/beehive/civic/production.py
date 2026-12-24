@@ -708,7 +708,7 @@ class PartyMediaDocumentHydrator:
                 status=CivicHydrationStatus.UNAVAILABLE,
                 error_code="detail_path_disallowed",
             )
-        html = response.body.decode("utf-8", errors="replace")
+        html = response.html
         try:
             article = extract_source_article(
                 html, url=response.final_url, source_key=document.source_key,

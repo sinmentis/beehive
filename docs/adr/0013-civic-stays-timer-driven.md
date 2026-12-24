@@ -17,5 +17,5 @@ declaration still lists only the three always-on roles, and the dashboard's trus
 need Civic roles first. Until then, pausing Civic means stopping its timers by hand.
 
 Civic shares the database and its schema versioning with the rest of Beehive, so a release that
-changes the schema must also roll the Civic image forward. The Civic image is built from the same
+changes the schema must also roll the Civic image forward. `deploy/release.sh` does so. The Civic image is built from the same
 commit as the shared image.

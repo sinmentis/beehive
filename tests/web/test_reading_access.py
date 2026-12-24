@@ -2,9 +2,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from beehive.auth.tokens import sign_session_id
-from beehive.db.channels import create_channel
+from beehive.db.channels import create_channel, finish_channel_setup
 from beehive.db.connection import connect, init_schema
 from beehive.db.sessions import create_session
+from beehive.db.sources import create_source
 from beehive.reading_access import reading_is_private, set_reading_private
 from beehive.web.admin.common import _safe_return_path
 from beehive.web.app import create_app
@@ -148,3 +149,23 @@ def test_every_admin_chapter_has_unique_element_ids(owner, tab):
     page = owner.get(f"/admin/?tab={tab}").text
     ids = collections.Counter(re.findall(r'\sid="([^"]+)"', page))
     assert [name for name, count in ids.items() if count > 1] == []
+
+
+def test_a_channel_still_in_setup_is_hidden_from_visitors(anonymous, owner, db_path):
+    conn = connect(db_path)
+    create_channel(conn, "Open news", "news")
+    draft_id = create_channel(conn, "Secret plan", "news", setup_stage="review")
+    create_source(conn, draft_id, "reddit_subreddit", {"subreddit": "nz"})
+
+    pages = ("/", "/search?q=news", "/archive", f"/archive?channel={draft_id}")
+    for path in pages:
+        assert "Secret plan" not in anonymous.get(path).text, path
+        assert "Secret plan" in owner.get(path).text, path
+    assert anonymous.get(f"/channels/{draft_id}").status_code == 404
+    assert owner.get(f"/channels/{draft_id}").status_code == 200
+
+    finish_channel_setup(conn, draft_id)
+    conn.close()
+
+    assert "Secret plan" in anonymous.get("/").text
+    assert anonymous.get(f"/channels/{draft_id}").status_code == 200

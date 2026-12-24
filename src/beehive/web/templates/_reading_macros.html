@@ -11,13 +11,15 @@
     the post redirects back to, with the `oob` counts, and without JavaScript the page simply
     reloads. -#}
 {% macro relevance(item_id, value, action, target, focus_prefix, oob='') -%}
-<form class="vote" method="post" action="{{ action }}" role="group" aria-label="{{ t('web.item.feedback_group_aria') }}" hx-post="{{ action }}" hx-target="#{{ target }}" hx-select="#{{ target }}" hx-swap="outerHTML"{% if oob %} hx-select-oob="{{ oob }}"{% endif %}>
+<form class="vote" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#{{ target }}" hx-select="#{{ target }}" hx-swap="outerHTML"{% if oob %} hx-select-oob="{{ oob }}"{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="next_url" value="{{ return_url }}">
+  <span class="vote-set" role="group" aria-label="{{ t('web.item.feedback_group_aria') }}">
   <button class="tg" type="submit" name="value" value="1" aria-pressed="{{ 'true' if value == 1 else 'false' }}"
           data-focus-key="{{ focus_prefix }}-up" data-feedback-message="{{ t('web.item.vote_up_feedback') }}">{{ t('web.feedback.relevant') }}</button>
   <button class="tg is-neg" type="submit" name="value" value="-1" aria-pressed="{{ 'true' if value == -1 else 'false' }}"
           data-focus-key="{{ focus_prefix }}-down" data-feedback-message="{{ t('web.item.vote_down_feedback') }}">{{ t('web.feedback.not_relevant') }}</button>
+  </span>
 </form>
 {%- endmacro %}
 
@@ -113,7 +115,7 @@
     {% if fetch_stats %}<p class="adm-meta">{{ fetch_stats }}</p>{% endif %}
   </div>
   <div class="criteria-content">
-  <h3>{{ t('web.reading.score_explanation') }}</h3>
+  <h2>{{ t('web.reading.score_explanation') }}</h2>
   <p class="hint">{{ t('web.reading.score_help') }}</p>
   {% if is_admin and (page.criteria.minimum_score or page.criteria.showing_below_threshold) %}
   <p class="hint">{{ t('web.channel.criteria_summary', matched=page.criteria.matched_count|count(locale), total=page.criteria.total_count|count(locale)) }} · {{ t('web.channel.criteria_threshold', score=page.criteria.minimum_score) }}{% if page.criteria.unranked_count %} · {{ t('web.channel.criteria_unranked', count=page.criteria.unranked_count) }}{% endif %}</p>

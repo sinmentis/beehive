@@ -56,6 +56,21 @@ def build_ranking_candidates(
     ]
 
 
+def control_candidate(*, editorial: bool) -> ItemCandidate | ProductCandidate:
+    """A harmless made-up candidate, never stored. Whether the model can rank it says whether a
+    failed call was the model's fault or the fault of the items in it."""
+    if editorial:
+        return ItemCandidate(
+            item_key="control", title="Weekly weather summary",
+            body="Light winds and sunny spells are expected this week.",
+            score=0, num_comments=0,
+        )
+    return ProductCandidate(
+        item_key="control", title="Plain cotton T-shirt", price=20.0, compare_at_price=None,
+        on_sale=False, available=True, vendor=None, product_type="T-shirt", tags=[],
+    )
+
+
 def load_ranking_votes(
     conn: sqlite3.Connection, channel_id: int, *, editorial: bool,
 ) -> list[VoteExample]:

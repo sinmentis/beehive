@@ -268,10 +268,83 @@ async def test_model_failure_leaves_previous_scores_and_completed_batches_usable
     assert (stored["status"], stored["error_code"], stored["processed_count"]) == (
         "failed", "ranking_failed", 10,
     )
-    assert calls == 3  # The second batch gets the ordinary ranking retry budget.
+    # The second batch gets the ordinary ranking retry budget, then one call for the control item.
+    assert calls == 4
     scores = [row[0] for row in conn.execute("SELECT ai_score FROM items")]
     assert scores.count(90) == 10
     assert scores.count(40) == 2
+
+
+@pytest.mark.parametrize("mode", ["preview", "apply"])
+async def test_an_item_the_model_cannot_rank_is_skipped_and_the_rest_is_ranked(
+    conn, monkeypatch, mode,
+):
+    channel_id, ids = _setup(conn, count=14)
+    unrankable = {ids[-2], ids[0]}  # one in the first batch and one in the last
+    request, claim = _request(conn, channel_id, mode=mode)
+
+    def refuse_some(**kwargs):
+        if unrankable & {
+            int(item.item_key) for item in kwargs["candidates"] if item.item_key != "control"
+        }:
+            raise RuntimeError("refused")
+        return _ranked(kwargs["candidates"])
+
+    _ranker(monkeypatch, callback=refuse_some)
+    await _process(conn, claim)
+
+    stored = get_ranking_request(conn, request["id"])
+    assert (stored["status"], stored["error_code"]) == ("completed", None)
+    assert (stored["processed_count"], stored["skipped_count"]) == (
+        (4, 1) if mode == "preview" else (12, 2)
+    )
+    if mode == "apply":
+        scores = dict(conn.execute("SELECT id, ai_score FROM items").fetchall())
+        assert {item_id for item_id, score in scores.items() if score == 40} == unrankable
+        assert {
+            row[0] for row in conn.execute(
+                "SELECT item_id FROM ranking_request_items WHERE skip_reason = 'ranking_failed'")
+        } == unrankable
+
+
+async def test_a_batch_left_with_one_unrankable_item_does_not_stop_the_next(conn, monkeypatch):
+    channel_id, ids = _setup(conn, count=12)
+    request, claim = _request(conn, channel_id)
+    # Newest first: the first batch is ids[2:], of which only the unrankable one is still unread.
+    conn.executemany("UPDATE items SET is_read = 1 WHERE id = ?", [(i,) for i in ids[2:-1]])
+    conn.commit()
+
+    def refuse_one(**kwargs):
+        if str(ids[-1]) in {item.item_key for item in kwargs["candidates"]}:
+            raise RuntimeError("refused")
+        return _ranked(kwargs["candidates"])
+
+    _ranker(monkeypatch, callback=refuse_one)
+    await _process(conn, claim)
+
+    stored = get_ranking_request(conn, request["id"])
+    assert (stored["status"], stored["processed_count"], stored["skipped_count"]) == (
+        "completed", 2, 10,
+    )
+
+
+async def test_a_job_that_can_rank_nothing_fails_even_when_the_model_answers(conn, monkeypatch):
+    channel_id, _ = _setup(conn, count=2)
+    request, claim = _request(conn, channel_id)
+
+    def refuse_every_item(**kwargs):
+        if kwargs["candidates"][0].item_key != "control":
+            raise RuntimeError("refused")
+        return _ranked(kwargs["candidates"])
+
+    _ranker(monkeypatch, callback=refuse_every_item)
+    with pytest.raises(RuntimeError, match="refused"):
+        await _process(conn, claim)
+
+    stored = get_ranking_request(conn, request["id"])
+    assert (stored["status"], stored["error_code"], stored["skipped_count"]) == (
+        "failed", "ranking_failed", 0,
+    )
 
 
 async def test_cancellation_keeps_completed_batches_but_prevents_the_next_write(conn, monkeypatch):
@@ -358,6 +431,26 @@ async def test_cutoff_changes_do_not_invalidate_rules_and_open_events_use_the_cu
     assert (event["suppressed_at"], event["delivered_at"]) == (NOW.isoformat(), None)
 
 
+async def test_applying_the_rules_ends_the_wait_of_a_ready_event_whose_item_lost_its_score(
+    conn, monkeypatch,
+):
+    channel_id, ids = _setup(conn, count=1)
+    event_id = record_or_coalesce_event(conn, ids[0], "discovered", {}, NOW.isoformat())
+    mark_item_events_ready(conn, ids[0], NOW.isoformat())
+    conn.execute("UPDATE items SET ai_score = NULL")
+    conn.commit()
+    later = NOW + timedelta(days=5)
+    _, claim = _request(conn, channel_id, now=later)
+    _ranker(monkeypatch)
+
+    await _process(conn, claim, later)
+
+    # Delivery counts the time until ready_at as waiting for the AI, not as the news getting old.
+    assert conn.execute(
+        "SELECT ready_at FROM item_events WHERE id = ?", (event_id,)
+    ).fetchone()[0] == later.isoformat()
+
+
 async def test_incomplete_or_duplicate_model_output_cannot_partially_apply_a_batch(conn, monkeypatch):
     channel_id, _ = _setup(conn)
     request, claim = _request(conn, channel_id)
@@ -382,12 +475,12 @@ async def test_item_updates_events_and_progress_roll_back_together_on_a_batch_wr
     _ranker(monkeypatch)
     calls = 0
 
-    def fail_second_event_write(connection, item_id, ready_at):
+    def fail_second_event_write(connection, item_id, ready_at, **kwargs):
         nonlocal calls
         calls += 1
         if calls == 2:
             raise RuntimeError("event persistence failed")
-        return mark_item_events_ready(connection, item_id, ready_at)
+        return mark_item_events_ready(connection, item_id, ready_at, **kwargs)
 
     monkeypatch.setattr(
         "beehive.db.ranking_requests.mark_item_events_ready", fail_second_event_write,

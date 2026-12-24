@@ -29,5 +29,7 @@ def urlopen_response(
     entered = response.__enter__.return_value
     entered.headers = message
     entered.url = url
+    # http.client counts down what it still expects to read; 0 once a body arrived whole.
+    entered.length = 0
     entered.read.side_effect = lambda *args: body
     return response

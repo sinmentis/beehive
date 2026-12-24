@@ -5,13 +5,14 @@ import logging
 import mimetypes
 import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from importlib.metadata import version as package_version
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -27,6 +28,7 @@ from beehive.db.tracker_watches import count_failed_tracker_reminders
 from beehive.localization import load_localizer
 from beehive.web import admin, public, research
 from beehive.web.client_ip import parse_trusted_proxies
+from beehive.web.deps import same_site_page
 from beehive.web.formatting import format_count, short_time_label
 from beehive.web.images import image_srcset, sized_image_url
 from beehive.web.readiness import check_readiness
@@ -179,11 +181,14 @@ def create_app(db_path: str, session_secret: str | None = None) -> FastAPI:
         conn.close()
 
     app_version = package_version("beehive")
-    app = FastAPI(version=app_version)
+    # No schema pages: they would list every admin route to anyone, private reading or not, and the
+    # CSP blocks the scripts they need anyway.
+    app = FastAPI(version=app_version, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(_SecurityHeadersMiddleware)
     app.state.db_path = db_path
     app.state.session_secret = _resolve_session_secret(session_secret)
     app.state.trusted_proxies = parse_trusted_proxies(os.environ.get("TRUSTED_PROXY_IPS"))
+    app.state.trust_cloudflare = os.environ.get("TRUST_CLOUDFLARE_HEADERS", "").strip() == "1"
     app.state.templates = Jinja2Templates(
         directory=str(_TEMPLATES_DIR),
         context_processors=[_localization_context],
@@ -237,6 +242,7 @@ def create_app(db_path: str, session_secret: str | None = None) -> FastAPI:
         status_code: int,
         title_key: str,
         message_key: str,
+        headers: Mapping[str, str] | None = None,
     ) -> Response:
         _load_request_localizer(request)
         return app.state.templates.TemplateResponse(
@@ -246,8 +252,10 @@ def create_app(db_path: str, session_secret: str | None = None) -> FastAPI:
                 "status_code": status_code,
                 "error_title": request.state.localizer.text(title_key),
                 "error_message": request.state.localizer.text(message_key),
+                "back_url": same_site_page(request, "referer"),
             },
             status_code=status_code,
+            headers=headers,
         )
 
     @app.exception_handler(404)
@@ -289,12 +297,32 @@ def create_app(db_path: str, session_secret: str | None = None) -> FastAPI:
             message_key="web.error.forbidden_message",
         )
 
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
+        """Every other refusal (a conflict, a wrong method): a page with a way back for a browser.
+        Redirects, and htmx's HX-Redirect, carry their answer in the headers instead."""
+        moves_the_browser = exc.status_code < 400 or "HX-Redirect" in (exc.headers or {})
+        if moves_the_browser or not _wants_html(request):
+            return await http_exception_handler(request, exc)
+        return _error_page(
+            request,
+            status_code=exc.status_code,
+            title_key="web.error.refused_title",
+            message_key="web.error.refused_message",
+            headers=exc.headers,
+        )
+
     @app.exception_handler(RequestValidationError)
     async def validation_error(
         request: Request, exc: RequestValidationError
     ) -> Response:
         if not _wants_html(request):
-            return JSONResponse({"detail": exc.errors()}, status_code=422)
+            # Without the submitted values: an uploaded file is not JSON, and a password sent to
+            # the wrong field should not be echoed.
+            detail = [
+                {key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()
+            ]
+            return JSONResponse({"detail": detail}, status_code=422)
         return _error_page(
             request,
             status_code=422,

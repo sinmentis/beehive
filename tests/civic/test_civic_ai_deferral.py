@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from beehive.civic.ai_gateway import CivicAiStage, CivicModelError
+from beehive.civic.ai_gateway import CivicAiStage, CivicModelError, CopilotCivicGateway
 from beehive.civic.ai_pipeline import (generate_civic_candidate, next_incomplete_stage,
                                        require_publishable_localization,
                                        stored_locale_contents)
@@ -202,6 +202,27 @@ def test_a_transient_failure_that_outlives_its_retry_defers_with_its_own_reason(
     assert result.deferral_reason == "ai_transient_failed"
     assert [entry.reason for entry in list_candidate_capacity_deferrals(conn, candidate.id)] == [
         "ai_transient_failed"]
+
+
+def test_a_rate_limited_provider_is_retried_once_then_defers_only_this_candidate(conn, monkeypatch):
+    import beehive.ai.llm_client as llm_client
+
+    calls = []
+
+    async def rate_limited(prompt, *, model, timeout, **kwargs):
+        calls.append(model)
+        raise Exception("Session error: 429")
+
+    monkeypatch.setattr(llm_client, "run_data_only_prompt", rate_limited)
+    run = make_run(conn)
+    candidate = qualified_candidate(conn, run)
+
+    result = generate(conn, run, candidate.id, CopilotCivicGateway())
+
+    assert len(calls) == 2
+    assert result.deferral_reason == "ai_transient_failed"
+    assert result.candidate.status is CivicCandidateStatus.DEFERRED_AI
+    assert get_civic_run(conn, run.id).status is CivicRunStatus.PROCESSING
 
 
 def test_next_slot_gets_bounded_real_verifier_retries_not_the_same_exhausted_cache(conn):

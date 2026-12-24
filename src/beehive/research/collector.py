@@ -132,6 +132,8 @@ _MAX_DETAIL_LENGTH = 500
 class CollectionOutcome:
     candidates: tuple[Candidate, ...]
     failures: tuple[SourceFailure, ...]
+    # Sources that answered, including those with nothing to offer.
+    succeeded_count: int = 0
 
     @property
     def all_sources_failed(self) -> bool:
@@ -146,6 +148,7 @@ def collect(
     *,
     connector_resolver: Callable[[str], SourceConnector] = _default_get_connector,
     max_candidates_per_source: int = MAX_CANDIDATES_PER_SOURCE,
+    out_of_time: Callable[[], bool] = lambda: False,
 ) -> CollectionOutcome:
     """Executes `connector.fetch(source.config)` for exactly the given, already-validated and
     already-persisted Research Sources -- nothing else. `connector_resolver` defaults to the
@@ -157,10 +160,14 @@ def collect(
     fetch() raising, a third-party parsing library choking on malformed feed data) is caught
     and becomes one SourceFailure, and collection proceeds with the remaining sources rather
     than aborting the whole batch (mirrors ADR-0002's per-source-per-channel failure
-    isolation for the existing feed collector)."""
+    isolation for the existing feed collector). `out_of_time` is asked before every source after
+    the first; once it is true the remaining sources are left for a later round."""
     candidates: list[Candidate] = []
     failures: list[SourceFailure] = []
-    for source in sources:
+    succeeded = 0
+    for index, source in enumerate(sources):
+        if index and out_of_time():
+            break
         try:
             connector = connector_resolver(source.connector_type)
             raw_items = connector.fetch(source.config)
@@ -172,6 +179,7 @@ def collect(
                 detail=str(exc)[:_MAX_DETAIL_LENGTH],
             ))
             continue
+        succeeded += 1
         quality = quality_for_connector_type(source.connector_type)
         topic_hint = _topic_hint(source.config)
         for raw_item in raw_items[:max_candidates_per_source]:
@@ -182,7 +190,8 @@ def collect(
                 raw_item=raw_item,
                 source_topic_hint=topic_hint,
             ))
-    return CollectionOutcome(candidates=tuple(candidates), failures=tuple(failures))
+    return CollectionOutcome(
+        candidates=tuple(candidates), failures=tuple(failures), succeeded_count=succeeded)
 
 
 __all__ = [

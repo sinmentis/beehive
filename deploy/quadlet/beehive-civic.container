@@ -13,6 +13,8 @@ Environment=PYTHONUNBUFFERED=1
 # not consume delivery attempts or write receipts.
 Environment=CIVIC_SPOOL_SHADOW=0
 Secret=beehive-copilot-github-token,type=env,target=COPILOT_GITHUB_TOKEN
+# Optional New Zealand Legislation API source; without the key it is left out.
+# Secret=beehive-civic-legislation-api-key,type=env,target=CIVIC_LEGISLATION_API_KEY
 Exec=-m scripts.run_collector --mode civic-run
 
 [Service]

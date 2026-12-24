@@ -9,10 +9,10 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from beehive.auth.passwords import verify_password
-from beehive.auth.rate_limit import is_locked_out
+from beehive.auth.rate_limit import reserve_attempt
 from beehive.auth.tokens import generate_session_id, sign_session_id
 from beehive.db import app_state
-from beehive.db.admin_login_attempts import get_most_recent_attempt, record_attempt
+from beehive.db.admin_login_attempts import mark_attempt_succeeded
 from beehive.db.sessions import create_session, delete_session
 from beehive.reading_access import reading_is_private
 from beehive.localization import (
@@ -26,10 +26,7 @@ from beehive.web.deps import (
     require_admin_session,
     verify_csrf,
 )
-from beehive.web.formatting import (
-    host_local_time_label,
-)
-from beehive.web.client_ip import resolve_client_ip
+from beehive.web.client_ip import resolve_client_country, resolve_client_ip
 from beehive.web.admin.common import (
     _safe_return_path,
 )
@@ -43,18 +40,16 @@ _PASSWORD_HASH_KEY = "admin_password_hash"
 _SESSION_LIFETIME_DAYS = 30
 
 
-def _client_ip(request: Request) -> str:
-    return resolve_client_ip(
-        request.client.host if request.client else None,
-        request.headers,
-        getattr(request.app.state, "trusted_proxies", ()),
+def _client_origin(request: Request) -> tuple[str, str | None]:
+    """(address, country) to record a sign-in attempt under."""
+    peer = request.client.host if request.client else None
+    state = request.app.state
+    return (
+        resolve_client_ip(
+            peer, request.headers, state.trusted_proxies, trust_cloudflare=state.trust_cloudflare),
+        resolve_client_country(
+            peer, request.headers, state.trusted_proxies, trust_cloudflare=state.trust_cloudflare),
     )
-
-
-def _client_country(request: Request) -> str | None:
-    if not getattr(request.app.state, "trusted_proxies", ()):
-        return None
-    return request.headers.get("CF-IPCountry")
 
 
 def _render_login_page(
@@ -66,22 +61,12 @@ def _render_login_page(
     expired: bool = False,
     status_code: int = 200,
 ) -> HTMLResponse:
-    latest = get_most_recent_attempt(conn)
-    last_login = None
-    if latest:
-        last_login = {
-            "time": host_local_time_label(latest["attempted_at"]),
-            "ip": latest["ip"] or "unknown",
-            "country": latest["country"] or t.text("web.admin.login.unknown_region"),
-            "success": bool(latest["success"]),
-        }
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request,
         "admin_login.html",
         {
             "error": error,
-            "last_login": last_login,
             "next_path": _safe_return_path(next_path),
             "expired": expired,
             # A signed-out reader of a private site lands here from a reading page, so say why;
@@ -126,11 +111,11 @@ def login_submit(
     conn: sqlite3.Connection = Depends(get_db),
     t: Localizer = Depends(get_localizer),
 ):
-    ip = _client_ip(request)
-    country = _client_country(request)
+    ip, country = _client_origin(request)
     now = datetime.now(timezone.utc)
 
-    if is_locked_out(conn, ip, now):
+    attempt_id = reserve_attempt(conn, ip, country, now)
+    if attempt_id is None:
         return _render_login_page(
             request,
             conn,
@@ -141,10 +126,7 @@ def login_submit(
         )
 
     stored_hash = app_state.get(conn, _PASSWORD_HASH_KEY)
-    success = stored_hash is not None and verify_password(stored_hash, password)
-    record_attempt(conn, ip, country, success, now.isoformat())
-
-    if not success:
+    if stored_hash is None or not verify_password(stored_hash, password):
         return _render_login_page(
             request,
             conn,
@@ -154,6 +136,7 @@ def login_submit(
             status_code=401,
         )
 
+    mark_attempt_succeeded(conn, attempt_id)
     session_id = generate_session_id()
     csrf_token = (
         generate_session_id()

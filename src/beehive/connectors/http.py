@@ -17,6 +17,17 @@ What this centralizes, and why each rule exists:
   the SAME `allowed_hosts` on every hop before it is followed, so an off-allow-list or
   private-address redirect fails as UNSAFE_URL instead of being fetched. `HttpResponse.final_url`
   reports where the chain actually ended, so a caller that cares can see it.
+
+  Checking a name and then letting the connection resolve it again left a second hole: whoever
+  runs that name's DNS can answer the check with a public address and the connection with a
+  private one. So the connection goes to the addresses that were checked (`_PinnedHTTPHandler`),
+  while the `Host` header, the TLS server name and the certificate check keep the host name. A
+  proxy from the environment still works: the connection then goes to the proxy, which does its
+  own resolving.
+- **A time limit for the whole attempt.** `timeout` bounds one socket operation, so an origin that
+  sends a byte every few seconds never trips it and could hold the collector for as long as it
+  liked. `_AttemptDeadline` shuts the connection down when the attempt as a whole takes too long,
+  whether it is stuck in the TLS handshake, the headers or the body.
 - **Raw and decompressed response-size caps.** `response.read()` with no argument was previously
   used by all seven urllib connectors, so one oversized or hostile response could exhaust the
   512 MB container (`land_sea_collection`'s module docstring records that this already happened
@@ -24,6 +35,8 @@ What this centralizes, and why each rule exists:
   both oversized responses and compression bombs clean, per-source errors. The narrowly scoped
   browser-TLS POST transport used by Mytheresa applies the same cap while streaming its decoded
   body.
+- **Incomplete bodies are failures.** `HTTPResponse.read(n)` returns whatever arrived when the
+  connection drops before `Content-Length`, so half a page used to pass for a whole one.
 - **Retry with jittered backoff, honouring `Retry-After`.** Previously only
   `shopify_collection` retried, and only on `HTTPError` -- so `URLError`, `socket.timeout`, and
   connection resets, which are the common transients, lost the source for a whole
@@ -42,21 +55,32 @@ bounded bodies, and one cookie-free browser-TLS POST) and nothing more.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import random
+import socket
+import threading
 import time
 import urllib.error
 import urllib.request
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from enum import Enum
+from functools import partial
 from typing import Any
+from urllib.parse import urlsplit
 
+from curl_cffi import CurlOpt
 from curl_cffi import requests as browser_requests
 
-from beehive.url_safety import UnsafeUrlError, assert_fetchable_url
+from beehive.url_safety import (
+    FetchTarget,
+    UnresolvableHostError,
+    UnsafeUrlError,
+    resolve_fetchable_url,
+)
 
 DEFAULT_USER_AGENT = "beehive/0.1 (+https://github.com/sinmentis/beehive)"
 DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -65,6 +89,10 @@ DEFAULT_TIMEOUT_SECONDS = 30.0
 # 512 MB ceiling even if several Sources fail this way in the same cycle.
 DEFAULT_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_MAX_ATTEMPTS = 3
+# The limit for one whole attempt, redirects included: a few times the caller's per-read timeout,
+# and never less than an 8 MiB page needs on a 400 kbit/s link.
+_ATTEMPT_TIMEOUT_FACTOR = 4
+_MIN_ATTEMPT_SECONDS = 180.0
 _MAX_BACKOFF_SECONDS = 30.0
 # Cap on an upstream-supplied Retry-After: a hostile or misconfigured origin must not be able to
 # park a collector process for hours. Past this we give up on the attempt instead of sleeping.
@@ -193,8 +221,12 @@ def _decompress_capped(
             ConnectorHttpErrorKind.TOO_LARGE,
             f"{url}: decompressed response body exceeds the {max_bytes} byte cap",
         )
-    if not decompressor.eof or decompressor.unused_data:
-        raise zlib.error("compressed response is incomplete or has trailing data")
+    if not decompressor.eof:
+        # The stream itself was sound as far as it went, so the connection dropped early.
+        raise ConnectorHttpError(
+            ConnectorHttpErrorKind.TRANSIENT, f"{url}: compressed response body is incomplete")
+    if decompressor.unused_data:
+        raise zlib.error("compressed response has trailing data")
     return decoded
 
 
@@ -263,7 +295,113 @@ class UnsafeRedirectError(Exception):
 # process -- and is passed through untouched, so installing our handler globally cannot change
 # anyone else's behaviour.
 _ALLOWED_HOSTS_ATTR = "_beehive_allowed_hosts"
+# Set the same way, and read by _PinnedHTTPHandler: the addresses this hop may connect to and the
+# deadline the whole attempt runs against.
+_CONNECTION_ATTR = "_beehive_connection"
 _UNSET = object()
+
+
+class _AttemptDeadline:
+    """Enforces an attempt's total time limit from outside the thread doing the request, by
+    shutting down its sockets, which wakes a read blocked on a trickling server. `expired` tells
+    such an end of stream apart from the origin's own."""
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self.expired = False
+        self._ends_at = time.monotonic() + seconds
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self._timer = threading.Timer(seconds, self._expire)
+        self._timer.daemon = True
+
+    def __enter__(self) -> _AttemptDeadline:
+        self._timer.start()
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self._timer.cancel()
+        with self._lock:
+            for sock in self._sockets:
+                sock.close()
+            self._sockets.clear()
+
+    def remaining(self) -> float:
+        return self._ends_at - time.monotonic()
+
+    def watch(self, sock: socket.socket) -> None:
+        # A duplicate, because wrapping a socket in TLS detaches the original object, which would
+        # leave the handshake with nothing to shut down.
+        with self._lock:
+            self._sockets.append(sock.dup())
+            if self.expired:
+                self._shut_down()
+
+    def _expire(self) -> None:
+        with self._lock:
+            self.expired = True
+            self._shut_down()
+
+    def _shut_down(self) -> None:
+        for sock in self._sockets:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # already closed by the other side
+
+
+@dataclass(frozen=True)
+class _PinnedConnection:
+    addresses: tuple[str, ...]
+    deadline: _AttemptDeadline
+
+    def connect(self, address, timeout, source_address=None, *, proxied: bool) -> socket.socket:
+        """Stands in for `socket.create_connection` inside `HTTPConnection`: tries the checked
+        addresses in turn. `address` names the proxy when the request goes through one."""
+        host, port = address
+        last_error: OSError | None = None
+        for target in (host,) if proxied else self.addresses:
+            remaining = self.deadline.remaining()
+            if remaining <= 0:
+                break
+            try:
+                sock = socket.create_connection(
+                    (target, port), min(timeout, remaining), source_address)
+            except OSError as exc:
+                last_error = exc
+                continue
+            sock.settimeout(timeout)
+            self.deadline.watch(sock)
+            return sock
+        raise last_error or TimeoutError("timed out before connecting")
+
+
+class _PinnedConnectionMixin:
+    """Makes a urllib handler connect as the Request's `_PinnedConnection` says. Only the TCP
+    target changes: urllib still derives `Host`, the TLS server name and the certificate check
+    from the URL."""
+
+    def do_open(self, http_class, req, **http_conn_args):
+        pinned = getattr(req, _CONNECTION_ATTR, None)
+        if pinned is None:
+            return super().do_open(http_class, req, **http_conn_args)
+        # urllib's own ProxyHandler has already pointed the Request at the proxy by now.
+        proxied = bool(req._tunnel_host) or req.has_proxy()
+
+        def pinned_class(host, **kwargs):
+            connection = http_class(host, **kwargs)
+            connection._create_connection = partial(pinned.connect, proxied=proxied)
+            return connection
+
+        return super().do_open(pinned_class, req, **http_conn_args)
+
+
+class _PinnedHTTPHandler(_PinnedConnectionMixin, urllib.request.HTTPHandler):
+    pass
+
+
+class _PinnedHTTPSHandler(_PinnedConnectionMixin, urllib.request.HTTPSHandler):
+    pass
 
 
 class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -283,23 +421,29 @@ class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         if allowed_hosts is _UNSET:
             return super().redirect_request(req, fp, code, msg, headers, newurl)
         try:
-            assert_fetchable_url(newurl, allowed_hosts=allowed_hosts)
+            target = resolve_fetchable_url(newurl, allowed_hosts=allowed_hosts)
+        except UnresolvableHostError:
+            raise  # says nothing about the redirect itself, and may work on the next attempt
         except UnsafeUrlError as exc:
             raise UnsafeRedirectError(newurl, str(exc)) from exc
-        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, target.url)
         if redirected is not None:
             setattr(redirected, _ALLOWED_HOSTS_ATTR, allowed_hosts)
+            pinned = getattr(req, _CONNECTION_ATTR, None)
+            if pinned is not None:
+                setattr(redirected, _CONNECTION_ATTR, replace(pinned, addresses=target.addresses))
         return redirected
 
 
 def _install_validating_opener() -> None:
-    """Installs the redirect check into urllib's opener chain, once, at import.
+    """Installs the redirect check and the pinned connections into urllib's opener chain, once, at
+    import.
 
     Installed globally rather than built per call so `urllib.request.urlopen` -- which every
     connector and every existing test already goes through -- keeps working unchanged. The
-    handler is a strict no-op for any Request that does not carry `_ALLOWED_HOSTS_ATTR`."""
-    urllib.request.install_opener(
-        urllib.request.build_opener(_ValidatingRedirectHandler()))
+    handlers are a strict no-op for any Request that does not carry their attributes."""
+    urllib.request.install_opener(urllib.request.build_opener(
+        _ValidatingRedirectHandler(), _PinnedHTTPHandler(), _PinnedHTTPSHandler()))
 
 
 _install_validating_opener()
@@ -327,12 +471,58 @@ def _read_capped(response, max_bytes: int, url: str) -> bytes:
         raise ConnectorHttpError(
             ConnectorHttpErrorKind.TOO_LARGE,
             f"{url}: response body exceeds the {max_bytes} byte cap")
+    # What http.client still expected to read; it does not complain about this itself.
+    if response.length:
+        raise ConnectorHttpError(
+            ConnectorHttpErrorKind.TRANSIENT,
+            f"{url}: the connection closed {response.length} bytes before the end of the body")
     return _decode_content_encoding(
         body,
         encoding=response.headers.get("Content-Encoding") or "identity",
         max_bytes=max_bytes,
         url=url,
     )
+
+
+def _attempt_seconds(timeout: float) -> float:
+    return max(_MIN_ATTEMPT_SECONDS, timeout * _ATTEMPT_TIMEOUT_FACTOR)
+
+
+class _AttemptTimeoutError(Exception):
+    """An attempt used up its total time limit."""
+
+
+def _attempt(
+    request: urllib.request.Request, target: FetchTarget, *, timeout: float, max_bytes: int,
+) -> HttpResponse:
+    """Sends `request` once, to the checked addresses and within the attempt's total time limit."""
+    with _AttemptDeadline(_attempt_seconds(timeout)) as deadline:
+        setattr(request, _CONNECTION_ATTR, _PinnedConnection(target.addresses, deadline))
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+                result = HttpResponse(
+                    body=_read_capped(response, max_bytes, target.url),
+                    etag=response.headers.get("ETag"),
+                    last_modified=response.headers.get("Last-Modified"),
+                    content_type=_media_type(response.headers.get("Content-Type")),
+                    final_url=getattr(response, "url", None) or target.url,
+                )
+        except Exception as exc:
+            # A socket the deadline shut down surfaces as whatever error the read hit.
+            if deadline.expired:
+                raise _AttemptTimeoutError from exc
+            raise
+        if deadline.expired:
+            raise _AttemptTimeoutError  # a body without a declared length just looks finished
+        return result
+
+
+def _attempt_timed_out(url: str, timeout: float) -> ConnectorHttpError:
+    """The error for an attempt that hit its total limit. Callers do not retry it: an origin that
+    trickled for minutes would only do so again, while every other Source waits."""
+    return ConnectorHttpError(
+        ConnectorHttpErrorKind.TRANSIENT,
+        f"{url}: no complete response within {_attempt_seconds(timeout):.0f} seconds")
 
 
 def fetch_bytes(
@@ -362,10 +552,6 @@ def fetch_bytes(
         raise ValueError(f"unsupported HTTP method: {method}")
     if method != "GET" and (etag or last_modified):
         raise ValueError("conditional validators are only supported for GET requests")
-    try:
-        assert_fetchable_url(url, allowed_hosts=allowed_hosts)
-    except UnsafeUrlError as exc:
-        raise ConnectorHttpError(ConnectorHttpErrorKind.UNSAFE_URL, str(exc)) from exc
 
     headers = {
         "User-Agent": user_agent,
@@ -387,22 +573,26 @@ def fetch_bytes(
     # Resolved per call rather than bound as a default, so `time.sleep` stays patchable.
     sleep = sleep or time.sleep
     for attempt in range(max_attempts):
-        request = urllib.request.Request(url, data=body, headers=headers, method=method)
-        # Read back by _ValidatingRedirectHandler on every hop.
-        setattr(request, _ALLOWED_HOSTS_ATTR, allowed_hosts)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
-                return HttpResponse(
-                    body=_read_capped(response, max_bytes, url),
-                    etag=response.headers.get("ETag"),
-                    last_modified=response.headers.get("Last-Modified"),
-                    content_type=_media_type(response.headers.get("Content-Type")),
-                    final_url=getattr(response, "url", None) or url,
-                )
+            # Checked per attempt, so a resolver hiccup is retried like any other transient.
+            target = resolve_fetchable_url(url, allowed_hosts=allowed_hosts)
+            request = urllib.request.Request(
+                target.url, data=body, headers=headers, method=method)
+            # Read back by _ValidatingRedirectHandler on every hop.
+            setattr(request, _ALLOWED_HOSTS_ATTR, allowed_hosts)
+            return _attempt(request, target, timeout=timeout, max_bytes=max_bytes)
+        except UnresolvableHostError as exc:
+            last_error = ConnectorHttpError(
+                ConnectorHttpErrorKind.TRANSIENT, f"{url}: {exc}")
+            delay = _backoff_seconds(attempt)
+        except UnsafeUrlError as exc:
+            raise ConnectorHttpError(ConnectorHttpErrorKind.UNSAFE_URL, str(exc)) from exc
         except UnsafeRedirectError as exc:
             raise ConnectorHttpError(
                 ConnectorHttpErrorKind.UNSAFE_URL,
                 f"{url}: refused redirect to {exc.url}: {exc.reason}") from exc
+        except _AttemptTimeoutError as exc:
+            raise _attempt_timed_out(url, timeout) from exc
         except urllib.error.HTTPError as exc:
             if exc.code == 304:
                 return HttpResponse(
@@ -416,9 +606,12 @@ def fetch_bytes(
             if honored is not None and honored > _MAX_HONORED_RETRY_AFTER_SECONDS:
                 raise last_error from exc
             delay = honored if honored is not None else _backoff_seconds(attempt)
-        except ConnectorHttpError:
-            raise
-        except (urllib.error.URLError, OSError) as exc:
+        except ConnectorHttpError as exc:
+            if exc.kind is not ConnectorHttpErrorKind.TRANSIENT:
+                raise
+            last_error = exc
+            delay = _backoff_seconds(attempt)
+        except (OSError, http.client.HTTPException) as exc:
             last_error = ConnectorHttpError(
                 ConnectorHttpErrorKind.TRANSIENT, f"{url}: {type(exc).__name__}: {exc}")
             delay = _backoff_seconds(attempt)
@@ -475,6 +668,18 @@ def post_json(
     )
 
 
+def _curl_options(target: FetchTarget, timeout: float) -> dict[CurlOpt, Any]:
+    """The total time limit, and libcurl's own form of pinning a host to the checked addresses.
+    (A streamed curl_cffi request treats `timeout` as a stall limit only.)"""
+    parts = urlsplit(target.url)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    addresses = ",".join(f"[{ip}]" if ":" in ip else ip for ip in target.addresses)
+    return {
+        CurlOpt.TIMEOUT_MS: int(_attempt_seconds(timeout) * 1000),
+        CurlOpt.RESOLVE: [f"{parts.hostname}:{port}:{addresses}"],
+    }
+
+
 def post_json_browser_tls(
     url: str,
     payload: Any,
@@ -488,15 +693,10 @@ def post_json_browser_tls(
 ) -> Any:
     """POST JSON using a browser TLS fingerprint for public storefront APIs that reject urllib.
 
-    The target still passes the same SSRF allow-list, retry taxonomy, timeout, and decoded-body
-    cap as the regular connector client. This transport is intentionally narrow: no cookies,
+    The target still passes the same SSRF allow-list, pinned addresses, retry taxonomy, per-read
+    and total time limits, and decoded-body cap as the regular connector client. This transport is intentionally narrow: no cookies,
     challenge solving, proxying, or arbitrary methods.
     """
-    try:
-        assert_fetchable_url(url, allowed_hosts=allowed_hosts)
-    except UnsafeUrlError as exc:
-        raise ConnectorHttpError(ConnectorHttpErrorKind.UNSAFE_URL, str(exc)) from exc
-
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
     if extra_headers:
         headers.update(extra_headers)
@@ -505,15 +705,18 @@ def post_json_browser_tls(
     sleep = sleep or time.sleep
     for attempt in range(max_attempts):
         response = None
+        started_at = time.monotonic()
         try:
+            target = resolve_fetchable_url(url, allowed_hosts=allowed_hosts)
             response = browser_requests.post(
-                url,
+                target.url,
                 headers=headers,
                 json=payload,
                 timeout=timeout,
                 impersonate="chrome",
                 allow_redirects=False,
                 stream=True,
+                curl_options=_curl_options(target, timeout),
             )
             if 200 <= response.status_code < 300:
                 body = bytearray()
@@ -541,7 +744,15 @@ def post_json_browser_tls(
             if kind is not ConnectorHttpErrorKind.TRANSIENT:
                 raise last_error
             delay = _backoff_seconds(attempt)
+        except UnresolvableHostError as exc:
+            last_error = ConnectorHttpError(
+                ConnectorHttpErrorKind.TRANSIENT, f"{url}: {exc}")
+            delay = _backoff_seconds(attempt)
+        except UnsafeUrlError as exc:
+            raise ConnectorHttpError(ConnectorHttpErrorKind.UNSAFE_URL, str(exc)) from exc
         except browser_requests.RequestsError as exc:
+            if time.monotonic() - started_at >= _attempt_seconds(timeout):
+                raise _attempt_timed_out(url, timeout) from exc
             last_error = ConnectorHttpError(
                 ConnectorHttpErrorKind.TRANSIENT,
                 f"{url}: {type(exc).__name__}: {exc}",

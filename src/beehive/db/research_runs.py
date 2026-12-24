@@ -97,6 +97,7 @@ per-session check -- with the partial unique index on research_runs(session_id) 
 ('pending','processing') as defense in depth."""
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 from collections.abc import Callable
@@ -104,6 +105,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
+from beehive.db.connection import write_transaction
 from beehive.db.research_sessions import _is_session_active
 from beehive.domain.research import ResearchRun, ResearchRunPhase, ResearchRunStatus
 
@@ -581,6 +583,25 @@ def complete_research_run(conn: sqlite3.Connection, run_id: int, claim_token: st
         (status.value, now.isoformat(), error_code, error_detail, run_id, claim_token))
     conn.commit()
     return cur.rowcount > 0
+
+
+def append_source_failures_if_claimed(
+        conn: sqlite3.Connection, run_id: int, claim_token: str, failures: list[dict]) -> bool:
+    """Adds one round's failed sources (JSON-ready dicts holding at least `research_source_id`) to
+    what this run already recorded, fenced on the claim. Appending keeps the failures of an
+    earlier, crashed attempt of the same run."""
+    with write_transaction(conn):
+        row = conn.execute(
+            "SELECT source_failures_json FROM research_runs "
+            "WHERE id = ? AND claim_token = ? AND status = 'processing'",
+            (run_id, claim_token)).fetchone()
+        if row is None:
+            return False
+        recorded = json.loads(row["source_failures_json"] or "[]")
+        conn.execute(
+            "UPDATE research_runs SET source_failures_json = ? WHERE id = ?",
+            (json.dumps(recorded + failures), run_id))
+    return True
 
 
 def complete_research_run_if_claimed(

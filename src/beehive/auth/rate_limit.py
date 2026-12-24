@@ -16,7 +16,12 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime, timedelta
 
-from beehive.db.admin_login_attempts import count_recent_failures, count_recent_failures_all
+from beehive.db.admin_login_attempts import (
+    count_recent_failures,
+    count_recent_failures_all,
+    record_attempt,
+)
+from beehive.db.connection import write_transaction
 
 MAX_FAILED_ATTEMPTS = 5
 MAX_GLOBAL_FAILED_ATTEMPTS = 50
@@ -28,3 +33,18 @@ def is_locked_out(conn: sqlite3.Connection, ip: str, now: datetime) -> bool:
     if count_recent_failures(conn, ip, since) >= MAX_FAILED_ATTEMPTS:
         return True
     return count_recent_failures_all(conn, since) >= MAX_GLOBAL_FAILED_ATTEMPTS
+
+
+def reserve_attempt(
+    conn: sqlite3.Connection, ip: str, country: str | None, now: datetime
+) -> int | None:
+    """Take one attempt from the budget, or return None when there is none left.
+
+    The attempt is stored as failed before the password is checked, under the write lock.
+    Checking a password is deliberately slow, so requests sent in parallel would otherwise all
+    pass the limit before the first failure was recorded. The caller marks the returned attempt
+    as succeeded when the password was right."""
+    with write_transaction(conn):
+        if is_locked_out(conn, ip, now):
+            return None
+        return record_attempt(conn, ip, country, False, now.isoformat())

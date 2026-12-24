@@ -527,6 +527,42 @@ async def test_global_watch_label_never_becomes_candidate_party(tmp_path):
     assert get_civic_batch(conn, execution.batch_id).candidate_count == 1
 
 
+async def test_two_parties_with_near_identical_titles_are_two_candidates(tmp_path):
+    """Merged, they made the party ambiguous: both were rejected and consumed for good."""
+    conn = connect(str(tmp_path / "two-parties.db"))
+    init_schema(conn)
+    create_partymap_watch(conn)
+    documents = tuple(
+        CivicDocument(
+            source_key=SOURCE_ENTRY.source_key,
+            external_key=party,
+            canonical_url=f"https://www.beehive.govt.nz/release/{party.lower()}",
+            title=f"{party} Party announces housing candidate for the election",
+            tier=CivicEvidenceTier.OFFICIAL,
+            publisher=SOURCE_ENTRY.publisher,
+            first_seen_at=T0,
+            published_at=T0,
+            excerpt=f"The {party} Party announced its housing candidate.",
+        ) for party in ("Green", "Labour"))
+
+    async def fetch(entry, _now):
+        return CivicFetchResult(
+            source_key=entry.source_key, documents=documents,
+            health=CivicSourceHealth.OK, fetched_at=T0)
+
+    worker = CivicWorker(
+        conn, passing_green_gateway(), source_entries=(SOURCE_ENTRY,),
+        source_executor=fetch, now_fn=lambda: T0)
+    execution = (await worker.run_due_cycle()).runs[0]
+    candidates = list_run_candidates(conn, execution.run_id)
+    assert len(candidates) == 2
+    assert {
+        item.subject_id for candidate in candidates
+        for item in list_candidate_evidence(conn, candidate.id)} == {"green", "labour"}
+    assert not {candidate.rejection_code for candidate in candidates} & {
+        CivicPolicyReason.SUBJECT_AMBIGUOUS_V1.value}
+
+
 async def test_multi_candidate_model_work_renews_lease_beyond_300_seconds(tmp_path):
     conn = connect(str(tmp_path / "slow-models.db"))
     init_schema(conn)
