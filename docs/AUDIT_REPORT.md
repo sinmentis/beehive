@@ -347,7 +347,7 @@ File paths are relative to `src/beehive/` unless they name another top-level dir
 
 - **6-6 · P2 · Confirmed · Fixed**: The main image installs versions CI never tested.
   - Where: `Containerfile`. Cause: pip without the lock.
-  - Remedy: Install from uv.lock. Result: the image itself was not built here (no Podman); the same locked install and imports ran outside a container.
+  - Remedy: Install from uv.lock. Result: both images were built with Docker and their services started; CI now builds them.
 
 ### UI
 

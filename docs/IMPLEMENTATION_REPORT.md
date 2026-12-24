@@ -72,7 +72,8 @@ in Chinese and English.
 | Browser: 68 pages, 1440/768/375 px, zh-CN and en; click-through of the main journeys | Done, no regressions found |
 | README quick start in a scratch directory | Done up to real collection, which needs the network |
 | Copilot runtime against a local fake provider | Done: no tools offered, session files removed |
-| Building the images, Podman, systemd, SELinux | Not run: not available here |
+| Both images built with Docker on amd64; web, jobs, research and Civic maintenance started from them | Passed. This found a base image pinned to ARM only, now fixed; CI builds both images from now on |
+| Podman, systemd, SELinux, the release script on a real host | Not run: not available here |
 | Backup script tests | Skipped: no `sqlite3` command line tool here; CI runs them |
 | Real Copilot model, real email provider, live stores, auctions and feeds | Not run: no access |
 | Static type checking | Not run: the project has no type checker set up |
@@ -96,14 +97,14 @@ About 460 test cases were added. Tests that asserted a defect were changed, for 
 | Reliability | 5 | 8 | Failures are visible and bounded; not yet proven in production |
 | Security | 8 | 9 | Sessions, proxy headers and sign-in limit fixed |
 | Test quality | 8 | 9 | Runs offline and covers outages |
-| Build and release | 6 | 8 | Locked image and Civic included; image build not run |
+| Build and release | 6 | 8 | Locked image and Civic included; release script not run on a host |
 | Accessibility | 7 | 8 | Focus, headings, names; no screen reader session |
 | Documentation | 8 | 9 | Drift removed, restore steps tested |
 | Overall | 7 | 8 | |
 
 ## Unresolved issues
 
-1. **P2, needs a deployment:** the new images, the release script and the units have not run on a real host.
+1. **P2, needs a deployment:** the release script and the units have not run on a real host.
 2. **P3:** Civic stories that differ only in a less common place name can still merge (3-8). The same event told with "21 days" and "three weeks" is split.
 3. **P3:** a page that names its charset only in the HTTP header is still read as UTF-8 in Civic.
 4. **P3:** a model that answers simple calls but fails on every real item makes Beehive set items aside after five cycles. It sends an alert, and applying the rules resets it.
@@ -115,5 +116,5 @@ About 460 test cases were added. Tests that asserted a defect were changed, for 
 
 ## Project status
 
-Functionally complete for its purpose, testable and maintainable. The Python package installs and runs; the container images still need a real build. Ready for a staged release: back up, build, migrate, promote, then watch
+Functionally complete for its purpose, testable and maintainable. The Python package installs and runs; the images build and start. Ready for a staged release: back up, build, migrate, promote, then watch
 source errors and the next Civic run for a day.

@@ -39,3 +39,17 @@ jobs:
 
       - name: Test
         run: uv run --frozen pytest -q -n auto
+
+  # The deployed images install and import on their own; a pinned base that exists for one CPU
+  # architecture only, or a package the units need but the lock misses, fails here.
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        recipe: [Containerfile, deploy/Containerfile.civic]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: docker build -f ${{ matrix.recipe }} .
