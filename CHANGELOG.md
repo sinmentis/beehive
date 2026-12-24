@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
+Full list with evidence: [audit report](docs/AUDIT_REPORT.md) and
+[implementation report](docs/IMPLEMENTATION_REPORT.md).
+
+### Upgrade notes
+
+- Schema 11 only adds columns and an index, so a 1.4.x image can still open an upgraded database.
+- **Behind Cloudflare, set `TRUST_CLOUDFLARE_HEADERS=1`** next to `TRUSTED_PROXY_IPS`. Beehive now
+  ignores `CF-Connecting-IP` and `CF-IPCountry` without it.
+- Setting a new admin password now signs every device out.
+- The main image installs the locked dependencies. The first such build can move packages back to
+  the versions CI tests.
+- `deploy/release.sh` also builds and promotes the Civic image when its units are installed.
+- Shopify listings whose price or discount mixed two sizes are scored again once.
+
+### Fixed
+
+- A maintenance page or a changed store page is now a source error, not an empty catalogue. It no
+  longer retires every listing or loses auction reminders.
+- One story the AI cannot rank no longer blocks its channel. Research, Civic and deep reads keep
+  finished work when a later model call fails, and retries have limits.
+- Emails no longer announce price drops, restocks or auction lots that are out of date, and no
+  longer lose changes recorded while an email is being sent.
+- Undoing "Clear data" or a deletion works for the full seven days, also after new fetches, and
+  keeps later edits.
+- A Civic run that is killed or runs long no longer blocks the next day or discards its candidates.
+- Different Civic stories with similar titles are no longer merged.
+- "Mark all as read" on a search marks only the results. Search ignores accents and case.
+- Rejected forms, expired sessions and conflicts show a readable page and keep your input.
+- The email groups table, research citations and phone layouts no longer overflow, and the save bar
+  no longer covers the focused field.
+- Prompts and answers are removed from the Copilot runtime's disk after each call.
+
+### Changed
+
+- The last sign-in attempt is shown only after signing in. `/docs`, `/redoc` and `/openapi.json`
+  are gone. Channels still in setup are hidden from visitors.
+- Research shows which sources failed. A refresh in which every source failed ends as failed and
+  keeps the old answer.
+- Expired undo data, old rule-job copies and expired sessions are deleted daily.
+
 ## [1.4.1] - 2026-12-18
 
 ### Fixed
