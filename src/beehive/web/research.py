@@ -68,7 +68,7 @@ from beehive.web.workspace import render_workspace
 
 router = APIRouter(prefix="/research")
 
-# The session's pages, in contents-rail order: conclusion and follow-ups, evidence, sources and
+# The session's pages, in tab order: conclusion and follow-ups, evidence, sources and
 # plan, run history. Each is its own page; only the first one polls or holds the conversation.
 _TABS = ("synthesis", "evidence", "plan", "history")
 

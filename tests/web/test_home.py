@@ -219,7 +219,7 @@ def test_story_byline_names_the_outlet_and_only_real_engagement(conn, client):
     assert stories[_item_id(c, "outlet")].byline == ("Reuters",)
     blog_stories = {story.id: story for story in _section(client.get("/"), blogs_id).stories}
     assert blog_stories[_item_id(c, "blog")].byline == ("Trail Notes",)
-    assert blog_stories[_item_id(c, "untitled-feed")].byline == ("trail.example/feed",)
+    assert blog_stories[_item_id(c, "untitled-feed")].byline == ("trail.example",)
     assert stories[_item_id(c, "quiet")].byline == ("r/newzealand",)
     assert stories[_item_id(c, "busy")].byline == ("r/newzealand", "12 upvotes · 3 comments")
 
@@ -254,10 +254,10 @@ def test_monitor_section_lists_the_best_live_listings_like_the_channel_page(conn
         c, get_channel(c, channel_id), t=load_localizer(c), now=now
     )
     assert section.listing_total == page.pagination.total
-    assert '<span class="desk-state nw">3 live listings</span>' in response.text
-    assert '<span class="price-off">33% off</span>' in response.text
-    assert '<s class="price-was">299</s>' in response.text
-    assert '<small class="chg">Observed price drop · 249 → 199</small>' in response.text
+    assert '<span class="nw">3 live listings</span>' in response.text
+    assert '<span class="price-cut">−33%</span>' in response.text
+    assert '</span>299</s>' in response.text
+    assert '<small class="chg">Observed price drop</small>' in response.text
 
 
 def test_tracker_section_shows_open_good_lots_soonest_first(conn, client, authed_client):
@@ -281,8 +281,8 @@ def test_tracker_section_shows_open_good_lots_soonest_first(conn, client, authed
     assert (owner.lot_total, owner.lot_minimum_score, owner.watched_total) == (2, 80, 1)
     assert reader.watched_total is None
     assert not any(lot.is_watched for lot in reader.lots)
-    assert '<span class="desk-state nw">2 open lots at 80+</span>' in owner_response.text
-    assert '<span class="desk-state nw">1 watched</span>' in owner_response.text
+    assert '<span class="nw">2 open lots at 80+</span>' in owner_response.text
+    assert '<span class="nw">1 watched</span>' in owner_response.text
     assert '<span class="st st-busy">Watching</span>' in owner_response.text
 
 
@@ -418,7 +418,7 @@ def test_home_never_builds_a_whole_channel_page(conn, client, monkeypatch):
     assert "Lot lot" in response.text
 
 
-def test_owner_rail_tally_counts_down_to_zero(conn, client, authed_client):
+def test_owner_navigation_tally_counts_down_to_zero(conn, client, authed_client):
     _, c = conn
     channel_id = create_channel(c, "News", "p")
     _story(c, create_source(c, channel_id, "reddit_subreddit", {"subreddit": "x"}), "s", 90, read=True)
@@ -427,10 +427,10 @@ def test_owner_rail_tally_counts_down_to_zero(conn, client, authed_client):
     reader = client.get("/")
 
     assert (
-        '<span class="toc-n" title="0 unread featured stories">'
+        '<span class="tally" title="0 unread featured stories">'
         '<span aria-hidden="true">0</span>'
     ) in owner.text
-    assert 'class="toc-n"' not in reader.text
+    assert 'class="tally"' not in reader.text
 
 
 def test_read_toggle_re_renders_its_block_in_place(conn, authed_client):
@@ -446,9 +446,9 @@ def test_read_toggle_re_renders_its_block_in_place(conn, authed_client):
         f'hx-post="/items/{item_id}/read-state" hx-target="#desk-{channel_id}" '
         f'hx-select="#desk-{channel_id}" hx-swap="outerHTML"'
     ) in desk.text
-    assert 'hx-select-oob="#home-meta,#toc-count-featured,#reading-action-notice"' in desk.text
+    assert 'hx-select-oob="#home-meta,#nav-count-featured,#reading-action-notice"' in desk.text
     assert 'hx-target="#home-list" hx-select="#home-list"' in listed.text
-    assert 'hx-select-oob="#home-meta,#home-seg,#toc-count-featured,#reading-action-notice"' in listed.text
+    assert 'hx-select-oob="#home-meta,#home-seg,#nav-count-featured,#reading-action-notice"' in listed.text
     assert "/static/htmx.min.js" in desk.text
 
     marked = authed_client.post(
@@ -503,15 +503,8 @@ def test_readers_get_no_owner_controls_or_read_state(conn, client):
     assert "is-read" not in desk.text
     assert "/static/htmx.min.js" not in desk.text
     assert "Mark all as read" not in desk.text
-    assert '<a href="/admin/login">Log in</a>' in desk.text
+    assert '<a href="/admin/login">' in desk.text
     assert 'href="/watchlist"' not in desk.text
     # Read state belongs to the Owner, so a reader's unread view is every story.
     assert unread_view.context["view"] == "all"
     assert "Summary s" in unread_view.text
-
-
-def test_reading_contract_ships_first_in_the_body(client):
-    response = client.get("/")
-
-    body = response.text.split('<body class="adm page-reading">', 1)[1]
-    assert body.lstrip().startswith("<!-- Reading direction contract (impeccable seed ba4c87a4)")

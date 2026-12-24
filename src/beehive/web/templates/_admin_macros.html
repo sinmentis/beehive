@@ -5,7 +5,7 @@
 {%- endmacro %}
 
 {% macro flash(text, tone='done') -%}
-<div class="note note-{{ tone }} adm-flash" role="{{ 'alert' if tone == 'danger' else 'status' }}"{% if tone == 'done' %} data-save-confirmation{% endif %}><div class="note-row"><span class="note-tag">{{ t('web.admin.note.' ~ tone) }}</span><div class="note-body">{{ text }}</div></div></div>
+<div class="note note-{{ tone }} flash" role="{{ 'alert' if tone == 'danger' else 'status' }}"{% if tone == 'done' %} data-save-confirmation{% endif %}><div class="note-row"><span class="note-tag">{{ t('web.admin.note.' ~ tone) }}</span><div class="note-body">{{ text }}</div></div></div>
 {%- endmacro %}
 
 {% macro param(label, for_id=None, note=None, optional=False, static=False, track=True) -%}
@@ -47,10 +47,6 @@
 
 {% macro raw_error(text) -%}
 <details class="raw-error"><summary>{{ t('web.admin.attention.raw_error') }}</summary><code>{{ text }}</code></details>
-{%- endmacro %}
-
-{% macro params_head() -%}
-<div class="params-head" aria-hidden="true"><span>{{ t('web.admin.form.parameter') }}</span><span>{{ t('web.admin.form.setting') }}</span><span>{{ t('web.admin.form.note') }}</span></div>
 {%- endmacro %}
 
 {% macro savebar(submit_label, cancel_url=None) -%}

@@ -1,12 +1,12 @@
 {% extends "workspace_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.research.source_form.title', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "research" %}
+{% set current_page = "research" %}
 {% set plan_url = '/research/' ~ session_id ~ '?tab=plan' %}
 {% set heading = t('web.research.source_form.edit_heading') if source else t('web.research.source_form.new_heading') %}
 {% set crumbs = [(question|truncate(40, True, '…', 0), '/research/' ~ session_id), (t('web.workspace.session.title_plan'), plan_url), (heading, None)] %}
 {% block content %}
-<div class="adm-head"><div><h1>{{ heading }}</h1><p class="adm-meta">{{ t('web.research.source_form.body') }}</p></div></div>
+<div class="page-head"><div><h1>{{ heading }}</h1><p class="page-meta">{{ t('web.research.source_form.body') }}</p></div></div>
 {% if error %}{{ ui.flash(error, 'danger') }}{% endif %}
 <form method="post" action="{{ '/research/' ~ session_id ~ '/sources/' ~ source.id ~ '/edit' if source else '/research/' ~ session_id ~ '/sources/new' }}"
       data-preserve-draft data-dirty-track
@@ -14,7 +14,6 @@
       data-draft-restored="{{ t('web.admin.task.draft_restored') }}"{% if error %} data-dirty-force{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="params">
-    {{ ui.params_head() }}
     {% if source %}
     {% call ui.param(t('web.research.source_form.type'), static=True, track=False) %}
     {% for name, label in connector_options %}{% if name == connector_type %}{{ label }}{% endif %}{% endfor %}

@@ -1,19 +1,17 @@
 {% extends "workspace_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.title.research_new', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "research" %}
+{% set current_page = "research" %}
 {% set crumbs = [(t('web.research.new.heading'), None)] %}
-{% set toc_sections = [("1.1", t('web.workspace.new.question_heading'), "#question"), ("1.2", t('web.research.new.sources_legend'), "#sources")] %}
 {% block content %}
-<div class="adm-head"><div><h1>{{ t('web.research.new.heading') }}</h1><p class="adm-meta">{{ t('web.research.new.lede') }}</p></div></div>
+<div class="page-head"><div><h1>{{ t('web.research.new.heading') }}</h1><p class="page-meta">{{ t('web.research.new.lede') }}</p></div></div>
 {% if error %}{{ ui.flash(error, 'danger') }}{% endif %}
 <form method="post" action="/research/new/preview" class="research-form"
       data-preserve-draft data-dirty-track data-keep-draft data-draft-key="research-new"
       data-reset-url="/research/new" data-draft-restored="{{ t('web.admin.task.draft_restored') }}"{% if error %} data-dirty-force{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-  <h2 id="question"><span class="no">1.1</span><span>{{ t('web.workspace.new.question_heading') }}</span></h2>
+  <h2 id="question"><span>{{ t('web.workspace.new.question_heading') }}</span></h2>
   <div class="params">
-    {{ ui.params_head() }}
     {% call ui.param(t('web.research.new.question_label'), for_id="research-question", note=t('web.research.new.question_hint'), track=False) %}
     <textarea class="inp" id="research-question" name="question" required maxlength="{{ max_question_length }}"{% if error %} aria-invalid="true"{% endif %}>{{ question }}</textarea>
     {% endcall %}
@@ -22,7 +20,7 @@
     {% endcall %}
   </div>
 
-  <h2 id="sources"><span class="no">1.2</span><span>{{ t('web.research.new.sources_legend') }}</span></h2>
+  <h2 id="sources"><span>{{ t('web.research.new.sources_legend') }}</span></h2>
   <fieldset data-param-group>
     <legend class="sr-only">{{ t('web.research.new.sources_legend') }}</legend>
     <div class="pick">

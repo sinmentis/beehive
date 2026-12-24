@@ -1,13 +1,12 @@
 {% extends "reading_base.html" %}
 {% import "_reading_macros.html" as rd with context %}
 {% block title %}{{ t('web.title.search', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "featured" %}
-{% set crumbs = [(t('web.search.heading'), none)] %}
+{% set current_page = "search" %}
 {% block content %}
-<div class="adm-head">
+<div class="page-head">
   <div>
     <h1>{{ t('web.search.heading') }}</h1>
-    <p class="adm-meta" id="search-meta">{% if query %}<span class="nw">{{ t('web.reading.results', count=total, number=total|count(locale)) }}</span> · {% endif %}{{ t('web.search.lede') }}</p>
+    <p class="page-meta" id="search-meta">{% if query %}<span class="nw">{{ t('web.reading.results', count=total, number=total|count(locale)) }}</span> · {% endif %}{{ t('web.search.lede') }}</p>
   </div>
 </div>
 <form class="fields" method="get" action="/search" role="search">
@@ -21,14 +20,11 @@
   <div class="cols lanes">
     {% for section in sections if section.anchor not in lanes.hidden %}
     <section class="chan-sec" id="{{ section.anchor }}" aria-labelledby="{{ section.anchor }}-h">
-      <h2 id="{{ section.anchor }}-h"><span class="no">{{ sec[section.anchor] }}</span><span>{{ section.name }}</span>
+      <h2 id="{{ section.anchor }}-h"><span>{{ section.name }}</span>
         <span class="tools"><span class="desk-state nw">{{ t('web.reading.results', count=section.total, number=section.total|count(locale)) }}</span>
           <a class="btn btn-sm" href="{{ section.href }}">{{ t('web.reading.desk.open_channel') }}<span class="sr-only">: {{ section.name }}</span></a>{{ rd.lane_toggle(section.anchor, section.name) }}</span></h2>
       {% if section.kind == 'editorial' %}
-      <div class="tbl-wrap"><table class="tbl tbl-feed tbl-lanes">
-        {{ rd.story_head() }}
-        {% call(story) rd.lane_rows(section.rows) %}{{ rd.story_row(story, 'search-list', '#toc-count-featured', section.name, why=true, votes=true) }}{% endcall %}
-      </table></div>
+      {% call(story) rd.story_feed(section.rows) %}{{ rd.story_item(story, 'search-list', '#nav-count-featured', section.name, why=true, votes=true) }}{% endcall %}
       {% elif section.kind == 'monitor' %}
       {{ rd.listing_table(section.rows, section.name) }}
       {% else %}

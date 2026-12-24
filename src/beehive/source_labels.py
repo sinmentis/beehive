@@ -71,9 +71,9 @@ def url_host_label(url: str) -> str:
     return f"{parsed.netloc}{parsed.path}" if parsed.netloc else url
 
 
-# The reading pages name a store's collection by the store alone. The admin keeps the path, so
-# two collections from one store stay apart there.
-_STORE_SOURCE_TYPES = frozenset({"shopify_collection", "land_sea_collection"})
+# The reading pages name a store's collection or a feed by its site alone. The admin keeps the
+# path, so two addresses on one site stay apart there.
+_SITE_SOURCE_TYPES = frozenset({"shopify_collection", "land_sea_collection", "rss_feed"})
 
 
 def store_host_label(url: str) -> str:
@@ -104,9 +104,9 @@ def source_label(source_type: str, config: Mapping[str, object], t: Localizer) -
 
 
 def reading_source_label(source_type: str, config: Mapping[str, object], t: Localizer) -> str:
-    """The label a reader sees: a store collection is named by its store, anything else as in
+    """The label a reader sees: a store collection or feed is named by its site, anything else as in
     `source_label`."""
-    if source_type in _STORE_SOURCE_TYPES:
+    if source_type in _SITE_SOURCE_TYPES:
         return store_host_label(source_url(source_type, config))
     return source_label(source_type, config, t)
 

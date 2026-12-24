@@ -291,7 +291,7 @@ def test_guided_setup_waits_for_explicit_activation(workspace, monkeypatch):
     assert get_channel(conn, channel_id)["setup_stage"] == "review"
     assert conn.execute("SELECT COUNT(*) FROM fetch_requests").fetchone()[0] == 0
     review = client.get(f"/admin/channels/{channel_id}/edit?section=overview").text
-    header = review.split('<div class="adm-actions">', 1)[1].split("</div>", 1)[0]
+    header = review.split('<div class="page-actions">', 1)[1].split("</div>", 1)[0]
     facts = review.split('<dl class="workspace-facts">', 1)[1].split("</dl>", 1)[0]
     assert f'action="/admin/channels/{channel_id}/activate"' in header
     assert "Sources: 1" in facts

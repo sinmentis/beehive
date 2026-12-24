@@ -1,0 +1,49 @@
+/* The Owner's workspace: the Watch List and Research. */
+
+.main .question{font-size:var(--t-xl);max-width:52rem}
+.bulk-all-narrow{display:none}
+@container page (max-width:50rem){.bulk-all-narrow{display:inline-flex}.watchlist-item>.c-check{z-index:1}}
+.convo-state{margin-top:var(--s4)}
+.run-status{max-width:58rem}
+
+/* A conversation: the conclusion first, then what was asked about it. */
+.turns{display:grid;gap:var(--s6)}
+.turns+*,#research-conversation{margin-top:var(--s6)}
+.turn-who{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--s3);margin-bottom:var(--s2);font-size:var(--t-md);font-weight:650}
+.turn-who small{color:var(--ink-3);font-size:var(--t-sm);font-weight:400}
+.turn-owner{max-width:44rem;padding:var(--s4);border-radius:var(--r-lg);background:var(--band)}
+.turn-owner .turn-body{font-size:var(--t-base);line-height:1.65}
+.msg{white-space:pre-wrap;overflow-wrap:anywhere}
+.turn-body>.note{margin:var(--s5) 0 0;line-height:1.55}
+.model-knowledge ul{margin-top:var(--s2)}
+.turn-act{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);margin:var(--s5) 0 0}
+.cite{display:inline-block;margin-left:.1875rem;padding:0 .1875rem;border-radius:4px;color:var(--link);font-size:.75em;font-weight:600;line-height:1.5;vertical-align:.25em;font-variant-numeric:tabular-nums}
+.cite:hover,.cite[aria-current]{background:var(--link-soft)}
+.composer{display:grid;gap:var(--s2);max-width:44rem;margin:var(--s6) 0 0;padding-top:var(--s5);border-top:1px solid var(--rule)}
+.composer>label{font-size:var(--t-md);font-weight:600}
+.composer .row{justify-content:space-between}
+.composer-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);margin-left:auto}
+
+/* The side column: the source behind a citation, once one is picked, and the session's facts. */
+[data-cite-panel]:not(:has([data-cite-card]:not([hidden]))){display:none}
+.cite-card{padding:var(--s4);border-radius:var(--r-lg);background:var(--band)}
+.cite-no{color:var(--link);font-variant-numeric:tabular-nums}
+.side-act{margin-top:var(--s3)}
+.side-act form{margin:0}
+.side-hint{margin-top:var(--s2)}
+.side-facts{border-top:1px solid var(--rule);font-size:var(--t-md)}
+.side-facts>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 var(--s4);padding:var(--s2) 0;border-bottom:1px solid var(--rule)}
+.side-facts dt{color:var(--ink-3)}
+.side-facts dd{text-align:right;overflow-wrap:anywhere}
+
+.snip{display:block;max-width:80ch;margin-top:var(--s1);color:var(--ink-2);font-size:var(--t-sm);font-weight:400}
+.is-excluded .c-name>a{text-decoration:line-through}
+.tbl :is(.reason,.outcome){display:block;max-width:none;margin:0}
+.plan-latest{margin-bottom:var(--s5)}
+.plan-when{margin-bottom:var(--s1);font-size:var(--t-md)}
+.plan-latest .read{margin-bottom:var(--s4);font-size:var(--t-base)}
+:is(.plan-more,.plan-sources)>summary{width:max-content;max-width:100%;padding:var(--s1) 0;color:var(--ink-2);font-size:var(--t-md)}
+.plan-sources dt{margin-top:var(--s2);font-weight:600}
+.plan-sources dd{color:var(--ink-2)}
+.research-reddit{margin-top:var(--s3)}
+.research-form .param textarea:not(.inp-line){min-height:7.5rem}

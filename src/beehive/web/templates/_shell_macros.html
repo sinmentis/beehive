@@ -1,0 +1,16 @@
+{#- Parts of the shell, shared with the pages that stand alone (sign-in and errors). Import with
+    context. -#}
+{% from "_icons.html" import mark %}
+{% macro count_badge(link, id) -%}
+<span id="{{ id }}" class="nav-n">
+  {%- if link.attention %}<span class="badge badge-attention" title="{{ t('web.admin.shell.attention_count', count=link.attention) }}"><span aria-hidden="true">{{ link.attention }}</span><span class="sr-only">{{ t('web.admin.shell.attention_count', count=link.attention) }}</span></span>
+  {%- elif link.unread %}<span class="badge badge-info" title="{{ t('web.research.unread_count', count=link.unread) }}"><span aria-hidden="true">{{ link.unread }}</span><span class="sr-only">{{ t('web.research.unread_count', count=link.unread) }}</span></span>
+  {%- elif link.tally %}<span class="tally" title="{{ link.tally_label }}"><span aria-hidden="true">{{ link.tally }}</span><span class="sr-only">{{ link.tally_label }}</span></span>{% endif -%}
+</span>
+{%- endmacro %}
+{% macro brand(href='/') -%}
+<a class="brand" href="{{ href }}" title="{{ t('web.nav.brand_aria', product=t('common.product_name')) }}">{{ mark() }}<span>{{ t('common.product_name') }}</span></a>
+{%- endmacro %}
+{% macro version() -%}
+<span class="brand-version" title="{{ t('common.version', version=app_version) }}" data-build-revision="{{ build_revision }}">v{{ app_version }}</span>
+{%- endmacro %}

@@ -1,22 +1,21 @@
 {% extends "workspace_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.title.watchlist', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "watchlist" %}
-{% set toc_sections = [("2.1", t('web.workspace.watch.attention_heading'), "#attention"), ("2.2", t('web.workspace.watch.lots_heading'), "#lots")] %}
+{% set current_page = "watchlist" %}
 {% set retry_tones = {"sent": "done", "failed": "danger", "unavailable": "caution", "no_recipient": "caution"} %}
 {% block content %}
-<div class="adm-head">
+<div class="page-head">
   <div>
     <h1>{{ t('web.watchlist.heading') }}</h1>
-    <p class="adm-meta" id="watch-meta">{{ ui.units(t('web.workspace.watch.meta', active=page.active_count, closed=page.closed_count)) }}{% if default_email %} · {{ t('web.workspace.watch.meta_email', email=default_email) }}{% endif %}</p>
+    <p class="page-meta" id="watch-meta">{{ ui.units(t('web.workspace.watch.meta', active=page.active_count, closed=page.closed_count)) }}{% if default_email %} · {{ t('web.workspace.watch.meta_email', email=default_email) }}{% endif %}</p>
   </div>
-  <div class="adm-actions"><a class="btn watchlist-settings-link" href="/admin/?tab=groups#default-recipient">{{ t('web.watchlist.email_settings') }}</a></div>
+  <div class="page-actions"><a class="btn watchlist-settings-link" href="/admin/?tab=groups#default-recipient">{{ t('web.watchlist.email_settings') }}</a></div>
 </div>
 {% if removed_count is not none %}{{ ui.flash(t('web.watchlist.removed_count', count=removed_count)) }}{% endif %}
 {% if retry_result in retry_tones %}{{ ui.flash(t('web.watchlist.retry_' ~ retry_result), retry_tones[retry_result]) }}{% endif %}
 
 <div id="watch-body">
-<h2 id="attention"><span class="no">2.1</span><span>{{ t('web.workspace.watch.attention_heading') }}</span></h2>
+<h2 id="attention"><span>{{ t('web.workspace.watch.attention_heading') }}</span></h2>
 {% if not default_email %}
 <div class="note note-caution"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.caution') }}</span><div class="note-body"><b>{{ t('web.watchlist.email_missing') }}</b></div><div class="note-act"><a class="btn btn-sm" href="/admin/?tab=groups#default-recipient">{{ t('web.watchlist.configure_email') }}</a></div></div></div>
 {% endif %}
@@ -39,7 +38,7 @@
 {% call ui.note('done') %}<div class="note-body">{{ t('web.workspace.watch.attention_none') }}</div>{% endcall %}
 {% endif %}
 
-<h2 id="lots"><span class="no">2.2</span><span>{{ t('web.workspace.watch.lots_heading') }}</span>{% if page.items %}<span class="tools"><label class="opt bulk-all-narrow"><input type="checkbox" data-bulk-all="watchlist-bulk-form">{{ t('web.workspace.watch.select_all_short') }}</label><span data-bulk-count="watchlist-bulk-form" data-template="{{ t('web.workspace.watch.selected', count='__COUNT__') }}" aria-live="polite">{{ t('web.workspace.watch.selected', count=0) }}</span><button class="btn btn-sm btn-danger" type="submit" form="watchlist-bulk-form" data-bulk-submit="watchlist-bulk-form">{{ t('web.watchlist.remove_selected') }}</button></span>{% endif %}</h2>
+<h2 id="lots"><span>{{ t('web.workspace.watch.lots_heading') }}</span>{% if page.items %}<span class="tools"><label class="opt bulk-all-narrow"><input type="checkbox" data-bulk-all="watchlist-bulk-form">{{ t('web.workspace.watch.select_all_short') }}</label><span data-bulk-count="watchlist-bulk-form" data-template="{{ t('web.workspace.watch.selected', count='__COUNT__') }}" aria-live="polite">{{ t('web.workspace.watch.selected', count=0) }}</span><button class="btn btn-sm btn-danger" type="submit" form="watchlist-bulk-form" data-bulk-submit="watchlist-bulk-form">{{ t('web.watchlist.remove_selected') }}</button></span>{% endif %}</h2>
 <div class="filters">
   <nav class="seg" aria-label="{{ t('web.watchlist.status_aria') }}">
     <a href="{{ watchlist_active_url }}"{% if page.query.status == 'active' %} aria-current="page"{% endif %}>{{ t('web.watchlist.active') }} <span class="n">{{ page.active_count }}</span></a>
@@ -121,7 +120,7 @@
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="origin" value="watchlist">
           <input type="hidden" name="next_url" value="{{ watchlist_return_url }}">
-          <button type="submit" class="lnk" hx-post="/items/{{ item.id }}/watch" hx-target="#watch-body" hx-select="#watch-body" hx-swap="outerHTML" hx-select-oob="#watch-meta,#toc-count-watchlist,#reading-action-notice" data-focus-key="watch-{{ item.id }}" data-feedback-message="{{ t('web.tracker.watch_removed_feedback') }}">{{ t('web.workspace.watch.unwatch') }}<span class="sr-only"> {{ item.title }}</span></button>
+          <button type="submit" class="lnk" hx-post="/items/{{ item.id }}/watch" hx-target="#watch-body" hx-select="#watch-body" hx-swap="outerHTML" hx-select-oob="#watch-meta,#nav-count-watchlist,#tab-count-watchlist,#reading-action-notice" data-focus-key="watch-{{ item.id }}" data-feedback-message="{{ t('web.tracker.watch_removed_feedback') }}">{{ t('web.workspace.watch.unwatch') }}<span class="sr-only"> {{ item.title }}</span></button>
         </form>
       </td>
     </tr>

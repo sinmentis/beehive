@@ -8,24 +8,12 @@
   const narrowReading = () => readingWidth <= 880;
   const preparedDisclosures = new WeakSet();
 
-  const revealCurrentChapter = () => {
-    const rail = document.querySelector(".page-reading .toc");
-    const current = rail?.querySelector(":scope > li > a[aria-current]");
-    if (!narrowReading() || !rail || !current) return;
-    const bounds = rail.getBoundingClientRect();
-    const active = current.getBoundingClientRect();
-    if (active.left < bounds.left || active.right > bounds.right) {
-      rail.scrollLeft += active.left - bounds.left - Math.max(0, (bounds.width - active.width) / 2);
-    }
-  };
-
   const prepareReadingControls = () => {
     document.querySelectorAll("details[data-responsive-disclosure]").forEach((details) => {
       if (preparedDisclosures.has(details)) return;
       preparedDisclosures.add(details);
       details.open = !narrowReading();
     });
-    revealCurrentChapter();
   };
   prepareReadingControls();
   new ResizeObserver(() => {
@@ -41,28 +29,44 @@
         }
       });
     }
-    revealCurrentChapter();
   }).observe(document.body);
-  window.addEventListener("pageshow", revealCurrentChapter);
-  document.fonts?.ready.then(revealCurrentChapter);
   document.addEventListener("click", (event) => {
-    const menu = document.querySelector(".reading-owner-menu[open]");
-    if (narrowReading() && menu && !menu.contains(event.target)) menu.open = false;
     const dismiss = event.target.closest("[data-dismiss-reading-action]");
     if (!dismiss) return;
     event.preventDefault();
     document.getElementById("reading-action-notice")?.replaceChildren();
     if (noticeReturnFocus?.isConnected) noticeReturnFocus.focus({ preventScroll: true });
   });
-  document.addEventListener("keydown", (event) => {
-    const menu = document.querySelector(".reading-owner-menu[open]");
-    if (event.key === "Escape" && narrowReading() && menu) {
-      menu.open = false;
-      menu.querySelector("summary")?.focus({ preventScroll: true });
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  });
+  // The theme button steps through system, light and dark. The choice lives in a cookie, so the
+  // server renders the next page in it from the first paint.
+  const THEMES = ["auto", "light", "dark"];
+  const THEME_COLOURS = { light: "#ffffff", dark: "#14161a" };
+  const themeToggle = document.querySelector("[data-theme-toggle]");
+  if (themeToggle instanceof HTMLButtonElement) {
+    themeToggle.hidden = false;
+    themeToggle.addEventListener("click", () => {
+      const root = document.documentElement;
+      const next = THEMES[(THEMES.indexOf(root.dataset.theme || "auto") + 1) % THEMES.length];
+      const secure = window.location.protocol === "https:" ? "; Secure" : "";
+      if (next === "auto") {
+        delete root.dataset.theme;
+        document.cookie = `beehive_theme=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
+      } else {
+        root.dataset.theme = next;
+        document.cookie = `beehive_theme=${next}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+      }
+      themeToggle.querySelector("[data-theme-label]").textContent = themeToggle.dataset[next];
+      document.querySelector('meta[name="color-scheme"]').content = next === "auto" ? "light dark" : next;
+      document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.remove());
+      (next === "auto" ? ["light", "dark"] : [next]).forEach((scheme) => {
+        const meta = document.createElement("meta");
+        meta.name = "theme-color";
+        meta.content = THEME_COLOURS[scheme];
+        if (next === "auto") meta.media = `(prefers-color-scheme: ${scheme})`;
+        document.head.append(meta);
+      });
+    });
+  }
 
   // A filter bar marked data-auto-apply applies a pick at once: a select or checkbox on change,
   // a multiselect when its checklist closes with a different choice. Typed search waits for
@@ -132,10 +136,10 @@
     }
     // A read toggle re-renders its section, where the next story may now sit in this row's
     // place, so focus returns to the same slot rather than following the story.
-    const slotRow = element.closest("[data-refocus-slot] tr.kb-row");
+    const slotRow = element.closest("[data-refocus-slot] .kb-row");
     const slotRegion = slotRow?.closest("[data-refocus-slot]");
     refocusSlot = slotRow && slotRegion?.id
-      ? { region: slotRegion.id, index: [...slotRegion.querySelectorAll("tr.kb-row")].indexOf(slotRow) }
+      ? { region: slotRegion.id, index: [...slotRegion.querySelectorAll(".kb-row")].indexOf(slotRow) }
       : null;
   });
 
@@ -153,7 +157,7 @@
     prepareReadingControls();
     if (refocusSlot) {
       const region = document.getElementById(refocusSlot.region);
-      const rows = region ? [...region.querySelectorAll("tr.kb-row")] : [];
+      const rows = region ? [...region.querySelectorAll(".kb-row")] : [];
       const row = rows[Math.min(refocusSlot.index, rows.length - 1)];
       // With no row left (the last unread story was just read), focus the region's first link
       // or its empty-state message, so keyboard focus never drops to the page.
@@ -1088,8 +1092,8 @@
   // Lanes (see "Lanes" in admin.css): each fits the window below where it starts, leaving room
   // for the pager under a split list, so reading one lane to its end never moves the page. A
   // lane that starts further down fits the window once scrolled to. A lane is a scroller only
-  // on a wide sheet; anywhere else it keeps no height of its own.
-  const LANE = ".tbl-lanes > tbody[data-lane], .cols.lanes > *";
+  // on a wide screen; anywhere else it keeps no height of its own.
+  const LANE = ".feed-lanes > ol[data-lane], .tbl-lanes > tbody[data-lane], .cols.lanes > *";
   const fitLanes = () => {
     const viewport = window.innerHeight;
     document.querySelectorAll(LANE).forEach((lane) => {
@@ -1100,7 +1104,7 @@
       const top = lane.getBoundingClientRect().top + window.scrollY;
       const section = lane.closest("section") || lane;
       const sectionTop = section.getBoundingClientRect().top + window.scrollY;
-      const after = lane.closest(".tbl-wrap")?.nextElementSibling;
+      const after = lane.closest(".lane-box")?.nextElementSibling;
       const reserve = 24 + (after?.matches(".pager") ? after.offsetHeight + 10 : 0);
       const start = sectionTop < viewport * 0.6 ? top : 16 + (top - sectionTop);
       const height = Math.max(viewport * 0.5, viewport - start - reserve);
@@ -1150,7 +1154,7 @@
 
   // Paging a section returns to it. A pager link remembers its section for the next page, which
   // brings that section into view only when it starts in the lower half of the window. On a
-  // wide sheet, or on a short page, the section is already in view, so the page stays put.
+  // wide screen, or on a short page, the section is already in view, so the page stays put.
   const REVEAL_KEY = "beehive:reveal-section";
   document.addEventListener("click", (event) => {
     const plain = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -1211,7 +1215,7 @@
   // article, so its row takes the read state here in place while the article opens in another
   // tab. The row stays put, and its read toggle now offers to mark it unread.
   const readInPlace = (link) => {
-    const row = link.closest("tr.kb-row");
+    const row = link.closest(".kb-row");
     const toggle = row?.querySelector("button.rd:not(.is-read)");
     if (!(toggle instanceof HTMLButtonElement)) {
       return;
@@ -1327,7 +1331,7 @@
     "+": ".vote button[value='1']",
     "=": ".vote button[value='1']",
     "-": ".vote button[value='-1']",
-    w: "button.tg-watch",
+    w: "button.watch-btn",
   };
 
   document.addEventListener("keydown", (event) => {
@@ -1379,4 +1383,9 @@
       }
     }
   });
+
+  // Two frames in, the page has been painted in its own colours, so transitions can start.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    document.documentElement.classList.add("is-ready");
+  }));
 })();

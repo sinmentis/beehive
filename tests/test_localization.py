@@ -148,8 +148,8 @@ def test_deep_read_namespace_renders_in_every_supported_language():
     }
     expected_keys = {
         "web.deep_read.button_start", "web.deep_read.button_start_aria",
-        "web.deep_read.button_pending", "web.deep_read.button_pending_aria",
-        "web.deep_read.button_open", "web.deep_read.button_open_aria",
+        "web.deep_read.button_pending",
+        "web.deep_read.button_open",
         "web.deep_read.button_retry", "web.deep_read.button_retry_aria",
         "web.deep_read.button_regenerate", "web.deep_read.button_regenerate_aria",
         "web.deep_read.eyebrow",

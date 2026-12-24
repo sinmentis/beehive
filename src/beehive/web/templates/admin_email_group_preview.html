@@ -1,14 +1,13 @@
 {% extends "admin_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.title.email_group_preview', product=t('common.product_name'), group=group.name) }}{% endblock %}
-{% set current_chapter = "groups" %}
+{% set current_page = "groups" %}
 {% set crumbs = [(group.name, "/admin/email-groups/" ~ group.id ~ "/edit"), (t('web.admin.email_group.preview_crumb'), None)] %}
-{% set toc_sections = [("2.1", t('web.admin.email_group.preview_facts_heading'), "#facts"), ("2.2", t('web.admin.task.email_format'), "#body")] %}
 {% block content %}
-<div class="adm-head">
+<div class="page-head">
   <div><h1>{{ preview.subject if preview else t('web.admin.email_group.preview_heading', group=group.name) }}</h1>
-    <p class="adm-meta">{{ t('web.admin.email_group.preview_lede') }}</p></div>
-  <div class="adm-actions">
+    <p class="page-meta">{{ t('web.admin.email_group.preview_lede') }}</p></div>
+  <div class="page-actions">
     <form method="post" action="/admin/email-groups/{{ group.id }}/test-send">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="btn btn-primary" type="submit"{{ " disabled" if not recipient or not transport_ready }}>{{ t('web.admin.email_group.test_send') }}</button>
@@ -21,14 +20,14 @@
 <p class="form-help">{{ t('web.admin.task.test_email_hint') }}</p>
 {% include "_admin_delivery_status.html" %}
 {% if preview %}
-<h2 id="facts"><span class="no">2.1</span><span>{{ t('web.admin.email_group.preview_facts_heading') }}</span></h2>
+<h2 id="facts"><span>{{ t('web.admin.email_group.preview_facts_heading') }}</span></h2>
 <dl class="facts">
   <div><dt>{{ t('web.admin.email_group.preview_recipient') }}</dt><dd>{{ recipient or t('web.admin.settings.not_configured') }}</dd></div>
   <div><dt>{{ t('web.admin.email_group.preview_channels') }}</dt><dd>{{ preview.channel_count }}</dd></div>
   <div><dt>{{ t('web.admin.email_group.preview_events') }}</dt><dd>{{ preview.event_count }}</dd></div>
   <div><dt>{{ t('web.admin.email_group.preview_warnings') }}</dt><dd>{{ preview.warning_count }}</dd></div>
 </dl>
-<h2 id="body"><span class="no">2.2</span><span>{{ t('web.admin.task.email_format') }}</span></h2>
+<h2 id="body"><span>{{ t('web.admin.task.email_format') }}</span></h2>
 {% if not preview.site_url_configured %}
 {% call ui.note('info') %}<div class="note-body">{{ t('web.admin.site_url.missing') }}</div><div class="note-act"><a class="lnk" href="/admin/?tab=groups#site-address">{{ t('web.admin.site_url.heading') }}</a></div>{% endcall %}
 {% endif %}

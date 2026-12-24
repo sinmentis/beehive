@@ -119,9 +119,7 @@ def _system_health(client):
     response = client.get("/admin/?tab=system")
     assert response.status_code == 200
     health = {row["key"]: row for row in response.context["system_health"]}
-    chapter = next(
-        entry for entry in response.context["shell_nav"]["chapters"] if entry["key"] == "system")
-    return health, chapter["attention"]
+    return health, response.context["shell_nav"]["links"]["system"]["attention"]
 
 
 @pytest.mark.parametrize("recovery", ["completed", "cancelled", "pending", "archived"])
@@ -298,7 +296,7 @@ def test_every_admin_page_renders_inside_the_admin_shell(client, db_path):
     ):
         page = client.get(path)
         assert page.status_code == 200, path
-        assert 'class="adm-shell"' in page.text, path
+        assert 'class="shell"' in page.text, path
         assert "Auckland time " in page.text, path
         assert "/static/admin.css?v=" in page.text, path
 
@@ -334,7 +332,7 @@ def test_attention_list_says_so_when_nothing_needs_the_owner(client, db_path, mo
     page = client.get("/admin/").text
 
     assert "Nothing needs your attention right now." in page
-    assert 'class="toc-count"' not in page
+    assert 'class="badge' not in page
 
 
 def test_email_group_without_a_recipient_is_flagged_where_it_is_counted(client, db_path):
@@ -345,7 +343,7 @@ def test_email_group_without_a_recipient_is_flagged_where_it_is_counted(client, 
     home = client.get("/admin/").text
     groups = client.get("/admin/?tab=groups").text
 
-    assert '<span>Email groups</span><span id="toc-count-groups"><span class="toc-count"' in home
+    assert '<span class="nav-text">Email groups</span><span id="nav-count-groups" class="nav-n"><span class="badge badge-attention"' in home
     assert "Weekly has no recipient, so it cannot send." in groups
 
 
@@ -587,7 +585,7 @@ def test_source_edit_page_names_the_source_and_its_channel(client, db_path):
 
     page = html.unescape(client.get(f"/admin/sources/{source_id}/edit").text)
 
-    assert '<p class="adm-meta">' in page
+    assert '<p class="page-meta">' in page
     assert " · in Outdoor</p>" in page
 
 

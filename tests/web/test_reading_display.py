@@ -154,11 +154,10 @@ def test_reading_brand_has_no_redundant_mode_label(conn, language):
 
     response = _client(path).get("/")
 
-    assert response.context["shell_nav"]["label"] == ""
-    brand = re.search(r'<a class="adm-brand"[^>]*>(.*?)</a>', response.text, re.S)
+    brand = re.search(r'<a class="brand"[^>]*>(.*?)</a>', response.text, re.S)
     assert brand is not None
-    assert brand.group(1).count("<span") == 1
-    assert 'class="brand-version"' in brand.group(1)
+    assert re.findall(r"<span>(.*?)</span>", brand.group(1)) == [localizer_for(language).text("common.product_name")]
+    assert response.text.count('class="brand-version"') == 1
 
 
 def test_a_store_opens_as_a_gallery_and_an_auction_as_a_list(conn):
@@ -171,12 +170,12 @@ def test_a_store_opens_as_a_gallery_and_an_auction_as_a_list(conn):
     assert '<ul class="plates" role="list">' in store
     assert f'<li class="plate plate-listing kb-row" id="listing-{listing_id}"' in store
     assert "tbl-stack" not in store
-    assert re.search(r'aria-current="page">Gallery</a>', store)
+    assert re.search(r'aria-current="page"><svg.*?</svg>Gallery</a>', store)
 
     auction = client.get(f"/channels/{auction_id}").text
     assert f'<tr class="kb-row" id="lot-{lot_id}"' in auction
     assert '<ul class="plates"' not in auction
-    assert re.search(r'aria-current="page">List</a>', auction)
+    assert re.search(r'aria-current="page"><svg.*?</svg>List</a>', auction)
 
 
 def test_each_channel_remembers_its_own_view(conn):
@@ -452,7 +451,7 @@ def test_a_story_judged_not_relevant_is_read_and_stays_for_its_reason(conn):
     assert voted.headers["location"] == f"/channels/{channel_id}?keep={story_id}"
     assert _is_read(connection, story_id) == 1
     kept = owner.get(voted.headers["location"]).text
-    row = re.search(rf'<tr class="kb-row is-read" id="story-{story_id}".*?</tr>', kept, re.DOTALL)
+    row = re.search(rf'<li class="story kb-row is-read" id="story-{story_id}".*?</li>', kept, re.DOTALL)
     assert row is not None
     assert f'id="reason-{story_id}"' in row.group(0)
     # The unread list drops it once the page loads afresh.
@@ -522,7 +521,7 @@ def test_a_story_link_carries_the_words_for_reading_it_in_place(conn):
 
     page = _client(path, owner=True).get(f"/channels/{channel_id}").text
 
-    row = re.search(rf'<tr class="kb-row" id="story-{story_id}".*?</tr>', page, re.DOTALL).group(0)
+    row = re.search(rf'<li class="story kb-row" id="story-{story_id}".*?</li>', page, re.DOTALL).group(0)
     assert 'data-read-title="Mark unread"' in row
     assert 'data-read-aria="Mark Rates fall as unread"' in row
     assert "data-kb-open" in row
@@ -584,7 +583,7 @@ def test_the_ranked_list_keeps_a_story_on_the_page_it_sat_on(conn):
 
     assert voted.headers["location"] == f"/?view=unread&page=2&keep={last}"
     page = owner.get(voted.headers["location"]).text
-    row = re.search(rf'<tr class="kb-row is-read" id="story-{last}".*?</tr>', page, re.DOTALL)
+    row = re.search(rf'<li class="story kb-row is-read" id="story-{last}".*?</li>', page, re.DOTALL)
     assert row is not None and f'id="reason-{last}"' in row.group(0)
     assert "Page 2 of 2" in page
     # Without the kept story the unread list has one page again.
@@ -651,11 +650,10 @@ def test_a_side_by_side_section_can_be_hidden_so_the_rest_take_the_width(conn):
     assert f'href="/channels/{channel_id}?hide=more"' in page
 
     hidden = reader.get(f"/channels/{channel_id}", params={"hide": "top"})
-    # The hidden part keeps its numbered heading, count and rail entry, and a switch back.
+    # The hidden part keeps its heading and count, and a switch back.
     stub = _stub(hidden.text, "top")
     assert stub is not None and "1 item" in stub.group(0)
     assert f'href="/channels/{channel_id}?show=top"' in stub.group(0)
-    assert 'href="#top"' in hidden.text
     assert '<section class="chan-sec" id="top"' not in hidden.text
     # The last part shown has no switch, so the page never hides everything.
     assert "?hide=more" not in hidden.text

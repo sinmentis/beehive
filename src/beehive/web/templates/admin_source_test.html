@@ -1,13 +1,12 @@
 {% extends "admin_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.title.source_test', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "channels" %}
+{% set current_page = "channels" %}
 {% set crumbs = [(channel.name, "/admin/channels/" ~ channel.id ~ "/edit?section=sources"), (t('web.admin.source_test.crumb'), None)] %}
-{% set toc_sections = [("1.1", t('web.admin.source_test.result_heading'), "#result")] if error else [("1.1", t('web.admin.source_test.result_heading'), "#result"), ("1.2", t('web.admin.source_test.preview_heading'), "#preview")] %}
 {% block content %}
-<div class="adm-head">
-  <div><h1>{{ t('web.admin.source_test.heading', source=source_label) }}</h1><p class="adm-meta">{{ t('web.admin.source_test.lede') }}</p></div>
-  <div class="adm-actions">
+<div class="page-head">
+  <div><h1>{{ t('web.admin.source_test.heading', source=source_label) }}</h1><p class="page-meta">{{ t('web.admin.source_test.lede') }}</p></div>
+  <div class="page-actions">
     <a class="btn{{ ' btn-primary' if error }}" href="/admin/sources/{{ source.id }}/edit">{{ t('web.admin.source_edit.heading') }}</a>
     <form method="post" action="/admin/sources/{{ source.id }}/test" data-source-test-form>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -17,7 +16,7 @@
   </div>
 </div>
 
-<h2 id="result"><span class="no">1.1</span><span>{{ t('web.admin.source_test.result_heading') }}</span></h2>
+<h2 id="result"><span>{{ t('web.admin.source_test.result_heading') }}</span></h2>
 {% if error %}
 {% call ui.note('danger', 'alert') %}<div class="note-body"><b>{{ t('web.admin.source_test.failed') }}</b><small>{{ error }}</small></div>{% endcall %}
 {% else %}
@@ -25,7 +24,7 @@
 {% endif %}
 
 {% if not error %}
-<h2 id="preview"><span class="no">1.2</span><span>{{ t('web.admin.source_test.preview_heading') }}</span></h2>
+<h2 id="preview"><span>{{ t('web.admin.source_test.preview_heading') }}</span></h2>
 {% if items %}
 <div class="tbl-wrap"><table class="tbl">
   <thead><tr><th class="c-num">#</th><th>{{ t('web.admin.source_test.col_title') }}</th></tr></thead>

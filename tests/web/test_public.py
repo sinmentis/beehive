@@ -226,7 +226,7 @@ def _create_auction_item(c, *, external_id="lot-1", closes_in_hours=2):
 
 def _story_row(html, item_id):
     """A story's row, as htmx selects it (`#story-{id}`) from the page a post redirects to."""
-    match = re.search(rf'<tr class="kb-row[^"]*" id="story-{item_id}".*?</tr>', html, re.DOTALL)
+    match = re.search(rf'<li class="story kb-row[^"]*" id="story-{item_id}".*?</li>', html, re.DOTALL)
     assert match is not None, f"no row for story {item_id}"
     return match.group(0)
 
@@ -293,12 +293,12 @@ def test_home_desk_gives_each_channel_a_section_with_its_state(conn, authed_clie
 
     resp = authed_client.get("/")
     assert resp.status_code == 200
-    assert f'<section class="desk-sec" id="desk-{channel_id}"' in resp.text
-    assert '<span class="no">1.1</span><span>NZ Finance</span>' in resp.text
-    assert '<span class="desk-state nw">1 in 24 hours</span>' in resp.text
-    assert '<span class="desk-state nw">1 unread</span>' in resp.text
+    assert f'<section class="desk-sec desk-editorial is-wide" id="desk-{channel_id}"' in resp.text
+    assert f'<a href="/channels/{channel_id}">NZ Finance</a></h2>' in resp.text
+    assert '<span class="nw">1 in 24 hours</span>' in resp.text
+    assert '<span class="nw">1 unread</span>' in resp.text
     assert (
-        f'<a class="btn btn-sm" href="/channels/{channel_id}">Open channel'
+        f'<a class="desk-more" href="/channels/{channel_id}">Open channel'
         '<span class="sr-only">: NZ Finance</span></a>'
     ) in resp.text
     assert "RBNZ 降息" in resp.text
@@ -328,7 +328,7 @@ def test_dashboard_shows_unread_count(conn, authed_client):
 
     resp = authed_client.get("/")
     assert (
-        '<span class="toc-n" title="2 unread featured stories">'
+        '<span class="tally" title="2 unread featured stories">'
         '<span aria-hidden="true">2</span>'
     ) in resp.text
 
@@ -378,17 +378,14 @@ def test_channel_drilldown_shows_item_with_source_badge_and_link(conn, client):
     item_id = _item_id(c, "t1")
     row = _story_row(resp.text, item_id)
     # The byline names the subreddit and its engagement.
-    assert (
-        '<td class="c-src" data-label="Source">'
-        "r/PersonalFinanceNZ · 412 upvotes · 189 comments</td>"
-    ) in row
-    assert '<small class="why">匹配利率变化</small>' in row
+    assert "<span>r/PersonalFinanceNZ · 412 upvotes · 189 comments</span>" in row
+    assert '<p class="why">匹配利率变化</p>' in row
     # The summary is the story's one link out; the original title sits beneath it.
     assert (
-        f'<a href="/items/{item_id}/open" target="_blank" rel="noopener noreferrer" '
+        f'<a class="story-title" href="/items/{item_id}/open" target="_blank" rel="noopener noreferrer" '
         "data-kb-open>RBNZ 降息"
     ) in row
-    assert "<small>Rates fall</small>" in row
+    assert '<p class="story-original">Rates fall</p>' in row
     assert resp.text.count(f'href="/items/{item_id}/open"') == 1
 
 
@@ -1025,9 +1022,8 @@ def test_editorial_page_emptied_by_a_read_keeps_its_section_and_pager(conn, auth
     assert response.status_code == 200
     more = _section(response.text, "more")
     assert "Nothing is left on this page." in more
-    assert '<tr class="kb-row' not in more
+    assert "kb-row" not in more
     assert f'<a class="btn btn-sm" href="/channels/{channel_id}">Previous</a>' in _pager(more)
-    assert '<a href="#more">' in response.text
 
 
 def test_editorial_page_past_the_end_links_back_to_the_last_page_with_stories(conn, client):
@@ -1424,10 +1420,10 @@ def test_channel_drilldown_shows_unread_count_and_source_summary(
     update_ai_ranking(c, source_id, "t1", score=91, summary="RBNZ 降息", rationale="r")
 
     resp = authed_client.get(f"/channels/{channel_id}")
-    meta = re.search(r'<p class="adm-meta" id="chan-meta">(.*?)</p>', resp.text, re.DOTALL)
+    meta = re.search(r'<p class="page-meta" id="chan-meta">(.*?)</p>', resp.text, re.DOTALL)
     assert meta is not None
     assert '<span class="nw">1 unread</span>' in meta.group(1)
-    assert '<p class="adm-meta chan-sources">Sources: r/PersonalFinanceNZ</p>' in resp.text
+    assert '<p class="page-meta chan-sources">Sources: r/PersonalFinanceNZ</p>' in resp.text
 
 
 def test_channel_drilldown_404_for_missing_channel(client):
@@ -1523,7 +1519,7 @@ def test_response_disallows_search_indexing(client):
     assert resp.headers["x-robots-tag"] == "noindex, nofollow"
     assert '<meta name="robots" content="noindex, nofollow">' in resp.text
     assert (
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
         in resp.text
     )
 
@@ -1905,7 +1901,7 @@ def test_viewing_drilldown_as_owner_does_not_implicitly_mark_items_read(
     second = authed_client.get(f"/channels/{channel_id}")
 
     for response in (first, second):
-        meta = re.search(r'<p class="adm-meta" id="chan-meta">(.*?)</p>', response.text, re.DOTALL)
+        meta = re.search(r'<p class="page-meta" id="chan-meta">(.*?)</p>', response.text, re.DOTALL)
         assert meta is not None
         assert '<span class="nw">1 unread</span>' in meta.group(1)
     item = c.execute("SELECT is_read FROM items WHERE external_id='t1'").fetchone()
@@ -2132,33 +2128,26 @@ def test_archive_shows_items_across_channels_grouped_by_day(conn, client):
 
     resp = client.get("/archive")
     assert resp.status_code == 200
-    # Newest day first, each day a section numbered under the Archive's chapter, with its count,
+    # Newest day first, each day a section with its count,
     # over its stories, each story naming its Channel.
     newer = _section(resp.text, "day-2026-07-05")
     older = _section(resp.text, "day-2026-07-04")
     assert (
-        '<h2 id="day-2026-07-05-h"><span class="no">4.1</span><span>'
+        '<h2 id="day-2026-07-05-h"><span>'
         '<time datetime="2026-07-05">2026-07-05</time> Sunday</span>'
     ) in newer
-    assert '<span class="no">4.2</span>' in older
     assert '<span class="desk-state nw">1 story</span>' in newer
     rates = _story_row(newer, _item_id(c, "t1"))
     chips = _story_row(older, _item_id(c, "t2"))
     assert resp.text.index(newer) < resp.text.index(older)
-    # The rail lists the days on the page under the Archive.
-    assert (
-        '<a href="#day-2026-07-05"><span class="no">4.1</span><span>2026-07-05 Sunday</span></a>'
-    ) in resp.text
     assert "Rates fall" in rates
     assert (
-        f'<td class="c-chan" data-label="Channel"><a href="/channels/{channel_id}">'
-        "NZ Finance</a></td>"
+        f'<a class="story-channel" href="/channels/{channel_id}">NZ Finance</a>'
     ) in rates
-    assert f'<a href="/channels/{other_id}">Tech</a>' in chips
-    assert '<span title="2026-07-05 20:00 NZST">20:00</span>' in rates
-    # The Archive is its own chapter of the reading shell.
+    assert f'<a class="story-channel" href="/channels/{other_id}">Tech</a>' in chips
+    assert '<span class="nw" title="2026-07-05 20:00 NZST">20:00</span>' in rates
+    # The Archive is the current page in the navigation.
     assert '<a href="/archive" aria-current="page">' in resp.text
-    assert '<span aria-current="page">4 Archive</span>' in resp.text
 
 
 def test_archive_files_a_story_under_its_auckland_day_and_time(conn, client):
@@ -2191,10 +2180,10 @@ def test_archive_files_a_story_under_its_auckland_day_and_time(conn, client):
     ]
     assert '<time datetime="2026-07-02">2026-07-02</time>' in resp.text
     assert '<time datetime="2026-07-01">' not in resp.text
-    assert '<span title="2026-07-02 08:30 NZST">08:30</span>' in _story_row(
+    assert '<span class="nw" title="2026-07-02 08:30 NZST">08:30</span>' in _story_row(
         resp.text, _item_id(c, "winter")
     )
-    assert '<span title="2026-01-16 00:30 NZDT">00:30</span>' in _story_row(
+    assert '<span class="nw" title="2026-01-16 00:30 NZDT">00:30</span>' in _story_row(
         resp.text, _item_id(c, "summer")
     )
 
@@ -2362,32 +2351,28 @@ def _camera_hits(c):
     )
 
 
-def test_search_sorts_hits_into_numbered_channel_sections_in_rail_order(conn, client):
+def test_search_sorts_hits_into_channel_sections_in_navigation_order(conn, client):
     _, c = conn
     hits = _camera_hits(c)
 
     html = client.get("/search?q=camera").text
 
-    # One section per Channel with a hit, in the rail's order rather than the hits' newest-first
-    # order, numbered under the page's chapter and listed in the rail.
+    # One section per Channel with a hit, in the navigation's order rather than the hits'
+    # newest-first order.
     starts = []
-    for channel_id, number, name, count in (
-        (hits.news, "1.1", "News", "1 result"),
-        (hits.shop, "1.2", "Shop", "1 result"),
-        (hits.auctions, "1.3", "Auctions", "2 results"),
+    for channel_id, name, count in (
+        (hits.news, "News", "1 result"),
+        (hits.shop, "Shop", "1 result"),
+        (hits.auctions, "Auctions", "2 results"),
     ):
         section = _section(html, f"channel-{channel_id}")
         starts.append(html.index(section))
-        assert f'<span class="no">{number}</span><span>{name}</span>' in section
+        assert f'<h2 id="channel-{channel_id}-h"><span>{name}</span>' in section
         assert f'<span class="desk-state nw">{count}</span>' in section
         scope = "?q=camera&amp;show_below=1"
         if channel_id == hits.news:
             scope += "&amp;show_read=1"
         assert f'<a class="btn btn-sm" href="/channels/{channel_id}{scope}">Open channel' in section
-        assert (
-            f'<a href="#channel-{channel_id}">'
-            f'<span class="no">{number}</span><span>{name}</span></a>'
-        ) in html
     assert starts == sorted(starts)
     assert f'id="channel-{hits.quiet}"' not in html
     # Each section lists its hits, newest first, in its Channel's own rows.
@@ -2435,7 +2420,7 @@ def test_search_rows_carry_owner_controls_for_the_owner_only(conn, client, authe
     reader = client.get("/search?q=camera").text
 
     story = _story_row(owner, hits.story)
-    assert f'<form method="post" action="/items/{hits.story}/read-state">' in story
+    assert f'<form class="story-read" method="post" action="/items/{hits.story}/read-state">' in story
     assert f'<form class="vote" method="post" action="/items/{hits.story}/vote"' in story
     assert (
         f'<form class="deep-read-form" method="post" action="/items/{hits.story}/deep-read">'
@@ -2583,24 +2568,6 @@ def test_archive_strips_vote_reason_from_render_context(conn, client, authed_cli
     row = _story_row(owner.text, item_id)
     assert '<form class="reason"' in row
     assert 'value="this is a private reason nobody else should see"' in row
-
-
-def test_archive_days_are_numbered_after_every_channel_of_any_kind(conn, client):
-    _, c = conn
-    channel_id = create_channel(c, "NZ Finance", "economic news")
-    create_channel(c, "Outlet", "deals", kind="monitor")
-    create_channel(c, "Auctions", "lots", kind="tracker")
-    source_id = create_source(c, channel_id, "reddit_subreddit", {"subreddit": "x"})
-    _stories(c, source_id, 1, title="Rates")
-
-    response = client.get("/archive")
-
-    # Featured is 1 and the three Channels 2 to 4, whatever their kind, so the Archive is 5.
-    assert '<span aria-current="page">5 Archive</span>' in response.text
-    assert '<h2 id="day-2026-07-05-h"><span class="no">5.1</span>' in response.text
-    assert (
-        '<a href="#day-2026-07-05"><span class="no">5.1</span><span>2026-07-05 Sunday</span></a>'
-    ) in response.text
 
 
 def test_archive_day_heading_counts_the_whole_day_on_every_page(conn, client):
@@ -2820,20 +2787,20 @@ def test_archive_filters_by_search_query_param(conn, client):
 
 def test_dashboard_logo_links_to_home(client):
     resp = client.get("/")
-    brand, = fromstring(resp.text).xpath('//a[@class="adm-brand"]')
+    brand, = fromstring(resp.text).xpath('//aside//a[@class="brand"]')
     assert (brand.get("href"), brand.get("title")) == ("/", "Beehive home")
     # Named by its visible text, so a voice command for what is on screen finds it.
     assert brand.get("aria-label") is None
-    assert (
-        '<a href="/" aria-current="page"><span class="no">1</span><span>Featured</span>'
-        in resp.text
+    assert re.search(
+        r'<a href="/" aria-current="page"><svg.*?</svg><span class="nav-text">Featured</span>',
+        resp.text,
     )
 
 
 def test_dashboard_exposes_accessible_navigation_and_skip_link(client):
     resp = client.get("/")
     assert '<a class="skip-link" href="#main-content">' in resp.text
-    assert '<nav aria-label="Reading contents">' in resp.text
+    assert '<nav class="nav" aria-label="Main navigation">' in resp.text
     assert '<main id="main-content"' in resp.text
 
 
@@ -2871,53 +2838,47 @@ def test_home_desk_lists_a_channels_top_stories(conn, authed_client):
 
     resp = authed_client.get("/")
     assert resp.status_code == 200
-    assert '<table class="tbl tbl-feed">' in resp.text
-    assert '<th class="c-score">Score</th>' in resp.text
-    assert "<th>Summary</th>" in resp.text
-    assert "<th>Source</th>" in resp.text
-    assert "<th>Channel</th>" not in resp.text
+    assert '<ol class="feed">' in resp.text
+    assert 'class="story-channel"' not in resp.text
     assert (
-        f'<tr class="kb-row" id="story-{item_id}" tabindex="-1" data-channel="NZ Finance">'
+        f'<li class="story kb-row" id="story-{item_id}" tabindex="-1" data-channel="NZ Finance">'
         in resp.text
     )
     assert re.search(r'<span class="score is-high"[^>]*>95</span>', resp.text)
     assert (
-        f'<a href="/items/{item_id}/open" target="_blank" rel="noopener noreferrer" '
+        f'<a class="story-title" href="/items/{item_id}/open" target="_blank" rel="noopener noreferrer" '
         "data-kb-open>RBNZ 大幅降息"
     ) in resp.text
-    assert "<small>Rates fall</small>" in resp.text
+    assert '<p class="story-original">Rates fall</p>' in resp.text
     # A Reddit post with no votes or comments names only its subreddit.
-    assert '<td class="c-src" data-label="Source">r/PersonalFinanceNZ</td>' in resp.text
+    assert '<span>r/PersonalFinanceNZ</span>' in resp.text
 
     listed = authed_client.get("/?view=all")
-    assert "<th>Channel</th>" in listed.text
     assert (
-        f'<td class="c-chan" data-label="Channel"><a href="/channels/{channel_id}">'
-        "NZ Finance</a></td>"
+        f'<a class="story-channel" href="/channels/{channel_id}">NZ Finance</a>'
     ) in listed.text
 
 
-def test_home_rail_lists_featured_each_channel_and_the_archive(conn, client):
+def test_navigation_lists_featured_each_channel_and_the_archive(conn, client):
     _, c = conn
     first = create_channel(c, "NZ Finance", "economic news")
     second = create_channel(c, "Outdoor gear", "deals", kind="monitor")
 
     response = client.get("/")
 
-    assert (
-        '<a href="/" aria-current="page"><span class="no">1</span><span>Featured</span>'
-        in response.text
-    )
-    assert (
-        f'<a href="/channels/{first}"><span class="no">2</span><span>NZ Finance</span>'
-        in response.text
-    )
-    assert (
-        f'<a href="/channels/{second}"><span class="no">3</span><span>Outdoor gear</span>'
-        in response.text
-    )
-    assert '<a href="/archive"><span class="no">4</span><span>Archive</span>' in response.text
-    assert 'class="channel-shelf"' not in response.text
+    nav = fromstring(response.text).xpath('//nav[@class="nav"]')[0]
+    links = [
+        (link.get("href"), link.xpath('string(.//span[@class="nav-text"])'))
+        for link in nav.xpath(".//a")
+    ]
+    assert links == [
+        ("/", "Featured"),
+        ("/search", "Search"),
+        ("/archive", "Archive"),
+        (f"/channels/{first}", "NZ Finance"),
+        (f"/channels/{second}", "Outdoor gear"),
+    ]
+    assert [link.get("href") for link in nav.xpath('.//a[@aria-current="page"]')] == ["/"]
 
 
 def test_dashboard_default_featured_window_is_the_last_24_hours(
@@ -3199,8 +3160,8 @@ def test_dashboard_channel_tab_count_excludes_subthreshold_items(conn, authed_cl
 
     response = authed_client.get("/")
 
-    assert '<span class="desk-state nw">1 in 24 hours</span>' in response.text
-    assert '<span class="desk-state nw">1 unread</span>' in response.text
+    assert '<span class="nw">1 in 24 hours</span>' in response.text
+    assert '<span class="nw">1 unread</span>' in response.text
     assert "visible summary" in response.text
     assert "hidden summary" not in response.text
 
@@ -3242,8 +3203,8 @@ def test_dashboard_filters_and_counts_read_state(conn, authed_client):
     assert "seen item" not in unread_response.text
     assert "seen item" in read_response.text
     assert "fresh item" not in read_response.text
-    assert f'<tr class="kb-row is-read" id="story-{_item_id(c, "read")}"' in all_response.text
-    assert f'<tr class="kb-row" id="story-{_item_id(c, "unread")}"' in all_response.text
+    assert f'<li class="story kb-row is-read" id="story-{_item_id(c, "read")}"' in all_response.text
+    assert f'<li class="story kb-row" id="story-{_item_id(c, "unread")}"' in all_response.text
     assert '<a href="/?view=unread" aria-current="page">Unread' in unread_response.text
 
 
@@ -3730,7 +3691,7 @@ def test_channel_drilldown_hides_read_items_by_default(conn, authed_client):
     resp = authed_client.get(f"/channels/{channel_id}")
     assert "Unread item" in resp.text
     assert "Read item" not in resp.text
-    assert f'<tr class="kb-row is-read" id="story-{item_id}"' not in resp.text
+    assert f'<li class="story kb-row is-read" id="story-{item_id}"' not in resp.text
     # The read filter says what is hidden and links to the full list.
     seg = re.search(r'<nav class="seg" aria-label="Read state">(.*?)</nav>', resp.text, re.DOTALL)
     assert seg is not None
@@ -3862,7 +3823,7 @@ def test_channel_drilldown_shows_best_comment_summary_when_present(conn, client)
 
     resp = client.get(f"/channels/{channel_id}")
     assert (
-        '<details class="cmt"><summary>Top comment</summary><p>有人指出实际数字不同</p></details>'
+        'Top comment</summary><p>有人指出实际数字不同</p></details>'
         in _story_row(resp.text, item_id)
     )
 
@@ -3902,7 +3863,7 @@ def test_dashboard_signal_shows_best_comment_summary_when_present(conn, client):
 
     resp = client.get("/")
     assert (
-        '<details class="cmt"><summary>Top comment</summary><p>有人指出实际数字不同</p></details>'
+        'Top comment</summary><p>有人指出实际数字不同</p></details>'
         in resp.text
     )
 
@@ -3942,7 +3903,7 @@ def test_archive_shows_best_comment_summary_when_present(conn, client):
 
     resp = client.get("/archive")
     assert (
-        '<details class="cmt"><summary>Top comment</summary><p>有人指出实际数字不同</p></details>'
+        'Top comment</summary><p>有人指出实际数字不同</p></details>'
         in _story_row(resp.text, item_id)
     )
 
@@ -4361,4 +4322,4 @@ def test_owner_navigation_links_to_watchlist(client, authed_client):
     assert 'href="/watchlist"' not in client.get("/").text
     owner_page = authed_client.get("/")
     assert 'href="/watchlist"' in owner_page.text
-    assert ">Watch List</a>" in owner_page.text
+    assert '<span class="nav-text">Watch List</span>' in owner_page.text

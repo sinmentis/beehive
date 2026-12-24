@@ -1,13 +1,13 @@
 {% extends "workspace_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.research.preview.title', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "research" %}
+{% set current_page = "research" %}
 {% set crumbs = [(t('web.research.new.heading'), '/research/new'), (t('web.workspace.preview.crumb'), None)] if mode == 'new' else [(question|truncate(40, True, '…', 0), '/research/' ~ session_id), (t('web.research.status.refresh'), None)] %}
 {% block content %}
-<div class="adm-head"><div><h1>{{ t('web.research.preview.new_heading') if mode == 'new' else t('web.research.preview.refresh_heading') }}</h1><p class="adm-meta">{{ question }}</p></div></div>
+<div class="page-head"><div><h1>{{ t('web.research.preview.new_heading') if mode == 'new' else t('web.research.preview.refresh_heading') }}</h1><p class="page-meta">{{ question }}</p></div></div>
 
-<h2 id="budget"><span class="no">1.1</span><span>{{ t('web.research.preview.budget_heading') }}</span></h2>
-<p class="adm-lede">{{ t('web.research.preview.budget_body') }}</p>
+<h2 id="budget"><span>{{ t('web.research.preview.budget_heading') }}</span></h2>
+<p class="lede">{{ t('web.research.preview.budget_body') }}</p>
 <dl class="facts">
   <div><dt>{{ t('web.research.preview.sources') }}</dt><dd>{{ source_count }}</dd></div>
   <div><dt>{{ t('web.research.preview.deadline') }}</dt><dd>{{ t('web.research.preview.minutes', count=max_minutes) }}</dd></div>

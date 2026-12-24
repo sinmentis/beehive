@@ -1,11 +1,10 @@
 {% extends "admin_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.title.channel_new', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "channels" %}
+{% set current_page = "channels" %}
 {% set crumbs = [(t('web.admin.channel_new.heading'), None)] %}
-{% set toc_sections = [] %}
 {% block content %}
-<div class="adm-head"><div><h1>{{ t('web.admin.channel_new.heading') }}</h1><p class="adm-meta">{{ t('web.admin.task.setup_hint') }}</p></div></div>
+<div class="page-head"><div><h1>{{ t('web.admin.channel_new.heading') }}</h1><p class="page-meta">{{ t('web.admin.task.setup_hint') }}</p></div></div>
 <form method="post" action="/admin/channels/new" class="channel-form task-form" data-preserve-draft data-dirty-track data-draft-restored="{{ t('web.admin.task.draft_restored') }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="setup" value="true">

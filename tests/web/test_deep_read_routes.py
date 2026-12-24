@@ -99,13 +99,13 @@ def _fail(c, item_id, *, error_code="fetch", error_detail="top secret stack trac
 
 
 def _crumbs(html):
-    """The running head's trail: the current chapter, then the page."""
-    match = re.search(r'<nav aria-label="You are here">(.*?)</nav>', html, re.DOTALL)
+    """The breadcrumb: the page the brief was opened from, then the brief."""
+    match = re.search(r'<nav class="crumbs" aria-label="[^"]+">(.*?)</nav>', html, re.DOTALL)
     assert match is not None
     return match.group(1)
 
 
-_OWNER_CONTROLS = '<div class="adm-actions" role="group" aria-label="Deep read owner controls">'
+_OWNER_CONTROLS = '<div class="page-actions" role="group" aria-label="Deep read owner controls">'
 
 
 # ============================================================================
@@ -725,10 +725,10 @@ def test_brief_page_falls_back_to_default_back_link_for_unrelated_channel_id(con
 
     resp = client.get(f"/items/{item_id}/brief?origin=channel&channel_id={other_channel_id}")
     assert resp.status_code == 200
-    # The rail lists every Channel, but the brief files under Featured, never the other Channel.
-    assert resp.context["current_chapter"] == "featured"
+    # The navigation lists every Channel, but the brief files under Featured, never the other Channel.
+    assert resp.context["current_page"] == "featured"
     crumbs = _crumbs(resp.text)
-    assert '<a href="/">1 Featured</a>' in crumbs
+    assert '<a href="/">Featured</a>' in crumbs
     assert "Finance" not in crumbs
     assert f'<a href="/channels/{other_channel_id}" aria-current' not in resp.text
     assert '<a href="/" aria-current=' in resp.text
@@ -740,11 +740,11 @@ def test_brief_page_shows_correct_back_link_for_the_item_actual_channel(conn, cl
 
     resp = client.get(f"/items/{item_id}/brief?origin=channel&channel_id={channel_id}")
     assert resp.status_code == 200
-    assert resp.context["current_chapter"] == f"channel-{channel_id}"
+    assert resp.context["current_page"] == f"channel-{channel_id}"
     crumbs = _crumbs(resp.text)
-    assert f'<a href="/channels/{channel_id}">2 Tech</a>' in crumbs
+    assert f'<a href="/channels/{channel_id}">Tech</a>' in crumbs
     assert '<span aria-current="page">Deep read</span>' in crumbs
-    assert f'<a href="/channels/{channel_id}" aria-current=' in resp.text
+    assert f'<a href="/channels/{channel_id}" aria-current="true">' in resp.text
     assert '<a href="/" aria-current=' not in resp.text
 
 
@@ -754,9 +754,9 @@ def test_brief_page_files_an_archive_origin_under_the_archive(conn, client):
 
     resp = client.get(f"/items/{item_id}/brief?origin=archive")
     assert resp.status_code == 200
-    assert resp.context["current_chapter"] == "archive"
+    assert resp.context["current_page"] == "archive"
     crumbs = _crumbs(resp.text)
-    assert '<a href="/archive">3 Archive</a>' in crumbs
+    assert '<a href="/archive">Archive</a>' in crumbs
     assert '<span aria-current="page">Deep read</span>' in crumbs
 
 
@@ -881,7 +881,7 @@ def _vote_and_follow(authed_client, item_id, channel_id):
     assert resp.headers["location"] == f"/channels/{channel_id}"
     page = authed_client.get(resp.headers["location"])
     assert page.status_code == 200
-    row = re.search(rf'<tr class="kb-row[^"]*" id="story-{item_id}".*?</tr>', page.text, re.DOTALL)
+    row = re.search(rf'<li class="story kb-row[^"]*" id="story-{item_id}".*?</li>', page.text, re.DOTALL)
     assert row is not None
     return page, row.group(0)
 

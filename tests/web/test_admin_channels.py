@@ -118,7 +118,7 @@ def test_new_channel_form_shows_kind_options(authed_client):
 def test_new_channel_form_links_back_to_admin_home(authed_client):
     response = authed_client.get("/admin/channels/new")
 
-    assert '<a href="/admin/?tab=channels">1 Channels</a>' in response.text
+    assert '<a href="/admin/?tab=channels">Channels</a>' in response.text
     assert '<a class="btn" href="/admin/">Cancel</a>' in response.text
 
 
@@ -132,7 +132,7 @@ def test_edit_channel_form_links_back_to_admin_home(
 
     response = authed_client.get(f"/admin/channels/{channel_id}/edit")
 
-    assert '<a href="/admin/?tab=channels">1 Channels</a>' in response.text
+    assert '<a href="/admin/?tab=channels">Channels</a>' in response.text
 
 
 def test_delete_channel_confirmation_uses_keyboard_accessible_details(
@@ -1121,8 +1121,7 @@ def test_channels_list_no_flash_message_without_triggered_param(authed_client, d
 
 def test_admin_channels_logo_links_to_dashboard(authed_client, db_path):
     resp = authed_client.get("/admin/")
-    assert 'class="adm-brand" href="/admin/"' in resp.text
-    assert '<a href="/">Back to reading</a>' in resp.text
+    assert '<a class="brand" href="/"' in resp.text
 
 
 def test_channels_list_freshness_has_exact_time_tooltip(authed_client, db_path):
@@ -1322,7 +1321,7 @@ def test_edit_channel_shows_page_banner_for_invalid_global_default(
 
     response = authed_client.get(f"/admin/channels/{channel_id}/edit")
     assert response.status_code == 200
-    assert 'class="note note-danger adm-flash" role="alert"' in response.text
+    assert 'class="note note-danger flash" role="alert"' in response.text
     assert "Only one email address is supported" in response.text
 
 
@@ -1339,7 +1338,7 @@ def test_channels_list_shows_page_banner_for_invalid_global_default(
 
     response = authed_client.get("/admin/")
     assert response.status_code == 200
-    assert 'class="note note-danger adm-flash" role="alert"' in response.text
+    assert 'class="note note-danger flash" role="alert"' in response.text
     assert "Only one email address is supported" in response.text
 
 

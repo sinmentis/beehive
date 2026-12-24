@@ -1,14 +1,16 @@
-{#- An error page: one sheet on the desk, like the admin login. Error handlers run without the
-    route dependencies, so the page does not build the reading rail. -#}
-{% extends "datasheet_base.html" %}
+{#- An error page: one centred panel, like the admin login. Error handlers run without the
+    route dependencies, so the page does not build the navigation. -#}
+{% extends "base.html" %}
 {% block title %}{{ error_title }} · {{ t('common.product_name') }}{% endblock %}
 {% block body_class %}page-error{% endblock %}
 {% block shell %}
-<main id="main-content" class="adm-login err-page">
-  <section class="adm-page" aria-labelledby="err-title">
-    <div class="adm-run"><a class="adm-brand" href="/" title="{{ t('web.nav.brand_aria', product=t('common.product_name')) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 20.2 7.4v9.2L12 21.2 3.8 16.6V7.4Z"/></svg>{{ t('common.product_name') }}<span class="brand-version" title="{{ t('common.version', version=app_version) }}" data-build-revision="{{ build_revision }}">v{{ app_version }}</span></a><span class="err-code">{{ status_code }}</span></div>
+{% from "_shell_macros.html" import brand, version with context %}
+<main id="main-content" class="solo err-page">
+  <section class="solo-card" aria-labelledby="err-title">
+    <div class="solo-top">{{ brand() }}{{ version() }}</div>
+    <p class="err-code">{{ status_code }}</p>
     <h1 id="err-title">{{ error_title }}</h1>
-    <p class="adm-meta">{{ error_message }}</p>
+    <p class="page-meta">{{ error_message }}</p>
     <div class="err-act">{% if back_url %}<a class="btn btn-primary" href="{{ back_url }}">{{ t('web.error.go_back') }}</a><a class="lnk" href="/">{{ t('web.error.back_home') }}</a>{% else %}<a class="btn btn-primary" href="/">{{ t('web.error.back_home') }}</a>{% endif %}</div>
   </section>
 </main>

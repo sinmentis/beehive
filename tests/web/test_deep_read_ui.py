@@ -30,6 +30,11 @@ _NOW = datetime(2026, 7, 15, 1, 0, tzinfo=timezone.utc)
 _TEMPLATES_DIR = Path(__file__).parent.parent.parent / "src" / "beehive" / "web" / "templates"
 _STATIC_DIR = Path(__file__).parent.parent.parent / "src" / "beehive" / "web" / "static"
 
+
+def _css(name):
+    return (_STATIC_DIR / f"{name}.css").read_text()
+
+
 _READY_RESULT = {
     "item_id": "1",
     "bottom_line": "Rates fell by 25 basis points.",
@@ -107,9 +112,9 @@ def _css_block(css, prelude):
     raise AssertionError(f"{prelude} is never closed")
 
 
-def _story_row_macro():
+def _story_macro():
     macros = (_TEMPLATES_DIR / "_reading_macros.html").read_text()
-    start = macros.index("{% macro story_row(")
+    start = macros.index("{% macro story_item(")
     return macros[start:macros.index("{% endmacro %}", start)]
 
 
@@ -118,21 +123,21 @@ def _story_row_macro():
 # ============================================================================
 
 def test_shared_action_partial_is_wired_into_every_ranked_item_surface():
-    row = _story_row_macro()
-    # One story row serves every ranked-item list, and its action column carries the control.
-    ops_cell = re.search(r'<td class="c-ops">(.*?)</td>', row, re.DOTALL)
-    assert ops_cell is not None
-    assert '{%- set item = story %}{% include "_deep_read_action.html" %}' in ops_cell.group(1)
+    row = _story_macro()
+    # One story serves every ranked-item list, and its actions carry the control.
+    actions = re.search(r'<div class="story-actions">(.*?)</div>', row, re.DOTALL)
+    assert actions is not None
+    assert '{%- set item = story %}{% include "_deep_read_action.html" %}' in actions.group(1)
     for template_name in ("dashboard.html", "channel_editorial.html", "archive.html"):
         template = (_TEMPLATES_DIR / template_name).read_text()
         assert '{% import "_reading_macros.html" as rd with context %}' in template, template_name
-        assert "rd.story_row(" in template, template_name
-        # The action is an ordinary link in its own column everywhere: no per-surface variant.
+        assert "rd.story_item(" in template, template_name
+        # The action is an ordinary link in the same place everywhere: no per-surface variant.
         assert "deep_read_variant" not in template, template_name
     assert "deep_read_variant" not in row
     # Highlighted and folded Channel stories are the same row, one call per section.
     channel = (_TEMPLATES_DIR / "channel_editorial.html").read_text()
-    assert channel.count("rd.story_row(") == 2
+    assert channel.count("rd.story_item(") == 2
     for gone in ("_item_card.html", "_folded_item.html"):
         assert not (_TEMPLATES_DIR / gone).exists(), gone
 
@@ -254,14 +259,14 @@ def test_action_partial_hidden_fields_are_allowlisted_and_never_a_free_text_url(
 
 def test_dashboard_row_action_sits_outside_the_summary_link():
     # The home page's rows are the shared story row.
-    assert "rd.story_row(" in (_TEMPLATES_DIR / "dashboard.html").read_text()
-    row = _story_row_macro()
-    summary_cell = re.search(r'<td class="c-sum">(.*?)</td>', row, re.DOTALL)
-    assert summary_cell is not None
-    assert "_deep_read_action.html" not in summary_cell.group(1), (
+    assert "rd.story_item(" in (_TEMPLATES_DIR / "dashboard.html").read_text()
+    row = _story_macro()
+    title_link = re.search(r'<a class="story-title".*?</a>', row, re.DOTALL)
+    assert title_link is not None
+    assert "_deep_read_action.html" not in title_link.group(0), (
         "the deep-read action must be a sibling of the summary link, never nested inside it"
     )
-    assert row.index('<td class="c-sum">') < row.index('{% include "_deep_read_action.html" %}')
+    assert row.index('<a class="story-title"') < row.index('{% include "_deep_read_action.html" %}')
 
 
 def test_folded_item_action_sits_outside_the_title_link(conn, authed_client):
@@ -280,7 +285,7 @@ def test_folded_item_action_sits_outside_the_title_link(conn, authed_client):
     assert resp.status_code == 200
     folded_section = resp.text[resp.text.index('<section class="chan-sec" id="more"'):]
     row = re.search(
-        rf'<tr class="kb-row" id="story-{folded_id}".*?</tr>', folded_section, re.DOTALL)
+        rf'<li class="story kb-row" id="story-{folded_id}".*?</li>', folded_section, re.DOTALL)
     assert row is not None
     title_link = re.search(r"<a [^>]*data-kb-open>(.*?)</a>", row.group(0), re.DOTALL)
     assert title_link is not None
@@ -291,9 +296,9 @@ def test_folded_item_action_sits_outside_the_title_link(conn, authed_client):
 
 
 def test_channel_item_action_follows_the_age_in_the_metadata_row():
-    row = _story_row_macro()
-    age_index = row.index('<td class="c-age"')
-    ops_index = row.index('<td class="c-ops">')
+    row = _story_macro()
+    age_index = row.index("{{ story.age }}")
+    ops_index = row.index('<div class="story-actions">')
     action_include_index = row.index('{% include "_deep_read_action.html" %}')
     assert age_index < ops_index < action_include_index
     assert "deep_read_variant" not in row
@@ -316,8 +321,8 @@ def test_brief_page_ready_state_has_conclusion_first_heading_and_all_required_se
     assert resp.status_code == 200
     text = resp.text
     assert '<h1 id="deep-read-heading">s</h1>' in text
-    # The running head is the way back: the chapter the brief came from, then the brief itself.
-    assert '<a href="/">1 Featured</a>' in text
+    # The running head is the way back: the page the brief came from, then the brief itself.
+    assert '<a href="/">Featured</a>' in text
     assert '<span aria-current="page">Deep read</span>' in text
     assert "<span>Source: r/x</span>" in text
     assert (
@@ -329,15 +334,15 @@ def test_brief_page_ready_state_has_conclusion_first_heading_and_all_required_se
         text, re.DOTALL)
     assert article is not None
     body = article.group(1)
-    # Conclusion first: the bottom line is the first heading, answered right beneath it. Each
-    # section is numbered under the chapter the brief sits in, and a list counts its items.
-    assert re.findall(r'<h2 id="(brief-[a-z-]+)"><span class="no">([0-9.]+)</span><span>(.*?)</span>', body) == [
-        ("brief-bottom-line", "1.1", "Bottom line"),
-        ("brief-findings", "1.2", "Key findings"),
-        ("brief-why", "1.3", "Why it matters"),
+    # Conclusion first: the bottom line is the first heading, answered right beneath it, and a
+    # list counts its items.
+    assert re.findall(r'<h2 id="(brief-[a-z-]+)"><span>(.*?)</span>', body) == [
+        ("brief-bottom-line", "Bottom line"),
+        ("brief-findings", "Key findings"),
+        ("brief-why", "Why it matters"),
     ]
     assert re.search(
-        r'<h2 id="brief-bottom-line"><span class="no">1\.1</span><span>Bottom line</span></h2>\s*'
+        r'<h2 id="brief-bottom-line"><span>Bottom line</span></h2>\s*'
         r'<p class="answer">Rates fell by 25 basis points\.</p>', body)
     assert '<span class="tools"><span class="desk-state nw">2 items</span></span></h2>' in body
     assert "<ol><li>Inflation cooled</li><li>Wage growth held</li></ol>" in body
@@ -347,22 +352,13 @@ def test_brief_page_ready_state_has_conclusion_first_heading_and_all_required_se
         r'<aside class="nb-side" aria-label="Important figures">(.*?)</aside>', text, re.DOTALL)
     assert side is not None
     assert (
-        '<h2><span class="no">1.4</span><span>Important figures</span>'
+        '<h2><span>Important figures</span>'
         '<span class="tools">1 item</span></h2>'
     ) in side.group(1)
     assert '<ul class="figs"><li><b>25bp</b><span>rate cut</span></li></ul>' in side.group(1)
-    assert '<h2><span class="no">1.5</span><span>Source</span></h2>' in side.group(1)
+    assert '<h2><span>Source</span></h2>' in side.group(1)
     assert "Generated" in side.group(1)
-    assert text.count("<h2") == 5
-    # The rail lists the brief's sections under its chapter.
-    for number, label, anchor in (
-        ("1.1", "Bottom line", "#brief-bottom-line"),
-        ("1.2", "Key findings", "#brief-findings"),
-        ("1.3", "Why it matters", "#brief-why"),
-        ("1.4", "Important figures", "#brief-figures"),
-        ("1.5", "Source", "#brief-source"),
-    ):
-        assert f'<a href="{anchor}"><span class="no">{number}</span><span>{label}</span></a>' in text
+    assert text.split("<main", 1)[1].count("<h2") == 5
 
 
 def test_brief_page_pending_state_uses_structural_skeleton_not_a_spinner(conn, client):
@@ -395,7 +391,7 @@ def test_brief_page_omits_empty_limitations_section(conn, client):
 
     assert resp.status_code == 200
     assert "<b>Limitations</b>" not in resp.text
-    assert '<h2 id="brief-why"><span class="no">1.3</span><span>Why it matters</span></h2>' in resp.text
+    assert '<h2 id="brief-why"><span>Why it matters</span></h2>' in resp.text
 
 
 @pytest.mark.parametrize("state", ["pending", "processing", "failed"])
@@ -460,19 +456,16 @@ def test_an_unfinished_brief_previews_with_the_story_summary(conn, client):
 
 
 @pytest.mark.parametrize(
-    ("query", "chapter"),
+    ("query", "current"),
     [
-        ("?origin=channel&channel_id={channel_id}", "3"),
-        ("?origin=archive", "4"),
-        ("?origin=dashboard", "1"),
-        ("", "1"),
+        ("?origin=channel&channel_id={channel_id}", "/channels/{channel_id}"),
+        ("?origin=archive", "/archive"),
+        ("?origin=dashboard", "/"),
+        ("", "/"),
     ],
 )
-def test_brief_sections_are_numbered_under_the_chapter_it_was_opened_from(
-    conn, client, query, chapter
-):
+def test_a_brief_is_filed_under_the_page_it_was_opened_from(conn, client, query, current):
     _, c = conn
-    # The rail reads 1 Featured, 2 Finance, 3 Tech (the story's Channel), 4 Archive.
     create_channel(c, "Finance", "economic news")
     channel_id, item_id = _create_ranked_item(c, channel_name="Tech")
     request_deep_read(c, item_id, _NOW)
@@ -481,31 +474,30 @@ def test_brief_sections_are_numbered_under_the_chapter_it_was_opened_from(
     resp = client.get(f"/items/{item_id}/brief" + query.format(channel_id=channel_id))
 
     assert resp.status_code == 200
-    assert [number for number, _, _ in resp.context["toc_sections"]] == [
-        f"{chapter}.{section}" for section in range(1, 6)
-    ]
-    assert f'<h2 id="brief-bottom-line"><span class="no">{chapter}.1</span>' in resp.text
-    assert (
-        f'<a href="#brief-source"><span class="no">{chapter}.5</span><span>Source</span></a>'
-    ) in resp.text
+    href = current.format(channel_id=channel_id)
+    nav = resp.text[resp.text.index('<nav class="nav"'):]
+    nav = nav[:nav.index("</nav>")]
+    # That page is marked in the navigation, and the breadcrumb leads back to it.
+    assert re.findall(r'<a href="([^"]+)" aria-current="true">', nav) == [href]
+    crumbs = re.search(r'<nav class="crumbs".*?</nav>', resp.text, re.DOTALL).group(0)
+    assert f'<a href="{href}">' in crumbs
 
 
 @pytest.mark.parametrize(
-    ("is_owner", "state", "query", "number", "word"),
+    ("is_owner", "state", "query", "word"),
     [
         # The Owner can start a brief that was never requested; to a reader it is unavailable.
-        (True, "not_requested", "?origin=channel&channel_id={channel_id}", "2.1", "Not started"),
-        (False, "not_requested", "", "1.1", "Unavailable"),
-        (True, "failed", "?origin=archive", "3.1", "Failed"),
-        (True, "pending", "?origin=channel&channel_id={channel_id}", "2.1", "Queued"),
-        (False, "processing", "", "1.1", "Being written"),
+        (True, "not_requested", "?origin=channel&channel_id={channel_id}", "Not started"),
+        (False, "not_requested", "", "Unavailable"),
+        (True, "failed", "?origin=archive", "Failed"),
+        (True, "pending", "?origin=channel&channel_id={channel_id}", "Queued"),
+        (False, "processing", "", "Being written"),
     ],
 )
-def test_a_brief_that_is_not_ready_is_one_numbered_status_section(
-    conn, client, authed_client, is_owner, state, query, number, word
+def test_a_brief_that_is_not_ready_is_one_status_section(
+    conn, client, authed_client, is_owner, state, query, word
 ):
     _, c = conn
-    # The rail reads 1 Featured, 2 Tech (the story's Channel), 3 Archive.
     channel_id, item_id = _create_ranked_item(c)
     if state != "not_requested":
         request_deep_read(c, item_id, _NOW)
@@ -520,12 +512,6 @@ def test_a_brief_that_is_not_ready_is_one_numbered_status_section(
     poll = reader.get(f"/items/{item_id}/brief/status{query}")
 
     assert page.status_code == poll.status_code == 200
-    # The section is numbered under the brief's chapter and listed in the rail, in place of a
-    # finished brief's five.
-    assert page.context["toc_sections"] == [(number, "Deep read", "#deep-read-status")]
-    assert (
-        f'<a href="#deep-read-status"><span class="no">{number}</span><span>Deep read</span></a>'
-    ) in page.text
     assert 'id="brief-bottom-line"' not in page.text
     headings = []
     for response in (page, poll):
@@ -537,8 +523,8 @@ def test_a_brief_that_is_not_ready_is_one_numbered_status_section(
         )
         assert section is not None
         attributes, heading, body = section.groups()
-        # Its one heading, first in it, carries the number and the state in words.
-        assert f'<span class="no">{number}</span><span>Deep read</span>' in heading
+        # Its one heading, first in it, carries the state in words.
+        assert '<span>Deep read</span>' in heading
         assert f'<span class="desk-state nw">{word}</span>' in heading
         assert "<h2" not in body
         # Only a brief still being written polls for its state.
@@ -556,12 +542,9 @@ def test_brief_figures_heading_has_no_count_without_figures(conn, client):
 
     resp = client.get(f"/items/{item_id}/brief")
 
-    # The section keeps its number and its place in the rail, and says there is nothing to count.
-    assert '<h2><span class="no">1.4</span><span>Important figures</span></h2>' in resp.text
+    # The section stays and says there is nothing to count.
+    assert '<h2><span>Important figures</span></h2>' in resp.text
     assert "No notable figures in this article." in resp.text
-    assert (
-        '<a href="#brief-figures"><span class="no">1.4</span><span>Important figures</span></a>'
-    ) in resp.text
 
 
 def test_brief_page_not_requested_offers_generation_to_owner_only(conn, authed_client, client):
@@ -572,7 +555,7 @@ def test_brief_page_not_requested_offers_generation_to_owner_only(conn, authed_c
     owner_resp = authed_client.get(f"/items/{item_id}/brief")
     anon_resp = client.get(f"/items/{item_id}/brief")
 
-    owner_controls = '<div class="adm-actions" role="group" aria-label="Deep read owner controls">'
+    owner_controls = '<div class="page-actions" role="group" aria-label="Deep read owner controls">'
     start_form = f'<form method="post" action="/items/{item_id}/deep-read">'
     assert owner_controls in owner_resp.text
     assert start_form in owner_resp.text
@@ -639,38 +622,35 @@ def test_deep_read_brief_page_reuses_the_status_partial_for_non_ready_states():
 # ============================================================================
 
 def test_css_defines_deep_read_responsive_layout_and_target_sizes():
-    css = (_STATIC_DIR / "admin.css").read_text()
+    css = _css("reading")
 
     # Mid widths: the brief's side column (figures and source) drops below the text.
-    mid = _css_block(css, "@container adm (max-width:1180px)")
+    mid = _css_block(css, "@container page (max-width:60rem)")
     assert ".nb{grid-template-columns:minmax(0,1fr)}" in mid
-    assert ".nb-side{position:static;margin-top:28px}" in mid
+    assert ".nb-side{position:static}" in mid
 
-    # Narrow screens: a story's summary takes the whole line and its deep-read action wraps
-    # beneath it; a failed brief's retry drops under the explanation.
-    narrow = _css_block(css, "@container adm (max-width:880px)")
-    assert ".tbl-feed .c-sum{flex:1 1 100%;min-width:0}" in narrow
-    assert ".tbl-feed .c-ops{width:auto;font-size:.78rem}" in narrow
-    assert ".note-row{grid-template-columns:1fr}" in narrow
-    assert ".note-act{justify-content:flex-start;padding-top:0}" in narrow
+    # A story's facts and its actions wrap onto lines of their own when they do not fit.
+    assert "flex-wrap:wrap" in _css_rule(css, ".story-foot")
+    assert "flex-wrap:wrap" in _css_rule(css, ".story-actions")
 
-    # Buttons and toggles keep a target of at least 24px.
-    assert "min-height:32px" in _css_rule(css, ".btn")
-    assert "min-height:26px" in _css_rule(css, ".btn-sm")
-    assert "min-height:26px" in _css_rule(css, ".tg")
-
-    # The deep-read action reads as the datasheet's link, in the sheet's own font.
-    chip = _css_rule(css, ".adm .deep-read-chip")
-    assert "color:var(--link)" in chip
-    assert "font:inherit" in chip
+    # Buttons keep a target of at least 24px, and 44px on a touch screen.
+    assert "width:1.5rem;height:1.5rem" in _css_rule(css, ".rd")
+    assert "width:1.75rem;height:1.75rem" in _css_rule(css, ".vote-btn")
+    assert "min-height:1.75rem" in _css_rule(css, ".deep-read-chip")
+    touch = _css_block(css, "@media (pointer:coarse)")
+    assert ".rd,.vote-btn{width:2.75rem;height:2.75rem}" in touch
+    assert re.search(r"\.deep-read-chip,[^{]*\{min-height:2\.75rem", touch)
+    assert "min-height:var(--h)" in _css_rule(_css("components"), ".btn")
+    assert "@media (pointer:coarse){:root{--h:2.75rem;--h-sm:2.75rem}}" in _css("tokens")
 
 
 def test_css_avoids_gradients_and_inline_styles_in_deep_read_rules():
-    css = (_STATIC_DIR / "admin.css").read_text()
-    # The datasheet is flat throughout, the deep-read rules included.
-    assert ".adm .deep-read-chip{" in css
-    assert ".brief-body .answer{" in css
-    assert "gradient(" not in css
+    css = _css("reading")
+    assert ".deep-read-chip{" in css
+    assert ".answer{" in css
+    # No page is decorated with a gradient, whichever stylesheet it reads.
+    for sheet in _STATIC_DIR.glob("*.css"):
+        assert "gradient(" not in sheet.read_text(), sheet.name
     for template_name in (
         "_deep_read_action.html", "_deep_read_status.html", "deep_read_brief.html"
     ):
@@ -678,11 +658,11 @@ def test_css_avoids_gradients_and_inline_styles_in_deep_read_rules():
 
 
 def test_skeleton_animation_is_covered_by_reduced_motion_override():
-    css = (_STATIC_DIR / "admin.css").read_text()
+    css = _css("components")
     status = (_TEMPLATES_DIR / "_deep_read_status.html").read_text()
     assert '<div class="skel brief-skel" aria-hidden="true">' in status
-    assert "animation:skel " in _css_rule(css, ".skel span")
-    assert "@keyframes skel{" in css
+    assert "animation:breathe " in _css_rule(css, ".skel span")
+    assert "@keyframes breathe{" in css
     reduced_motion = _css_block(css, "@media (prefers-reduced-motion:reduce)")
-    assert ".skel span{animation:none}" in reduced_motion
-    assert ".adm *{transition:none!important}" in reduced_motion
+    assert "animation-duration:.01ms!important" in reduced_motion
+    assert "transition-duration:.01ms!important" in reduced_motion

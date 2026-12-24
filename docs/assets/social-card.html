@@ -1,78 +1,90 @@
 <!DOCTYPE html>
-<!-- The Beehive social card: a reading page set larger, styled by the site's own admin.css with
-     synthetic stories. Re-render both sizes from the repository root whenever the reading design
-     changes (see DESIGN.md, Brand Assets):
+<!-- The Beehive social card: the home page set larger, styled by the site's own stylesheets with
+     synthetic stories. Render both sizes again from the repository root whenever the reading
+     design changes (see DESIGN.md, Brand assets):
 
-       npx playwright@1.63.0-alpha-2026-08-05 screenshot --viewport-size="1280, 640" --wait-for-timeout=500 \
+       npx playwright screenshot --viewport-size="1280, 640" --wait-for-timeout=500 \
          "file://$PWD/docs/assets/social-card.html" docs/assets/github-social-preview.png
-       npx playwright@1.63.0-alpha-2026-08-05 screenshot --viewport-size="1200, 630" --wait-for-timeout=500 \
+       npx playwright screenshot --viewport-size="1200, 630" --wait-for-timeout=500 \
          "file://$PWD/docs/assets/social-card.html" src/beehive/web/static/social-card.png
 
      The first is the README hero and the GitHub social preview, the second the site's og:image. -->
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8">
-<link rel="stylesheet" href="../../src/beehive/web/static/admin.css">
+<link rel="stylesheet" href="../../src/beehive/web/static/tokens.css">
+<link rel="stylesheet" href="../../src/beehive/web/static/components.css">
+<link rel="stylesheet" href="../../src/beehive/web/static/reading.css">
 <style>
-  /* The card is a real reading page, set larger: the rail, the running head, the page head with
-     the product's line as its h1, and the first channel section of the desk. */
   html,body{height:100%;overflow:hidden}
-  .card .adm-shell{height:100vh;min-height:0;overflow:hidden}
-  .card .adm-toc{height:100vh}
-  .card .adm-main{overflow:hidden}
-  .card .adm-page{height:calc(100vh - 32px);overflow:hidden}
-  .card .adm-head{margin-top:18px}
-  .card h1{max-width:15.5em;font-size:52px;line-height:1.08;letter-spacing:-.022em;text-wrap:balance}
-  .card .lede{max-width:40em;margin-top:14px;color:var(--ink-2);font-size:19px;line-height:1.45}
-  .card .lede-meta{margin-top:8px;font-size:14px}
-  .card .desk-sec h2{margin-top:46px}
+  .card .main{padding:3rem 3.25rem 0}
+  .card h1{max-width:13em;font-size:3.25rem;font-weight:700;line-height:1.1;letter-spacing:-.025em}
+  .card .lede{max-width:none;margin:1rem 0 0;font-size:1.25rem}
+  .card .desk{display:block;margin-top:2.5rem}
+  .card .story-original{display:none}
 </style>
 </head>
-<body class="adm page-reading card">
-<div class="adm-shell">
-  <aside class="adm-toc">
-    <span class="adm-brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 20.2 7.4v9.2L12 21.2 3.8 16.6V7.4Z"/></svg>Beehive<span>Reading</span></span>
-    <nav>
-      <ol class="toc">
-        <li><a aria-current="page"><span class="no">1</span><span>Featured</span><span><span class="toc-n">14</span></span></a></li>
-        <li><a><span class="no">2</span><span>Global Markets</span><span></span></a></li>
-        <li><a><span class="no">3</span><span>AI &amp; Software</span><span></span></a></li>
-        <li><a><span class="no">4</span><span>New Zealand</span><span></span></a></li>
-        <li><a><span class="no">5</span><span>Personal Finance NZ</span><span></span></a></li>
-        <li><a><span class="no">6</span><span>Outdoor Gear Clearance</span><span></span></a></li>
-        <li><a><span class="no">7</span><span>Auctions</span><span></span></a></li>
-        <li><a><span class="no">8</span><span>Archive</span><span></span></a></li>
-      </ol>
+<body class="app page-reading card">
+<div class="shell">
+  <aside class="sidebar">
+    <div class="sidebar-top"><span class="brand"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8 21 6.9v10.2l-9 5.1-9-5.1V6.9Z"/></svg><span>Beehive</span></span></div>
+    <nav class="nav">
+      <ul>
+        <li><a aria-current="page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8"/><path d="M15 18h-5"/><path d="M10 6h8v4h-8V6Z"/></svg><span class="nav-text">Featured</span><span class="nav-n"></span></a></li>
+        <li><a><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span class="nav-text">Search</span><span class="nav-n"></span></a></li>
+        <li><a><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg><span class="nav-text">Archive</span><span class="nav-n"></span></a></li>
+      </ul>
+      <h2 class="nav-label">Channels</h2>
+      <ul>
+        <li><a><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span class="nav-text">AI &amp; Software</span><span class="nav-n"></span></a></li>
+        <li><a><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span class="nav-text">New Zealand</span><span class="nav-n"></span></a></li>
+        <li><a><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg><span class="nav-text">Global Markets</span><span class="nav-n"></span></a></li>
+        <li><a><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg><span class="nav-text">Outdoor Gear Clearance</span><span class="nav-n"></span></a></li>
+        <li><a><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/></svg><span class="nav-text">Auctions</span><span class="nav-n"></span></a></li>
+      </ul>
     </nav>
   </aside>
-  <main class="adm-main">
-    <div class="adm-page">
-      <div class="adm-run"><nav><span>1 Featured</span></nav><span>Self-hosted · MIT licensed</span></div>
-      <div class="adm-head">
-        <div>
-          <h1>Turn noisy feeds into a focused daily brief.</h1>
-          <p class="lede">Self-hosted intelligence for the topics you actually care about.</p>
-          <p class="adm-meta lede-meta">Interest-aware · AI-ranked · Concise</p>
-        </div>
-      </div>
-      <section class="desk-sec">
-        <h2><span class="no">1.1</span><span>Global Markets</span>
-          <span class="tools"><span class="desk-state nw">4 in 3 days</span><span class="desk-state nw">3 unread</span><span class="btn btn-sm">Open channel</span></span></h2>
-        <div class="tbl-wrap"><table class="tbl tbl-feed">
-          <thead><tr><th class="c-rd"></th><th class="c-score">Score</th><th>Summary</th><th>Source</th><th>Time</th><th class="c-ops"></th></tr></thead>
-          <tbody>
-            <tr><td class="c-rd"><span class="rd"></span></td><td class="c-score"><span class="score is-high">96</span></td>
-              <td class="c-sum"><a>Federal Reserve signals a patient approach to the next rate decision.</a><small>Fed officials see no rush to move rates as inflation cools</small></td>
-              <td class="c-src">Market Wire</td><td class="c-age">10 minutes ago</td><td class="c-ops"><div class="deep-read-action"><a class="deep-read-chip">Open brief</a></div></td></tr>
-            <tr><td class="c-rd"><span class="rd"></span></td><td class="c-score"><span class="score">88</span></td>
-              <td class="c-sum"><a>Large-cap technology shares retreat as earnings expectations reset.</a><small>Tech giants slip as investors reprice earnings</small></td>
-              <td class="c-src">Ledger Daily</td><td class="c-age">1 hour ago</td><td class="c-ops"><div class="deep-read-action"><a class="deep-read-chip">Deep read</a></div></td></tr>
-            <tr><td class="c-rd"><span class="rd"></span></td><td class="c-score"><span class="score">72</span></td>
-              <td class="c-sum"><a>Energy shares outperform while broader earnings forecasts hold steady.</a><small>Energy leads as forecasts stay put</small></td>
-              <td class="c-src">Market Wire</td><td class="c-age">3 hours ago</td><td class="c-ops"><div class="deep-read-action"><a class="deep-read-chip">Deep read</a></div></td></tr>
-          </tbody>
-        </table></div>
-      </section>
+  <main class="main">
+    <h1>Turn noisy feeds into a focused daily brief.</h1>
+    <p class="lede">Self-hosted intelligence for the topics you actually care about.</p>
+    <div class="desk">
+    <section class="desk-sec">
+      <header class="desk-head">
+        <h2>AI &amp; Software</h2>
+        <p class="desk-state"><span>9 in 24 hours</span><span>8 unread</span></p>
+        <span class="desk-more">Open channel</span>
+      </header>
+      <ol class="feed">
+<li class="story kb-row">
+  <span class="story-read"><span class="rd"></span></span><div class="story-score"><span class="score is-high">96</span></div>
+  <div class="story-main">
+    <a class="story-title">Speculative decoding lifts consumer GPU throughput 3.1 times with no measurable loss in quality.</a><p class="story-original">Speculative decoding at the edge: 3.1x throughput on commodity GPUs</p><p class="why">Cuts inference cost directly and ships reproducible benchmarks.</p>
+    <div class="story-foot">
+      <p class="story-meta"><span>engineering.example.com</span><span class="nw">1 hour ago</span></p>
+    </div>
+    <details class="cmt"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Top comment</summary><p>The maintainer notes that 3.1x is at batch size 1; at batch size 8 it is about 1.7x.</p></details>
+  </div>
+</li>
+<li class="story kb-row">
+  <span class="story-read"><span class="rd"></span></span><div class="story-score"><span class="score is-high">93</span></div>
+  <div class="story-main">
+    <a class="story-title">The new database beta turns on asynchronous I/O and scans up to 2.4 times faster.</a><p class="story-original">Database beta ships asynchronous I/O by default</p>
+    <div class="story-foot">
+      <p class="story-meta"><span>HN · Top · 484 points · 343 comments</span><span class="nw">2 hours ago</span></p>
+    </div>
+  </div>
+</li>
+<li class="story kb-row">
+  <span class="story-read"><span class="rd"></span></span><div class="story-score"><span class="score is-high">91</span></div>
+  <div class="story-main">
+    <a class="story-title">One machine handled 4,000 writes a second for a year; backups and locks were the hard parts.</a><p class="story-original">A year of running SQLite in production</p>
+    <div class="story-foot">
+      <p class="story-meta"><span>engineering.example.com</span><span class="nw">4 hours ago</span></p>
+    </div>
+  </div>
+</li>
+      </ol>
+    </section>
     </div>
   </main>
 </div>

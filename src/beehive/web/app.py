@@ -32,6 +32,7 @@ from beehive.web.deps import same_site_page
 from beehive.web.formatting import format_count, short_time_label
 from beehive.web.images import image_srcset, sized_image_url
 from beehive.web.readiness import check_readiness
+from beehive.web.shell import chosen_theme
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -98,8 +99,8 @@ def _localization_context(request: Request) -> dict:
     is_owner mirrors request.state.is_owner, stashed by deps.py's _get_valid_session on every
     request that depends on require_admin_session or get_optional_session (every page in the
     app except the unmatched-route 404 handler, which never runs dependencies at all -- hence
-    the getattr default of False there). The reading rail's footer is gated on this single flag,
-    so the Owner's links never appear for an anonymous visitor on any page."""
+    the getattr default of False there). The navigation is gated on this single flag, so
+    the Owner's links never appear for an anonymous visitor on any page."""
     localizer = request.state.localizer
     is_owner = getattr(request.state, "is_owner", False)
     research_unread_count = 0
@@ -122,6 +123,7 @@ def _localization_context(request: Request) -> dict:
         "watch_failure_count": watch_failure_count,
         "reading_action": reading_action,
         "public_origin": _public_origin(request),
+        "theme": chosen_theme(request),
     }
 
 

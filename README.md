@@ -1,7 +1,7 @@
 # Beehive
 
 <p align="center">
-  <img src="docs/assets/github-social-preview.png" alt="Beehive: turn noisy feeds into a focused daily brief. A dark reading page with a channel's top stories, ranked and scored." width="100%">
+  <img src="docs/assets/github-social-preview.png" alt="Beehive: turn noisy feeds into a focused daily brief. A channel's top stories, each with its score and a one-line summary." width="100%">
 </p>
 
 Beehive is a self-hosted app for people who follow more news, online stores and auctions than they
@@ -33,9 +33,9 @@ or server, for one person, and uses your GitHub Copilot account for the AI.
 - **Use your language.** Pages, emails and summaries in English, Simplified Chinese, Japanese,
   Korean, Spanish, French or German.
 
-<img src="docs/assets/dashboard-product.png" alt="The Beehive home page: a section for each channel with its top stories, their scores and one-line summaries" width="100%">
+<img src="docs/assets/dashboard-product.png" alt="The Beehive home page: the best story first, then a section for each channel with scores and one-line summaries" width="100%">
 
-<img src="docs/assets/channel-monitor.png" alt="A store monitor channel: live listings with price, discount, AI score and the reason each one matched" width="100%">
+<img src="docs/assets/channel-monitor.png" alt="A store monitor channel: a gallery of live listings with their prices, discounts and price drops, and filters above" width="100%">
 
 The screenshots use made-up data.
 

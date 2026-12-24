@@ -481,8 +481,8 @@ def test_monitor_panel_filters_sorts_and_renders_safe_change_badges(conn, client
 
     assert response.status_code == 200
     assert response.template.name == "channel_monitor.html"
-    # The Channel is its own chapter of the reading shell, labelled with its kind.
-    assert '<body class="adm page-reading">' in response.text
+    # The Channel is the current page in the navigation, labelled with its kind.
+    assert '<body class="app page-reading">' in response.text
     assert f'<a href="/channels/{channel_id}" aria-current="page">' in response.text
     assert '<span class="nw">Monitor</span>' in response.text
     assert "Beta Jacket" in response.text
@@ -878,22 +878,16 @@ def test_tracker_panel_groups_watched_deadlines_and_history_without_duplicates(
 
     assert response.status_code == 200
     assert response.template.name == "channel_tracker.html"
-    assert '<body class="adm page-reading">' in response.text
+    assert '<body class="app page-reading">' in response.text
     assert '<span class="nw">Tracker</span>' in response.text
-    # Each group is a numbered section, listed under the Channel's chapter in the rail.
-    for number, key, heading in (
-        ("2.1", "watched", "Watched"),
-        ("2.2", "ending", "Ending within 24 hours"),
-        ("2.3", "upcoming", "Closes later or has no deadline"),
-        ("2.4", "history", "Permanent history"),
+    # Each group is a section under its own heading.
+    for key, heading in (
+        ("watched", "Watched"),
+        ("ending", "Ending within 24 hours"),
+        ("upcoming", "Closes later or has no deadline"),
+        ("history", "Permanent history"),
     ):
-        assert (
-            f'<a href="#{key}"><span class="no">{number}</span><span>{heading}</span></a>'
-            in response.text
-        )
-        assert f'<span class="no">{number}</span><span>{heading}</span>' in _section(
-            response.text, key
-        )
+        assert f"<span>{heading}</span>" in _section(response.text, key)
     page = response.context["page"]
     assert [item.id for item in page.watched] == [watched_id]
     assert watched_id not in {
@@ -904,7 +898,7 @@ def test_tracker_panel_groups_watched_deadlines_and_history_without_duplicates(
     watched = _row(_section(response.text, "watched"), f"lot-{watched_id}")
     assert "Current bid: NZD 50" in watched
     assert f'hx-post="/items/{watched_id}/watch"' in watched
-    assert '<button class="tg tg-watch" type="submit" aria-pressed="true"' in watched
+    assert '<button class="btn btn-sm watch-btn" type="submit" aria-pressed="true"' in watched
     history = _section(response.text, "history")
     assert "Closed grinder" in history
     assert 'id="lot-' in history and 'is-closed' in history
@@ -935,7 +929,7 @@ def test_tracker_watch_htmx_returns_generic_control_fragment(conn, authed_client
     assert response.status_code == 200
     assert response.template.name == "_tracker_watch_control.html"
     assert f'hx-post="/items/{item_id}/watch"' in response.text
-    assert '<button class="tg tg-watch" type="submit" aria-pressed="true"' in response.text
+    assert '<button class="btn btn-sm watch-btn" type="submit" aria-pressed="true"' in response.text
     # Just the control: no row around it.
     assert response.text.lstrip().startswith('<form class="watch"')
     assert response.text.count("<form") == 1

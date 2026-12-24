@@ -190,7 +190,7 @@ def test_a_saved_model_that_left_the_list_is_flagged(client, db_path):
     assert ("gpt-5.6-sol is no longer offered, so AI work uses the default, Claude Haiku 4.5, "
             "until you choose another model.") in row
     assert '<option value="claude-haiku-4.5" selected>' in row
-    assert re.search(r'<span>Global settings</span><span id="toc-count-settings"><span class="toc-count"', page)
+    assert re.search(r'<span class="nav-text">Global settings</span><span id="nav-count-settings" class="nav-n"><span class="badge badge-attention"', page)
 
 
 def test_a_model_from_the_refreshed_list_can_be_saved(client, db_path):
@@ -202,18 +202,21 @@ def test_a_model_from_the_refreshed_list_can_be_saved(client, db_path):
     assert _with_conn(db_path, lambda conn: choose_model(conn).saved) == "brand-new-9"
     page = client.get("/admin/?tab=settings").text
     assert '<option value="brand-new-9" selected>' in _model_row(page)
-    assert not re.search(r'<span>Global settings</span><span id="toc-count-settings"><span class="toc-count"', page)
+    assert not re.search(r'<span class="nav-text">Global settings</span><span id="nav-count-settings" class="nav-n"><span class="badge badge-attention"', page)
 
 
 def test_state_modifiers_restyle_the_sentence_marks_too():
-    """.st-line sets a default square; every state modifier must come after it to win."""
+    """.st-line sets a default dot; every state modifier must come after it to win."""
     from pathlib import Path
 
     import beehive.web
 
-    css = (Path(beehive.web.__file__).parent / "static" / "admin.css").read_text()
-    base = css.index(".st-line::before{")
-    for modifier in (".st-paused::before", ".st-error::before", ".st-never::before", ".st-busy::before"):
+    css = (Path(beehive.web.__file__).parent / "static" / "components.css").read_text()
+    base = css.index(".st::before,.st-line::before{")
+    for modifier in (
+        ":is(.st-never,.st-paused)::before{", ".st-error::before{", ".st-busy::before{",
+        ":is(.st-warn,.st-stale)::before{",
+    ):
         assert css.index(modifier) > base, modifier
 
 
