@@ -1,4 +1,4 @@
-{#- The brief while it is being written, or why it could not be: one numbered section whose
+{#- The brief while it is being written, or why it could not be: one section whose
     heading carries the state. A pending brief polls, and each poll re-renders the whole section,
     heading included, so its state never goes stale; the status route answers a finished one with
     HX-Redirect to the full page. Terminal states do not poll. -#}
@@ -17,11 +17,11 @@
   {% if brief %}
   <p id="deep-read-status-h"><b>{{ state }}</b> · {{ t('web.deep_read.saved_brief_notice') }}</p>
   {% else %}
-  <h2 id="deep-read-status-h"><span class="no">{{ sec.status }}</span><span>{{ t('web.deep_read.eyebrow') }}</span><span class="tools"><span class="desk-state nw">{{ state }}</span></span></h2>
+  <h2 id="deep-read-status-h"><span>{{ t('web.deep_read.eyebrow') }}</span><span class="tools"><span class="desk-state nw">{{ state }}</span></span></h2>
   {% endif %}
   {% if is_pending %}
   {% if not brief %}
-  <p class="adm-lede">{{ t('web.deep_read.pending_body') }}</p>
+  <p class="lede">{{ t('web.deep_read.pending_body') }}</p>
   <div class="skel brief-skel" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
   {% endif %}
   <p class="sr-only">{{ state }}</p>

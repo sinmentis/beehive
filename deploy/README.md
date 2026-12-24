@@ -496,7 +496,7 @@ Channel's Sources show the error in the admin. A job that runs past its lane's l
 for a fetch or rule batch, 30 for a deep read, an email pass or the clean-up, 15 for reminders)
 makes the worker hand back its claims and exit, and systemd restarts it. The stuck job's own claim
 counts as a failed try: a "Fetch now" request is dropped after three tries, and
-a deep read is marked failed so it can be retried from its page. The admin's **System** chapter
+a deep read is marked failed so it can be retried from its page. The admin's **System** page
 shows when the worker last checked in, what is waiting, and any lane that has been busy for too
 long.
 

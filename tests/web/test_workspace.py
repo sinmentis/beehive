@@ -154,19 +154,19 @@ def _cited_item_id(c, session_id: int) -> int:
 # ============================================================================
 
 @pytest.mark.parametrize("path", ["/research", "/research/new", "/watchlist"])
-def test_workspace_pages_use_the_workspace_rail_in_the_admin_datasheet(conn, authed_client, path):
+def test_workspace_pages_share_the_one_navigation(conn, authed_client, path):
     page = authed_client.get(path)
     assert page.status_code == 200
-    assert "Workspace direction contract" in page.text
-    assert "/static/admin.css" in page.text and "/static/beehive.css" not in page.text
-    rail = page.text[page.text.index('<ol class="toc">'):page.text.index("</nav>")]
-    assert 'href="/research"' in rail and 'href="/watchlist"' in rail
-    assert "/admin/?tab=" not in rail
-    foot = page.text[page.text.index('<div class="adm-toc-foot">'):]
+    assert '<body class="app page-workspace">' in page.text
+    nav = page.text[page.text.index('<nav class="nav"'):]
+    nav = nav[:nav.index("</nav>")]
+    assert 'href="/research"' in nav and 'href="/watchlist"' in nav and 'href="/archive"' in nav
+    assert "/admin/?tab=" not in nav
+    foot = page.text[page.text.index('<div class="sidebar-foot">'):]
     assert 'href="/admin/"' in foot and 'action="/admin/logout"' in foot
 
 
-def test_rail_counts_failed_reminders_in_amber_and_unread_results_in_blue(conn, authed_client):
+def test_navigation_counts_failed_reminders_as_attention_and_unread_results_as_news(conn, authed_client):
     _, c = conn
     _fail_reminder(c, _lot(c, "failing"))
     _lot(c, "fine")
@@ -175,9 +175,9 @@ def test_rail_counts_failed_reminders_in_amber_and_unread_results_in_blue(conn, 
 
     page = authed_client.get("/watchlist").text
     watch_link = re.search(r'<a href="/watchlist"[^>]*>.*?</a>', page, re.S).group(0)
-    assert 'class="toc-count"' in watch_link and ">1<" in watch_link
+    assert 'class="badge badge-attention"' in watch_link and ">1<" in watch_link
     research_link = re.search(r'<a href="/research"[^>]*>.*?</a>', page, re.S).group(0)
-    assert 'class="toc-count is-info"' in research_link
+    assert 'class="badge badge-info"' in research_link
 
 
 def test_reading_surfaces_expose_reminder_failures_only_to_the_owner(conn, authed_client):
@@ -191,8 +191,12 @@ def test_reading_surfaces_expose_reminder_failures_only_to_the_owner(conn, authe
         page = authed_client.get(path)
         assert page.status_code == 200
         assert "Reminder failed" in page.text
-        assert 'id="reading-watchlist-link"' in page.text
-        assert 'class="foot-count is-caution"' in page.text
+        # The sidebar and the phone's tab bar both carry the count.
+        for place in ("nav", "tab"):
+            assert re.search(
+                rf'<span id="{place}-count-watchlist" class="nav-n"><span class="badge badge-attention"',
+                page.text,
+            )
         assert 'href="/watchlist#attention"' in page.text
         assert "private transport diagnostic" not in page.text
 
@@ -202,7 +206,7 @@ def test_reading_surfaces_expose_reminder_failures_only_to_the_owner(conn, authe
             assert page.status_code == 200
             assert "Reminder failed" not in page.text
             assert "Reminder failures" not in page.text
-            assert 'id="reading-watchlist-link"' not in page.text
+            assert 'count-watchlist"' not in page.text
 
 
 def test_home_failure_count_includes_watches_outside_its_short_list(conn, authed_client):
@@ -231,13 +235,15 @@ def test_unwatching_a_failed_lot_updates_the_reading_failure_badge(conn, authed_
     )
 
     assert response.status_code == 200
-    assert 'id="reading-watchlist-link" hx-swap-oob="outerHTML"' in response.text
-    assert "foot-count is-caution" not in response.text
+    for place in ("nav", "tab"):
+        assert (
+            f'<span id="{place}-count-watchlist" class="nav-n" hx-swap-oob="outerHTML"></span>'
+        ) in response.text
     assert "Reminder failed" not in response.text
     assert count_failed_tracker_reminders(c) == 0
 
 
-def test_session_subpage_is_current_in_the_rail_under_its_chapter(conn, authed_client):
+def test_session_subpage_is_current_in_its_tabs_and_marks_research_in_the_navigation(conn, authed_client):
     _, c = conn
     session_id = _session(c)
     page = authed_client.get(f"/research/{session_id}?tab=evidence").text
@@ -302,7 +308,7 @@ def test_stopping_a_watch_refreshes_the_list_counts_and_warnings_together(conn, 
     assert 'name="next_url" value="/watchlist?status=all&amp;q=Lot"' in row
     # The whole list region, the head counts and the rail count come from the fresh page.
     assert 'hx-target="#watch-body" hx-select="#watch-body" hx-swap="outerHTML"' in row
-    assert 'hx-select-oob="#watch-meta,#toc-count-watchlist,#reading-action-notice"' in row
+    assert 'hx-select-oob="#watch-meta,#nav-count-watchlist,#tab-count-watchlist,#reading-action-notice"' in row
     assert 'form="watchlist-bulk-form"' in row
 
     for headers in ({"HX-Request": "true"}, {}):
@@ -324,7 +330,7 @@ def test_stopping_a_watch_refreshes_the_list_counts_and_warnings_together(conn, 
     fresh = authed_client.get("/watchlist?status=all&q=Lot").text
     assert f"watchlist-item-{failing}" not in fresh
     assert "was not sent" not in fresh
-    assert 'id="toc-count-watchlist"></span>' in fresh
+    assert 'id="nav-count-watchlist" class="nav-n"></span>' in fresh
     assert 'id="watch-meta">' in fresh
 
 
@@ -475,7 +481,7 @@ def test_citation_card_says_when_no_excerpt_was_saved(conn, authed_client):
 def test_the_new_research_source_picker_shows_keyboard_focus():
     # The picker rows are labels wrapping a checkbox, so focus is drawn on the row itself.
     page = (Path(__file__).parents[2] / "src/beehive/web/templates/research_new.html").read_text()
-    css = (Path(__file__).parents[2] / "src/beehive/web/static/admin.css").read_text()
+    css = (Path(__file__).parents[2] / "src/beehive/web/static/components.css").read_text()
     assert 'class="pick-row"' in page and 'type="checkbox"' in page
     assert ".pick-row:has(input:focus-visible){outline:2px solid var(--link)" in css
 
@@ -569,7 +575,7 @@ def test_phones_get_session_tabs_and_their_own_select_all(conn, authed_client):
     _, c = conn
     session_id = _session(c)
     page = authed_client.get(f"/research/{session_id}?tab=plan").text
-    tabs = page[page.index('<nav class="session-tabs"'):]
+    tabs = page[page.index('<nav class="tabs"'):]
     tabs = tabs[:tabs.index("</nav>")]
     assert tabs.count("<a ") == 4
     assert f'<a href="/research/{session_id}?tab=plan" aria-current="page">' in tabs
@@ -595,4 +601,4 @@ def test_a_blank_reminder_error_is_not_counted_as_a_failure(conn, authed_client)
     assert count_failed_tracker_reminders(c) == 0
     page = authed_client.get("/watchlist").text
     assert "was not sent" not in page
-    assert 'id="toc-count-watchlist"></span>' in page
+    assert 'id="nav-count-watchlist" class="nav-n"></span>' in page

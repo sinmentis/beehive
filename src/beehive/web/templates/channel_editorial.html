@@ -1,23 +1,24 @@
 {% extends "reading_base.html" %}
 {% import "_reading_macros.html" as rd with context %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ t('web.title.channel', product=t('common.product_name'), channel=page.channel_name) }}{% endblock %}
-{% set oob = '#chan-meta,#chan-mark-all,#chan-seg,#toc-count-featured' %}
+{% set oob = '#chan-meta,#chan-mark-all,#chan-seg,#nav-count-featured' %}
 {% block content %}
-<div class="adm-head">
+<div class="page-head">
   <div>
     <h1>{{ page.channel_name }}</h1>
-    <p class="adm-meta" id="chan-meta"><span class="nw">{{ t('web.channel.editorial_label') }}</span>
+    <p class="page-meta" id="chan-meta"><span class="nw">{{ t('web.channel.editorial_label') }}</span>
       · <span class="nw" title="{{ t('web.reading.news_time_help') }}">{{ t('web.reading.meta.window', count=page.window_days) if page.window_days is not none else t('web.reading.history_scope') }}</span>
       {%- if page.search %} · <span class="nw">{{ t('web.reading.results', count=page.matching_count, number=page.matching_count|count(locale)) }}</span>{% elif is_admin %} · <span class="nw">{{ t('web.reading.desk.unread', count=page.unread_count, number=page.unread_count|count(locale)) }}</span>{% endif %} · <span class="nw" title="{{ freshness_exact }}">{{ freshness }}</span>
     </p>
   </div>
-  <div class="adm-actions">
+  <div class="page-actions">
     <form class="head-search" method="get" action="/channels/{{ page.channel_id }}" role="search">
       {% if is_admin and page.show_read %}<input type="hidden" name="show_read" value="1">{% endif %}
       {% if page.criteria.showing_below_threshold %}<input type="hidden" name="show_below" value="1">{% endif %}
       <label class="sr-only" for="channel-search">{{ t('web.dashboard.search_label') }}</label>
       <input class="inp" id="channel-search" type="search" name="q" value="{{ page.search or '' }}" placeholder="{{ t('web.reading.search_placeholder') }}" aria-keyshortcuts="/" data-kb-search>
-      <button class="btn" type="submit">{{ t('web.reading.search_submit') }}</button>
+      <button class="search-go" type="submit" aria-label="{{ t('web.reading.search_submit') }}">{{ icon('search') }}</button>
     </form>
     {#- A read toggle swaps only this, so the search field above keeps what is typed in it. #}
     <div class="swap-slot" id="chan-mark-all">
@@ -46,30 +47,24 @@
 {% endif %}
 
 <div id="chan-stories" data-refocus-slot>
-{% if sec.top and 'top' in lanes.hidden %}{{ rd.lane_stub('top', t('web.channel.priority_heading'), t('web.channel.folded_count', count=page.highlighted|length)) }}{% endif %}
-{% if sec.more and 'more' in lanes.hidden %}{{ rd.lane_stub('more', t('web.channel.folded_heading'), t('web.channel.folded_count', count=page.folded_pagination.total)) }}{% endif %}
+{% if 'top' in sections and 'top' in lanes.hidden %}{{ rd.lane_stub('top', t('web.channel.priority_heading'), t('web.channel.folded_count', count=page.highlighted|length)) }}{% endif %}
+{% if 'more' in sections and 'more' in lanes.hidden %}{{ rd.lane_stub('more', t('web.channel.folded_heading'), t('web.channel.folded_count', count=page.folded_pagination.total)) }}{% endif %}
 <div class="cols lanes">
-  {% if sec.top and 'top' not in lanes.hidden %}
+  {% if 'top' in sections and 'top' not in lanes.hidden %}
   <section class="chan-sec" id="top" aria-labelledby="top-h">
-    <h2 id="top-h"><span class="no">{{ sec.top }}</span><span>{{ t('web.channel.priority_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.channel.folded_count', count=page.highlighted|length) }}</span>{{ rd.lane_toggle('top', t('web.channel.priority_heading')) }}</span></h2>
+    <h2 id="top-h"><span>{{ t('web.channel.priority_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.channel.folded_count', count=page.highlighted|length) }}</span>{{ rd.lane_toggle('top', t('web.channel.priority_heading')) }}</span></h2>
     {% if page.highlighted %}
-    <div class="tbl-wrap"><table class="tbl tbl-feed tbl-lanes">
-      {{ rd.story_head() }}
-      {% call(story) rd.lane_rows(page.highlighted) %}{{ rd.story_row(story, 'chan-stories', oob, page.channel_name, why=true, votes=true) }}{% endcall %}
-    </table></div>
+    {% call(story) rd.story_feed(page.highlighted) %}{{ rd.story_item(story, 'chan-stories', oob, page.channel_name, why=true, votes=true) }}{% endcall %}
     {% else %}
     <div class="empty" tabindex="-1" data-refocus-fallback>{% if page.search %}<b>{{ t('web.archive.empty_heading') }}</b>{{ t('web.reading.search_empty') }}{% elif page.criteria.total_count == 0 %}<b>{{ t('web.channel.empty_priority_heading') }}</b>{{ t('web.reading.channel.empty_window') }} <a class="lnk" href="/archive?channel={{ page.channel_id }}">{{ t('web.reading.desk.browse_history') }}</a>{% else %}<b>{{ t('web.channel.empty_priority_heading') }}</b>{{ t('web.channel.empty_priority_body') }}{% endif %}</div>
     {% endif %}
   </section>
   {% endif %}
-  {% if sec.more and 'more' not in lanes.hidden %}
+  {% if 'more' in sections and 'more' not in lanes.hidden %}
   <section class="chan-sec" id="more" aria-labelledby="more-h">
-    <h2 id="more-h"><span class="no">{{ sec.more }}</span><span>{{ t('web.channel.folded_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.channel.folded_count', count=page.folded_pagination.total) }}</span>{{ rd.lane_toggle('more', t('web.channel.folded_heading')) }}</span></h2>
+    <h2 id="more-h"><span>{{ t('web.channel.folded_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.channel.folded_count', count=page.folded_pagination.total) }}</span>{{ rd.lane_toggle('more', t('web.channel.folded_heading')) }}</span></h2>
     {% if page.folded %}
-    <div class="tbl-wrap"><table class="tbl tbl-feed tbl-lanes">
-      {{ rd.story_head() }}
-      {% call(story) rd.lane_rows(page.folded) %}{{ rd.story_row(story, 'chan-stories', oob, page.channel_name, votes=true) }}{% endcall %}
-    </table></div>
+    {% call(story) rd.story_feed(page.folded) %}{{ rd.story_item(story, 'chan-stories', oob, page.channel_name, votes=true) }}{% endcall %}
     {% else %}
     {{ rd.past_end() }}
     {% endif %}

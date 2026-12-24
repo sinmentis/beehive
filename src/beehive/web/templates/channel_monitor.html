@@ -1,5 +1,6 @@
 {% extends "reading_base.html" %}
 {% import "_reading_macros.html" as rd with context %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ t('web.title.channel', product=t('common.product_name'), channel=page.channel_name) }}{% endblock %}
 
 {#- A filter that takes several values: a disclosure whose summary names the choice. Each value
@@ -27,21 +28,21 @@
 
 
 {% block content %}
-<div class="adm-head">
+<div class="page-head">
   <div>
     <h1>{{ page.channel_name }}</h1>
-    <p class="adm-meta"><span class="nw">{{ t('web.channel.monitor_label') }}</span> · <span class="nw">{% if page.search %}{{ t('web.reading.results', count=page.pagination.total + page.history_pagination.total, number=(page.pagination.total + page.history_pagination.total)|count(locale)) }}{% else %}{{ t('web.reading.desk.listings', count=page.pagination.total, number=page.pagination.total|count(locale)) }}{% endif %}</span> · <span class="nw" title="{{ freshness_exact }}">{{ freshness }}</span>
+    <p class="page-meta"><span class="nw">{{ t('web.channel.monitor_label') }}</span> · <span class="nw">{% if page.search %}{{ t('web.reading.results', count=page.pagination.total + page.history_pagination.total, number=(page.pagination.total + page.history_pagination.total)|count(locale)) }}{% else %}{{ t('web.reading.desk.listings', count=page.pagination.total, number=page.pagination.total|count(locale)) }}{% endif %}</span> · <span class="nw" title="{{ freshness_exact }}">{{ freshness }}</span>
       {%- if fetch_stats %} · <span>{{ fetch_stats }}</span>{% endif %}
       {%- if source_summary %} · <span>{{ t('web.channel.sources_label', sources=source_summary) }}</span>{% endif %}
     </p>
   </div>
-  <div class="adm-actions">{{ rd.view_controls() }}{{ rd.page_size_controls() }}</div>
+  <div class="page-actions">{{ rd.view_controls() }}{{ rd.page_size_controls() }}</div>
 </div>
 {#- Search, filters and sort in one row. A filter or the sort applies as soon as it is picked
-    (beehive.js, data-auto-apply); the button submits the typed search. -#}
+    (beehive.js, data-auto-apply); the search button or Enter submits typed text. -#}
 <form class="fields filter-bar filter-row" method="get" action="/channels/{{ page.channel_id }}" role="search" aria-label="{{ t('web.reading.filters_aria') }}" data-auto-apply>
   {% if page.criteria.showing_below_threshold %}<input type="hidden" name="show_below" value="1">{% endif %}
-  <label class="fld fld-grow"><span>{{ t('web.monitor.search_label') }}</span><input class="inp" type="search" name="q" value="{{ page.search or '' }}" placeholder="{{ t('web.monitor.search_placeholder') }}" aria-keyshortcuts="/" data-kb-search></label>
+  <div class="fld fld-grow"><label for="shop-search">{{ t('web.monitor.search_label') }}</label><span class="head-search"><input class="inp" id="shop-search" type="search" name="q" value="{{ page.search or '' }}" placeholder="{{ t('web.monitor.search_placeholder') }}" aria-keyshortcuts="/" data-kb-search><button class="search-go" type="submit" aria-label="{{ t('web.reading.search_submit') }}">{{ icon('search') }}</button></span></div>
   <details class="filter-more" data-responsive-disclosure open>
     <summary>{{ t('web.monitor.filters_label') }}{% if active_filter_count %} <span class="filter-count">{{ t('web.reading.applied_filters', count=active_filter_count) }}</span>{% endif %}</summary>
     <div class="filter-options">
@@ -67,7 +68,7 @@
       <option value="{{ value }}"{% if page.sort.value == value %} selected{% endif %}>{{ t('web.monitor.' ~ key) }}</option>
       {% endfor %}
     </select></label>
-  <div class="fld-act"><button class="btn btn-primary" type="submit">{{ t('web.reading.search_submit') }}</button>{% if page.search or active_filter_count or page.sort.value != 'score' or page.criteria.showing_below_threshold %}<a class="lnk" href="/channels/{{ page.channel_id }}">{{ t('web.archive.clear_filters') }}</a>{% endif %}</div>
+  {% if page.search or active_filter_count or page.sort.value != 'score' or page.criteria.showing_below_threshold %}<div class="fld-act"><a class="lnk" href="/channels/{{ page.channel_id }}">{{ t('web.archive.clear_filters') }}</a></div>{% endif %}
 </form>
 {%- set owner_criteria = is_admin and (page.criteria.minimum_score or page.criteria.showing_below_threshold) %}
 {#- Scores show only in the list, so only the list explains them. -#}
@@ -86,7 +87,7 @@
 {% if page.search and page.criteria.showing_below_threshold %}<p class="hint">{{ t('web.reading.search_scope') }}</p>{% endif %}
 
 <section class="chan-sec" id="available" aria-labelledby="available-h">
-  <h2 id="available-h"><span class="no">{{ sec.available }}</span><span>{{ t('web.monitor.available_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.reading.desk.listings', count=page.pagination.total, number=page.pagination.total|count(locale)) }}</span></span></h2>
+  <h2 id="available-h"><span>{{ t('web.monitor.available_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.reading.desk.listings', count=page.pagination.total, number=page.pagination.total|count(locale)) }}</span></span></h2>
   {% if page.items %}
   {% if listing_view == 'gallery' %}{{ rd.listing_plates(page.items, page.channel_name) }}{% else %}{{ rd.listing_table(page.items, page.channel_name) }}{% endif %}
   {{ rd.pager(page.pagination, monitor_previous_url, monitor_next_url, t('web.monitor.pagination_aria')) }}
@@ -102,9 +103,9 @@
   {% endif %}
 </section>
 
-{% if sec.history %}
+{% if 'history' in sections %}
 <section class="chan-sec" id="history" aria-labelledby="history-h">
-  <h2 id="history-h"><span class="no">{{ sec.history }}</span><span>{{ t('web.monitor.unavailable_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.channel.folded_count', count=page.history_pagination.total) }}</span></span></h2>
+  <h2 id="history-h"><span>{{ t('web.monitor.unavailable_heading') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.channel.folded_count', count=page.history_pagination.total) }}</span></span></h2>
   <details class="more"{% if page.search or page.history_pagination.page > 1 %} open{% endif %}>
     <summary>{{ t('web.reading.channel.show_history', count=page.history_pagination.total, number=page.history_pagination.total|count(locale)) }}</summary>
     <p class="hint">{{ t('web.monitor.unavailable_body') }}</p>

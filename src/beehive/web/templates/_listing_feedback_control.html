@@ -1,13 +1,14 @@
 {#- The Owner's relevance feedback on a listing or lot. The relevance route re-renders just this
     form for htmx; without JavaScript the post redirects back to the page. -#}
+{% from "_icons.html" import icon %}
 <form class="vote" method="post" action="/items/{{ item.id }}/relevance"
       {%- if feedback_hx %} hx-post="/items/{{ item.id }}/relevance" hx-target="this" hx-swap="outerHTML"{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="next_url" value="{{ return_url }}">
   <span class="vote-set" role="group" aria-label="{{ t('web.feedback.prompt') }}">
-  <button class="tg" type="submit" name="value" value="1" aria-pressed="{{ 'true' if item.feedback_value == 1 else 'false' }}"
-          data-focus-key="fb-{{ item.id }}-up" data-feedback-message="{{ t('web.item.vote_up_feedback') }}">{{ t('web.feedback.relevant') }}</button>
-  <button class="tg is-neg" type="submit" name="value" value="-1" aria-pressed="{{ 'true' if item.feedback_value == -1 else 'false' }}"
-          data-focus-key="fb-{{ item.id }}-down" data-feedback-message="{{ t('web.item.vote_down_feedback') }}">{{ t('web.feedback.not_relevant') }}</button>
+  <button class="vote-btn" type="submit" name="value" value="1" aria-pressed="{{ 'true' if item.feedback_value == 1 else 'false' }}" title="{{ t('web.feedback.relevant') }}"
+          data-focus-key="fb-{{ item.id }}-up" data-feedback-message="{{ t('web.item.vote_up_feedback') }}">{{ icon('up') }}<span class="sr-only">{{ t('web.feedback.relevant') }}</span></button>
+  <button class="vote-btn is-neg" type="submit" name="value" value="-1" aria-pressed="{{ 'true' if item.feedback_value == -1 else 'false' }}" title="{{ t('web.feedback.not_relevant') }}"
+          data-focus-key="fb-{{ item.id }}-down" data-feedback-message="{{ t('web.item.vote_down_feedback') }}">{{ icon('down') }}<span class="sr-only">{{ t('web.feedback.not_relevant') }}</span></button>
   </span>
 </form>

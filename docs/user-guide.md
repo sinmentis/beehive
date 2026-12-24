@@ -93,16 +93,17 @@ does not resend delivered emails or restore deliveries previously excluded.
 
 The home page, **Featured**, gives every channel a section: the top stories of each news channel,
 the best live listings of each store monitor, and the good lots still open in each auction
-tracker. Featured stories and default news-channel lists share a rolling time window, initially
+tracker. The first news channel's best story leads the page, with the reason it was picked. The
+number in the hexagon is the AI score: solid from 90, tinted from 60, grey below. Featured stories and default news-channel lists share a rolling time window, initially
 the last **24 hours**. To change it, set **News time window** in **Global settings**; each day means
 24 elapsed hours, not a calendar day. Publication time is used when supplied, otherwise the first
 collection time. The counts at the top open a ranked list of every featured story, which you can
 filter to unread, read, or a score of 90 and above.
 
-- A blue square marks a story you haven't read. Select the square to mark it read. Opening a
+- A blue dot marks a story you haven't read. Select the dot to mark it read. Opening a
   story marks it read too.
-- **Relevant** and **Not relevant** tell the AI what you like. It takes your votes into account
-  when it scores new stories. **Not relevant** also marks the story read and opens a field for an
+- The up and down arrows, **Relevant** and **Not relevant**, tell the AI what you like. It takes your
+  votes into account when it scores new stories. **Not relevant** also marks the story read and opens a field for an
   optional reason.
 - **Mark all as read** follows the current news window and can be undone for 10 minutes. Older
   archived stories are not marked. During a search it marks the stories the search found, however
@@ -114,12 +115,13 @@ filter to unread, read, or a score of 90 and above.
   When you're signed in, `m` marks a story read or unread, `+` and `-` rate it, and `w` watches a
   lot.
 - A store channel opens as a gallery of photos, and an auction channel as a list. Switch between
-  **List** and **Gallery** at the top right. **Filters and details** contains the other filters,
-  the 24/48/96 page-size choice, source information and scoring rules. Beehive remembers the
+  **List** and **Gallery** at the top right, beside the 24/48/96 page-size choice. Beehive remembers the
   display and page-size choices.
-- On a phone, search and sort/status stay visible while the secondary controls start closed.
-  Applied filters are counted, the selected channel stays visible in the navigation strip, and
-  gallery entries put the title and price before the photo. **More** holds Admin and Sign out.
+- On a phone, a bar at the bottom leads to Featured, the Watch List, Research and the Archive.
+  **Menu** holds the channels, Admin, the theme and Log out. On channel pages, search and sort stay
+  visible while the other filters start closed, and applied filters are counted.
+- Beehive follows your system's light or dark setting. To choose one yourself, select **Theme** at
+  the foot of the sidebar.
 - The archive keeps every story, day by day. Invalid or reversed dates show an error beside the
   retained inputs instead of looking like an empty search. Search covers stories, listings and
   lots, and ignores capitals and accents; opening a channel from its results includes read items and below-threshold matches.
@@ -140,7 +142,7 @@ column scrolls on its own, so you never scroll back up to reach the next one. Wh
 side by side, such as a news channel's top stories and the rest, select **Hide** on one and the
 others take the full width. **Show** brings it back, and Beehive remembers the choice.
 
-<img src="assets/wide-screen.png" alt="The home page at 2560 pixels wide: six channel sections in two columns, with news stories, store listings and auction lots" width="100%">
+<img src="assets/wide-screen.png" alt="The home page at 2560 pixels wide: news channels side by side, with store listings and auction lots below" width="100%">
 
 ## Get a deep read
 

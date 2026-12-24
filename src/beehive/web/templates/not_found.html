@@ -1,14 +1,16 @@
-{#- The 404 page: one sheet on the desk. Unmatched routes run no dependencies, so the page does
-    not build the reading rail. -#}
-{% extends "datasheet_base.html" %}
+{#- The 404 page: one centred panel. Unmatched routes run no dependencies, so the page does
+    not build the navigation. -#}
+{% extends "base.html" %}
 {% block title %}{{ t('web.title.not_found', product=t('common.product_name')) }}{% endblock %}
 {% block body_class %}page-not-found{% endblock %}
 {% block shell %}
-<main id="main-content" class="adm-login err-page">
-  <section class="adm-page" aria-labelledby="err-title">
-    <div class="adm-run"><a class="adm-brand" href="/" title="{{ t('web.nav.brand_aria', product=t('common.product_name')) }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 20.2 7.4v9.2L12 21.2 3.8 16.6V7.4Z"/></svg>{{ t('common.product_name') }}<span class="brand-version" title="{{ t('common.version', version=app_version) }}" data-build-revision="{{ build_revision }}">v{{ app_version }}</span></a><span class="err-code">404</span></div>
+{% from "_shell_macros.html" import brand, version with context %}
+<main id="main-content" class="solo err-page">
+  <section class="solo-card" aria-labelledby="err-title">
+    <div class="solo-top">{{ brand() }}{{ version() }}</div>
+    <p class="err-code">404</p>
     <h1 id="err-title">{{ t('web.not_found.heading') }}</h1>
-    <p class="adm-meta">{{ t('web.not_found.body') }}</p>
+    <p class="page-meta">{{ t('web.not_found.body') }}</p>
     <div class="err-act"><a class="btn btn-primary" href="/">{{ t('web.not_found.home_link', product=t('common.product_name')) }}</a><a class="lnk" href="/archive">{{ t('web.nav.archive') }}</a></div>
   </section>
 </main>

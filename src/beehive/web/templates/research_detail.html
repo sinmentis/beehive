@@ -2,26 +2,26 @@
 {% import "_admin_macros.html" as ui with context %}
 {% import "_research_macros.html" as rx with context %}
 {% block title %}{{ t('web.title.research_detail', product=t('common.product_name'), question=question) }}{% endblock %}
-{% set current_chapter = "research" %}
+{% set current_page = "research" %}
 {% set base_url = "/research/" ~ session_id %}
 {% set tab_urls = {"synthesis": base_url, "evidence": base_url ~ "?tab=evidence", "plan": base_url ~ "?tab=plan", "history": base_url ~ "?tab=history"} %}
-{% set toc_sections = [
-  ("1.1", t('web.workspace.session.title_synthesis'), tab_urls.synthesis),
-  ("1.2", t('web.workspace.session.toc_evidence', number=summary.evidence_count|count(locale)), tab_urls.evidence),
-  ("1.3", t('web.workspace.session.title_plan'), tab_urls.plan),
-  ("1.4", t('web.workspace.session.toc_history', number=summary.run_count|count(locale)), tab_urls.history),
+{% set tabs = [
+  (t('web.workspace.session.title_synthesis'), tab_urls.synthesis),
+  (t('web.workspace.session.toc_evidence', number=summary.evidence_count|count(locale)), tab_urls.evidence),
+  (t('web.workspace.session.title_plan'), tab_urls.plan),
+  (t('web.workspace.session.toc_history', number=summary.run_count|count(locale)), tab_urls.history),
 ] %}
-{% set current_section = tab_urls[active_tab] %}
+{% set current_tab = tab_urls[active_tab] %}
 {% set short_question = question|truncate(40, True, '…', 0) %}
 {% set crumbs = [(short_question, None)] if active_tab == "synthesis" else [(short_question, base_url), (t('web.workspace.session.title_' ~ active_tab), None)] %}
 {% block content %}
 {% if draft_saved %}<span hidden data-save-confirmation></span>{% endif %}
-<div class="adm-head">
+<div class="page-head">
   <div>
     <h1 id="research-question-heading" class="question">{{ question }}</h1>
-    <p class="adm-meta">{{ ui.units(t('web.workspace.session.status_' ~ research_session.status.value) ~ ' · ' ~ t('web.workspace.session.meta_sources', count=summary.source_count, number=summary.source_count|count(locale)) ~ ' · ' ~ t('web.workspace.session.meta_evidence', count=summary.evidence_count, number=summary.evidence_count|count(locale))) }}{% if summary.last_run_id %} · {{ t('web.workspace.session.meta_last_run' ~ ('_duration' if summary.last_run_duration_label else ''), run=summary.last_run_id, status=summary.last_run_status_label, when=summary.last_run_when_label, duration=summary.last_run_duration_label) }}{% endif %}</p>
+    <p class="page-meta">{{ ui.units(t('web.workspace.session.status_' ~ research_session.status.value) ~ ' · ' ~ t('web.workspace.session.meta_sources', count=summary.source_count, number=summary.source_count|count(locale)) ~ ' · ' ~ t('web.workspace.session.meta_evidence', count=summary.evidence_count, number=summary.evidence_count|count(locale))) }}{% if summary.last_run_id %} · {{ t('web.workspace.session.meta_last_run' ~ ('_duration' if summary.last_run_duration_label else ''), run=summary.last_run_id, status=summary.last_run_status_label, when=summary.last_run_when_label, duration=summary.last_run_duration_label) }}{% endif %}</p>
   </div>
-  <div class="adm-actions">
+  <div class="page-actions">
     {% include "_research_status_actions.html" %}
     {% if can_unarchive %}
     <form method="post" action="{{ base_url }}/unarchive"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="btn">{{ t('web.research.detail.unarchive') }}</button></form>
@@ -30,8 +30,8 @@
     {% endif %}
   </div>
 </div>
-<nav class="session-tabs" aria-label="{{ t('web.workspace.session.tabs_aria') }}">
-  {% for number, label, href in toc_sections %}<a href="{{ href }}"{% if href == current_section %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+<nav class="tabs" aria-label="{{ t('web.workspace.session.tabs_aria') }}">
+  {% for label, href in tabs %}<a href="{{ href }}"{% if href == current_tab %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
 </nav>
 {% if action_error_message %}{{ ui.flash(action_error_message, 'danger') }}{% endif %}
 {% if is_archived %}{{ ui.flash(t('web.research.detail.archived_notice'), 'info') }}{% endif %}

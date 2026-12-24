@@ -4,14 +4,14 @@
 {% block og_type %}article{% endblock %}
 {% set crumbs = [(t('web.deep_read.eyebrow'), none)] %}
 {% block content %}
-<div class="adm-head">
+<div class="page-head">
   <div>
     <h1 id="deep-read-heading">{{ item.ai_summary or item.title }}</h1>
-    <p class="adm-meta"><span>{{ t('web.deep_read.source_label', source=item.source_label) }}</span>
+    <p class="page-meta"><span>{{ t('web.deep_read.source_label', source=item.source_label) }}</span>
       {%- if item.age %} · <span class="nw" title="{{ item.exact_time }}">{{ item.age }}</span>{% endif %} · <a class="lnk" href="{{ item.safe_url }}" target="_blank" rel="noopener noreferrer">{{ t('web.deep_read.source_link') }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a></p>
   </div>
   {% if can_start or (status == 'ready' and can_regenerate) %}
-  <div class="adm-actions" role="group" aria-label="{{ t('web.deep_read.owner_controls_aria') }}">
+  <div class="page-actions" role="group" aria-label="{{ t('web.deep_read.owner_controls_aria') }}">
     <form method="post" action="{{ request_url }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="origin" value="{{ form_origin }}">
@@ -31,11 +31,11 @@
     {% if warning_text %}
     <div class="note note-caution" role="note"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.caution') }}</span><div class="note-body">{{ warning_text }}</div></div></div>
     {% endif %}
-    <h2 id="brief-bottom-line"><span class="no">{{ sec.bottom_line }}</span><span>{{ t('web.deep_read.section_bottom_line') }}</span></h2>
+    <h2 id="brief-bottom-line"><span>{{ t('web.deep_read.section_bottom_line') }}</span></h2>
     <p class="answer">{{ brief.bottom_line }}</p>
-    <h2 id="brief-findings"><span class="no">{{ sec.findings }}</span><span>{{ t('web.deep_read.section_key_findings') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.reading.brief.count', count=brief.key_findings|length, number=brief.key_findings|length|count(locale)) }}</span></span></h2>
+    <h2 id="brief-findings"><span>{{ t('web.deep_read.section_key_findings') }}</span><span class="tools"><span class="desk-state nw">{{ t('web.reading.brief.count', count=brief.key_findings|length, number=brief.key_findings|length|count(locale)) }}</span></span></h2>
     <ol>{% for finding in brief.key_findings %}<li>{{ finding }}</li>{% endfor %}</ol>
-    <h2 id="brief-why"><span class="no">{{ sec.why }}</span><span>{{ t('web.deep_read.section_why_it_matters') }}</span></h2>
+    <h2 id="brief-why"><span>{{ t('web.deep_read.section_why_it_matters') }}</span></h2>
     <p>{{ brief.why_it_matters }}</p>
     {% if brief.limitations %}
     <div class="note" role="note"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.info') }}</span><div class="note-body"><b>{{ t('web.deep_read.section_limitations') }}</b> {{ brief.limitations }}</div></div></div>
@@ -43,7 +43,7 @@
   </article>
   <aside class="nb-side" aria-label="{{ t('web.deep_read.section_important_figures') }}">
     <div class="side-box" id="brief-figures">
-      <h2><span class="no">{{ sec.figures }}</span><span>{{ t('web.deep_read.section_important_figures') }}</span>{% if brief.important_figures %}<span class="tools">{{ t('web.reading.brief.count', count=brief.important_figures|length, number=brief.important_figures|length|count(locale)) }}</span>{% endif %}</h2>
+      <h2><span>{{ t('web.deep_read.section_important_figures') }}</span>{% if brief.important_figures %}<span class="tools">{{ t('web.reading.brief.count', count=brief.important_figures|length, number=brief.important_figures|length|count(locale)) }}</span>{% endif %}</h2>
       {% if brief.important_figures %}
       <ul class="figs">{% for figure in brief.important_figures %}<li><b>{{ figure.value }}</b><span>{{ figure.label }}</span></li>{% endfor %}</ul>
       {% else %}
@@ -51,7 +51,7 @@
       {% endif %}
     </div>
     <div class="side-box" id="brief-source">
-      <h2><span class="no">{{ sec.source }}</span><span>{{ t('web.reading.col_source') }}</span></h2>
+      <h2><span>{{ t('web.reading.col_source') }}</span></h2>
       <p class="side-title"><a href="{{ item.safe_url }}" target="_blank" rel="noopener noreferrer">{{ item.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a></p>
       <p class="side-meta">{{ item.source_label }}{% if item.exact_time %} · {{ item.exact_time }}{% endif %}</p>
       {% if generated_at or language_display_name %}

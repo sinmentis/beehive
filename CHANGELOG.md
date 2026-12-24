@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The website has a new design. What was wrong and what changed:
+[design audit](docs/DESIGN_AUDIT.md). The system itself: [DESIGN.md](DESIGN.md).
+
+### Added
+
+- A light theme beside the dark one. Pages follow the system, or the theme picked in the sidebar.
+- One navigation on every page, with the Watch List and Research beside Featured. On a phone it is
+  a bar at the bottom and a menu.
+- The home page leads with the best story and why it was picked. Listings and lots show as photos.
+
+### Changed
+
+- A score is a number in a hexagon, so good matches stand out. Unread is a dot that marks a story
+  read when selected.
+- Channel facts and scoring rules are folded away, and filters take one row on a desktop.
+- Admin forms use the page's width, and destructive actions stay folded until opened.
+- Source names on reading pages show the site, not the feed's address.
+- `admin.css` is split into five stylesheets with one set of tokens, 11% smaller in total.
+
+### Fixed
+
+- Buttons no longer fade in from the browser's default colours while a page loads.
+
 ## [1.5.0] - 2026-12-24
 
 Full list with evidence: [audit report](docs/AUDIT_REPORT.md) and

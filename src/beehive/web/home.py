@@ -10,6 +10,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass, replace
 from datetime import datetime
+from itertools import groupby
 
 from beehive.channels import get_definition, require_channel_kind
 from beehive.channels.views import (
@@ -51,7 +52,6 @@ DEEP_READ_ORIGIN = "dashboard"
 
 @dataclass(frozen=True, slots=True)
 class DeskSection:
-    number: str
     anchor: str
     channel_id: int
     name: str
@@ -72,6 +72,8 @@ class DeskSection:
     empty_message: str = ""
     empty_href: str = ""
     empty_link_label: str = ""
+    # A wide section spans two of the desk's columns; see `_with_widths`.
+    is_wide: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,12 +124,11 @@ def build_channel_desk(
         conn, [channel_id for channel_id, kind in kinds.items() if kind is ChannelKind.MONITOR]
     )
     sections = []
-    for index, channel in enumerate(channels, start=1):
+    for channel in channels:
         channel_id = channel["id"]
         kind = kinds[channel_id]
         sources = list_sources(conn, channel_id)
         heading = {
-            "number": f"1.{index}",
             "anchor": f"desk-{channel_id}",
             "channel_id": channel_id,
             "name": channel["name"],
@@ -241,7 +242,21 @@ def build_channel_desk(
         sections[index] = replace(
             section, empty_message=message, empty_href=target, empty_link_label=label,
         )
-    return tuple(sections)
+    return _with_widths(sections)
+
+
+def _with_widths(sections: list[DeskSection]) -> tuple[DeskSection, ...]:
+    """Lay the desk out in a two-column grid with no holes, in the Owner's Channel order.
+
+    Store and auction sections are a strip of photos and need the full width. News sections pair
+    up; when a run of them is odd, its first takes the full width and leads with its top story."""
+    laid_out: list[DeskSection] = []
+    for is_news, group in groupby(sections, key=lambda section: section.kind == "editorial"):
+        run = list(group)
+        for index, section in enumerate(run):
+            leads = index == 0 and len(run) % 2 == 1
+            laid_out.append(replace(section, is_wide=not is_news or leads))
+    return tuple(laid_out)
 
 
 def build_ranked_stories(

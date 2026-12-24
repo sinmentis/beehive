@@ -1,7 +1,7 @@
 {#- Run status: polled by GET {status_url} every 3s while a run is queued or running. A settled
     run omits hx-trigger so polling stops on its own, and the route asks htmx to reload the page. -#}
 {% if not status_fragment_only %}
-<section id="research-status" class="adm-status" role="status" aria-live="polite">
+<section id="research-status" class="run-status" role="status" aria-live="polite">
 {% endif %}
 <div id="research-status-content"{% if run_status.is_pending %} hx-get="{{ status_url }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
 {% if run_status.is_pending %}

@@ -1,0 +1,82 @@
+{#- The document every page shares: one navigation, one content column. The reading pages, the
+    Owner's workspace and the admin extend it through reading_base, workspace_base and admin_base.
+    A page sets `current_page` (a navigation key) and, below the top level, `crumbs`. -#}
+{% from "_icons.html" import icon %}
+{% from "_shell_macros.html" import brand, version, count_badge with context %}
+<!DOCTYPE html>
+<html lang="{{ locale }}"{% if theme %} data-theme="{{ theme }}"{% endif %}>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="{{ theme or 'light dark' }}">
+{% if theme != 'dark' %}<meta name="theme-color" content="#ffffff"{% if not theme %} media="(prefers-color-scheme: light)"{% endif %}>{% endif %}
+{% if theme != 'light' %}<meta name="theme-color" content="#14161a"{% if not theme %} media="(prefers-color-scheme: dark)"{% endif %}>{% endif %}
+<link rel="icon" href="/static/favicon.svg?v={{ asset_version }}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v={{ asset_version }}">
+<link rel="preload" href="/static/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+{% for sheet in ('tokens', 'components', 'reading', 'workspace', 'admin') %}<link rel="stylesheet" href="/static/{{ sheet }}.css?v={{ asset_version }}">
+{% endfor %}
+<title>{% block title %}{{ t('common.product_name') }}{% endblock %}</title>
+{% block head %}{% endblock %}
+</head>
+<body class="app {% block body_class %}page-admin{% endblock %}">
+<a class="skip-link" href="#main-content">{{ t('web.nav.skip_link') }}</a>
+{% block shell %}
+{% set current = shell_nav.links[current_page] %}
+<header class="topbar">
+  {{ brand() }}
+  <a class="icon-btn" href="/search" aria-label="{{ t('web.search.heading') }}">{{ icon('search') }}</a>
+</header>
+<div class="shell">
+  {#- On a wide screen this is the sidebar. On a narrow one the browser's own popover turns it
+      into the menu, with light dismiss and Escape, and no script. -#}
+  <aside class="sidebar" id="site-menu" popover aria-label="{{ t('web.shell.menu') }}">
+    <div class="sidebar-top">{{ brand() }}{{ version() }}<button class="icon-btn sidebar-close" type="button" popovertarget="site-menu" popovertargetaction="hide" aria-label="{{ t('web.shell.close_menu') }}">{{ icon('close') }}</button></div>
+    <nav class="nav" aria-label="{{ t('web.nav.aria_label') }}">
+      {% for group in shell_nav.groups %}
+      {% if group.label %}<h2 class="nav-label" id="nav-{{ group.key }}">{{ group.label }}</h2>{% endif %}
+      <ul{% if group.label %} aria-labelledby="nav-{{ group.key }}"{% endif %}>
+        {% for link in group.links %}
+        <li><a href="{{ link.href }}"{% if link.key == current_page %} aria-current="{{ 'true' if crumbs else 'page' }}"{% endif %}>{{ icon(link.icon) }}<span class="nav-text">{{ link.label }}</span>{{ count_badge(link, 'nav-count-' ~ link.key) }}</a></li>
+        {% endfor %}
+      </ul>
+      {% endfor %}
+    </nav>
+    <div class="sidebar-foot">
+      {% if is_owner and not shell_nav.in_admin %}<a href="/admin/">{{ icon('settings') }}<span class="nav-text">{{ t('web.nav.admin') }}</span></a>{% endif %}
+      <button type="button" data-theme-toggle data-auto="{{ t('web.theme.auto') }}" data-light="{{ t('web.theme.light') }}" data-dark="{{ t('web.theme.dark') }}" hidden>{{ icon('theme-auto', 'when-auto') }}{{ icon('theme-light', 'when-light') }}{{ icon('theme-dark', 'when-dark') }}<span class="nav-text" data-theme-label>{{ t('web.theme.' ~ (theme or 'auto')) }}</span></button>
+      {% if is_owner %}
+      <form method="post" action="/admin/logout">
+        <input type="hidden" name="csrf_token" value="{{ global_csrf_token }}">
+        <button type="submit">{{ icon('logout') }}<span class="nav-text">{{ t('web.nav.logout') }}</span></button>
+      </form>
+      {% else %}
+      <a href="/admin/login">{{ icon('login') }}<span class="nav-text">{{ t('web.reading.shell.login') }}</span></a>
+      {% endif %}
+      <p class="clock">{{ shell_nav.clock }}</p>
+    </div>
+  </aside>
+  <main id="main-content" class="main">
+    {% if crumbs %}
+    <nav class="crumbs" aria-label="{{ t('web.shell.crumbs_aria') }}">
+      <a href="{{ current.href }}">{{ current.label }}</a>
+      {%- for label, href in crumbs %}<span class="sep" aria-hidden="true">/</span>{% if href %}<a href="{{ href }}">{{ label }}</a>{% else %}<span aria-current="page">{{ label }}</span>{% endif %}{% endfor %}
+    </nav>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<nav class="tabbar" aria-label="{{ t('web.shell.quick_aria') }}">
+  {% for key in ('featured', 'watchlist', 'research', 'archive') if key in shell_nav.links %}
+  {% set link = shell_nav.links[key] %}
+  <a href="{{ link.href }}"{% if key == current_page %} aria-current="{{ 'true' if crumbs else 'page' }}"{% endif %}>{{ icon(link.icon) }}<span>{{ link.label }}</span>{% if key in ('watchlist', 'research') %}{{ count_badge(link, 'tab-count-' ~ key) }}{% endif %}</a>
+  {% endfor %}
+  <button type="button" popovertarget="site-menu">{{ icon('menu') }}<span>{{ t('web.shell.menu') }}</span></button>
+</nav>
+{% endblock %}
+{% block feedback %}{% endblock %}
+<script src="/static/beehive.js?v={{ asset_version }}" defer></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

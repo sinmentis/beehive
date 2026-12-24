@@ -4,7 +4,7 @@
 <div class="reading-action{{ ' is-error' if reading_action.kind == 'unavailable' }}" role="status" aria-live="polite">
   <p>{{ t('web.reading.action.' ~ reading_action.kind) }}</p>
   {% if reading_action.can_undo %}
-  <form method="post" action="/reading-actions/undo" hx-post="/reading-actions/undo" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML" hx-select-oob="#reading-action-notice,#toc-count-featured,#toc-count-watchlist,#reading-watchlist-link">
+  <form method="post" action="/reading-actions/undo" hx-post="/reading-actions/undo" hx-target="#main-content" hx-select="#main-content" hx-swap="outerHTML" hx-select-oob="#reading-action-notice,#nav-count-featured,#nav-count-watchlist,#tab-count-watchlist">
     <input type="hidden" name="csrf_token" value="{{ global_csrf_token }}">
     <input type="hidden" name="token" value="{{ reading_action.token }}">
     <input type="hidden" name="next_url" value="{{ action_return_url }}">

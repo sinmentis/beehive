@@ -18,6 +18,14 @@ _READING_PAGES = (
 )
 
 
+_SHEETS = ("tokens", "components", "reading", "workspace", "admin")
+
+
+def _css(*names: str) -> str:
+    """One or more of the site's stylesheets, or all of them in the order a page loads them."""
+    return "\n".join((_STATIC_DIR / f"{name}.css").read_text() for name in names or _SHEETS)
+
+
 def _css_rule(css: str, selector: str) -> str:
     """The declarations of the rule whose selector list is exactly `selector`."""
     match = re.search(r"(?:^|[}\n])" + re.escape(selector) + r"\{([^}]*)\}", css)
@@ -57,107 +65,90 @@ def test_no_template_uses_the_old_logo_emoji():
 
 
 def test_base_template_uses_shared_design_system_and_brand_mark():
-    # Every page's document is the datasheet: its one stylesheet, the favicon and the script are
-    # fingerprinted, and the brand is the hexagon mark with the shell's label beside it.
-    content = (_TEMPLATES_DIR / "datasheet_base.html").read_text()
-    reading = (_TEMPLATES_DIR / "reading_base.html").read_text()
-    assert "t('common.product_name')" in content
-    assert 'href="/static/admin.css?v={{ asset_version }}"' in content
+    # Every page is the one document: its stylesheets, favicon and script are fingerprinted, and
+    # the brand is the hexagon mark with the product's name.
+    content = (_TEMPLATES_DIR / "base.html").read_text()
+    shared = (_TEMPLATES_DIR / "_shell_macros.html").read_text()
+    sheets = re.search(r"{% for sheet in \((.*?)\) %}", content)
+    assert sheets is not None
+    assert tuple(re.findall(r"'(\w+)'", sheets.group(1))) == _SHEETS
+    assert {path.stem for path in _STATIC_DIR.glob("*.css")} == set(_SHEETS)
+    assert 'href="/static/{{ sheet }}.css?v={{ asset_version }}"' in content
     assert 'href="/static/favicon.svg?v={{ asset_version }}"' in content
     assert 'href="/static/apple-touch-icon.png?v={{ asset_version }}"' in content
     assert 'src="/static/beehive.js?v={{ asset_version }}"' in content
     assert 'class="skip-link"' in content
-    assert '<a class="adm-brand" href="{{ shell_nav.home_href }}"' in content
-    assert '<svg viewBox="0 0 24 24" aria-hidden="true">' in content
-    assert "<span>{{ shell_nav.label }}</span>" in content
-    assert '<nav aria-label="{{ shell_nav.toc_aria }}">' in content
-    assert "{% block contract %}" in content and "{% block shell %}" in content
-    assert "beehive.css" not in content
-    assert "🐝" not in content
-    # The reading shell is that document with the reading pages' class and rail footer.
-    assert '{% extends "datasheet_base.html" %}' in reading
-    assert "{% block body_class %}page-reading{% endblock %}" in reading
-    assert "{% block rail_foot %}" in reading
-    assert not (_TEMPLATES_DIR / "base.html").exists()
+    assert '<a class="brand" href="{{ href }}"' in shared
+    assert "{{ mark() }}<span>{{ t('common.product_name') }}</span>" in shared
+    assert "🐝" not in content + shared
 
 
-def test_shared_stylesheet_defines_the_reading_site_basics():
-    # The reading pages are set in the datasheet, so admin.css carries their basics and the old
-    # reading stylesheet is gone.
-    assert not (_STATIC_DIR / "beehive.css").exists()
-    content = (_STATIC_DIR / "admin.css").read_text()
-    assert "--link:#7DB6FF" in content
-    assert "--ink-3:#808891" in content
-    assert "font-variant-numeric:tabular-nums" in content
-    assert ".adm :focus-visible{outline:2px solid var(--link)" in content
-    assert ":lang(zh)" in content
-    # Narrow screens drop the rail above a single column.
-    narrow_shell = re.search(
-        r"\.adm-shell\{([^}]*)\}", _css_block(content, "@container adm (max-width:880px)")
-    )
-    assert narrow_shell is not None
-    assert "grid-template-columns:1fr" in narrow_shell.group(1).split(";")
-    # Every custom property the sheet reads is defined in it.
-    used = set(re.findall(r"var\((--[\w-]+)", content))
-    defined = set(re.findall(r"(--[\w-]+):", content))
+def test_stylesheets_share_one_set_of_tokens():
+    everything = _css()
+    tokens = _css("tokens")
+    # Every custom property the pages read is defined, and the shared ones only in the tokens.
+    used = set(re.findall(r"var\((--[\w-]+)", everything))
+    defined = set(re.findall(r"(--[\w-]+):", everything))
     assert used <= defined, sorted(used - defined)
+    assert defined - set(re.findall(r"(--[\w-]+):", tokens)) == {"--lane-h"}
+    # Each colour has a light and a dark value, so a page can follow the system.
+    assert ":root{color-scheme:light dark}" in tokens
+    for token in ("--bg", "--ink", "--ink-2", "--ink-3", "--rule", "--link", "--honey", "--danger"):
+        assert re.search(re.escape(token) + r":light-dark\(", tokens), token
+    assert ":root[data-theme=light]{color-scheme:light}" in tokens
+    assert ":root[data-theme=dark]{color-scheme:dark}" in tokens
+    assert ":focus-visible{outline:2px solid var(--link)" in _css("components")
+
+
+def test_a_phone_gets_one_column_with_a_menu_and_a_tab_bar():
+    components = _css("components")
+    narrow = _css_block(components, "@media (max-width:55rem)")
+    shell = components[components.index("/* ---------- Shell"):]
+    phone = _css_block(shell, "@media (max-width:55rem)")
+    assert "scroll-padding" in narrow
+    assert ".shell{display:block}" in phone
+    assert ".sidebar:not(:popover-open){display:none}" in phone
+    assert ".tabbar{position:fixed" in phone
+    # The menu is the browser's own popover, so it opens and closes without a script.
+    base = (_TEMPLATES_DIR / "base.html").read_text()
+    assert '<aside class="sidebar" id="site-menu" popover' in base
+    assert base.count('popovertarget="site-menu"') == 2
 
 
 def test_home_is_the_channel_desk_in_the_reading_shell():
     template = (_TEMPLATES_DIR / "dashboard.html").read_text()
     reading = (_TEMPLATES_DIR / "reading_base.html").read_text()
-    css = (_STATIC_DIR / "admin.css").read_text()
+    css = _css("reading")
 
     assert '{% extends "reading_base.html" %}' in template
-    assert '{% extends "datasheet_base.html" %}' in reading
-    # The direction contract ships in the page, as the first thing in the body.
-    assert "{% block contract %}\n<!-- Reading direction contract (impeccable seed ba4c87a4)" in reading
-    assert 'class="desk-sec"' in template
-    assert 'class="tbl tbl-feed"' in template
+    assert '{% extends "base.html" %}' in reading
+    assert 'class="desk-sec desk-{{ section.kind }}' in template
+    assert '<ol class="feed">' in template and '<ul class="tiles"' in template
     assert "data-kb-search" in template
     assert "rd.kbd_hint(" in template
     macros = (_TEMPLATES_DIR / "_reading_macros.html").read_text()
     assert 'id="kb-status"' in macros and 'aria-live="polite"' in macros
-    for rule in (".toc .toc-n{", ".rd{", ".score{", ".desk-state{", ".tbl .c-sum{", ".tbl-feed tr{"):
+    for rule in (".desk{", ".desk-sec.is-wide{", ".rd{", ".desk-state{", ".story{", ".tile{"):
         assert rule in css, rule
-    # Nothing on the desk is cut short: long text wraps, and a lot's auction context is not
-    # clamped the way the workspace clamps it.
-    assert "text-overflow:ellipsis" not in css.split("/* Reading:", 1)[1]
-    assert ".page-reading .lot-where{display:block;overflow:visible}" in css
 
 
-def test_secondary_navigation_is_scoped_to_each_product_area():
-    # Every reading page is set in the reading shell, whose rail lists Featured, each Channel and
-    # the Archive: there is no tab shelf any more. Error pages are a single sheet with no rail.
+def test_every_page_extends_the_one_shell():
+    # The reading pages, the Owner's workspace and the admin differ in their content only: one
+    # document carries the navigation for all of them. Sign-in and error pages stand alone in it.
     for template_name in _READING_PAGES:
         page = (_TEMPLATES_DIR / template_name).read_text()
         assert '{% extends "reading_base.html" %}' in page, template_name
     for template_name in ("error.html", "not_found.html"):
         page = (_TEMPLATES_DIR / template_name).read_text()
-        assert '{% extends "datasheet_base.html" %}' in page, template_name
+        assert '{% extends "base.html" %}' in page, template_name
         assert "{% block shell %}" in page, template_name
-        assert 'class="adm-login err-page"' in page, template_name
-    for template_path in _TEMPLATES_DIR.glob("*.html"):
-        content = template_path.read_text()
-        assert not re.search(r'extends\s+"base\.html"', content), template_path.name
-        assert "secondary_navigation" not in content, template_path.name
-        assert "_channel_shelf.html" not in content, template_path.name
-    assert not (_TEMPLATES_DIR / "base.html").exists()
-    assert not (_TEMPLATES_DIR / "_channel_shelf.html").exists()
-    assert not (_STATIC_DIR / "beehive.css").exists()
-
-    # Admin has its own shell: a contents rail instead of the reading site's header and tabs.
-    # The rail and running head live in the shared datasheet document, which the admin, the
-    # Owner's workspace (research, watch list) and the reading pages each extend with their own
-    # contract and footer.
+        assert 'class="solo err-page"' in page, template_name
+    for shell in ("admin_base.html", "workspace_base.html", "reading_base.html"):
+        content = (_TEMPLATES_DIR / shell).read_text()
+        assert '{% extends "base.html" %}' in content, shell
+        assert "<nav" not in content and "{% block shell %}" not in content, shell
     admin = (_TEMPLATES_DIR / "admin_settings.html").read_text()
     assert '{% extends "admin_base.html" %}' in admin
-    datasheet = (_TEMPLATES_DIR / "datasheet_base.html").read_text()
-    assert 'class="toc"' in datasheet
-    assert "{% block shell %}" in datasheet
-    assert "admin.css" in datasheet and "beehive.css" not in datasheet
-    for shell in ("admin_base.html", "workspace_base.html", "reading_base.html"):
-        assert '{% extends "datasheet_base.html" %}' in (_TEMPLATES_DIR / shell).read_text()
 
     for template_name in (
         "watchlist.html",
@@ -185,53 +176,46 @@ def test_secondary_navigation_is_scoped_to_each_product_area():
 
 
 def test_reading_site_typography_is_readable_at_default_zoom():
-    css = (_STATIC_DIR / "admin.css").read_text()
-    reading = (_TEMPLATES_DIR / "reading_base.html").read_text()
-    # Reading pages are set in the datasheet's type: 15px Archivo on a 1.55 line, the rail's
-    # section links a step smaller, prose at a reading measure and a brief's answer a step larger.
-    assert "{% block body_class %}page-reading{% endblock %}" in reading
-    assert "font:400 .9375rem/1.55 var(--sans)" in _css_rule(css, ".adm")
-    assert "font-size:.8125rem" in _css_rule(css, ".toc .sub a")
-    assert "max-width:72ch" in _css_rule(css, ".read")
-    assert "font-size:1.0625rem;line-height:1.75" in _css_rule(css, ".brief-body .answer")
+    reading = _css("reading")
+    # 15px Archivo on a 1.55 line, prose at 16px in a reading measure and a brief's answer larger.
+    # Nothing is set under 11px, and only the phone's tab bar goes under 12px.
+    assert "--t-base:.9375rem" in _css("tokens")
+    assert "font:400 var(--t-base)/1.55 var(--sans)" in _css("components")
+    assert "max-width:44rem;font-size:1rem;line-height:1.75" in _css_rule(reading, ".read")
+    assert "font-size:1.1875rem" in _css_rule(reading, ".answer")
+    sizes = {float(size) for size in re.findall(r"font-size:([\d.]*)rem", _css())}
+    assert min(sizes) == 0.6875
 
 
 def test_editorial_channel_keeps_compact_readability_contract():
-    css = (_STATIC_DIR / "admin.css").read_text()
+    css = _css("reading")
     template = (_TEMPLATES_DIR / "channel_editorial.html").read_text()
     macros = (_TEMPLATES_DIR / "_reading_macros.html").read_text()
 
-    # The page is the datasheet's head over numbered sections of shared story rows.
+    # The page is a head over sections of the shared story.
     assert '{% extends "reading_base.html" %}' in template
     assert '{% import "_reading_macros.html" as rd with context %}' in template
-    assert '<p class="adm-meta" id="chan-meta">' in template
+    assert '<p class="page-meta" id="chan-meta">' in template
     assert "{{ rd.criteria(page, criteria_toggle_url) }}" in template
-    assert '<p class="adm-meta chan-sources">' in macros
-    # Both sections sit in the region a read toggle re-renders, side by side on a wide sheet.
+    assert '<p class="page-meta chan-sources">' in macros
+    # Both sections sit in the region a read toggle re-renders, side by side on a wide screen.
     assert (
         template.index('<div id="chan-stories" data-refocus-slot>')
         < template.index('<div class="cols lanes">')
         < template.index('<section class="chan-sec" id="top"')
         < template.index('<section class="chan-sec" id="more"')
     )
-    assert '<span class="no">{{ sec.top }}</span>' in template
-    assert '<span class="no">{{ sec.more }}</span>' in template
-    assert template.count('<table class="tbl tbl-feed tbl-lanes">') == 2
-    assert template.count("rd.story_row(story, 'chan-stories', oob, page.channel_name") == 2
+    assert template.count("rd.story_feed(") == 2
+    assert template.count("rd.story_item(story, 'chan-stories', oob, page.channel_name") == 2
     assert "channel.kind" not in template
 
-    expected_sizes = {
-        ".chan-sources": ".8125rem",
-        ".desk-state": ".8125rem",
-        ".tbl small.why": ".8125rem",
-        ".cmt": ".78rem",
-    }
-    for selector, font_size in expected_sizes.items():
-        assert f"font-size:{font_size}" in _css_rule(css, selector), selector
-    # Nothing is cut short: a summary wraps instead of ending in an ellipsis.
-    assert "overflow-wrap:anywhere" in _css_rule(css, ".tbl .c-sum")
-    # The sheet fills a wide screen and the page's sections flow into columns of 60rem or more.
-    assert "max-width" not in _css_rule(css, ".adm-page")
+    for selector in (".story-original", ".story-meta", ".desk-state", ".cmt"):
+        assert "font-size:var(--t-sm)" in _css_rule(css, selector), selector
+    # A headline is never cut short on a Channel: it wraps inside a reading measure.
+    assert "overflow-wrap:anywhere" in _css_rule(css, ".story-title")
+    assert "max-width:72ch" in _css_rule(css, ".story-title")
+    # The page fills a wide screen and its sections flow into columns of 60rem or more.
+    assert "max-width" not in _css_rule(_css("components"), ".main")
     assert (
         "grid-template-columns:repeat(auto-fit,minmax(min(100%,60rem),1fr))"
         in _css_rule(css, ".cols")
@@ -277,9 +261,9 @@ def test_channel_scripts_use_the_static_asset_fingerprint():
         content = (_TEMPLATES_DIR / template_name).read_text()
         assert 'src="/static/htmx.min.js?v={{ asset_version }}"' in content, template_name
     # The channel pages load the interaction helper and the stylesheet through the shell.
-    datasheet = (_TEMPLATES_DIR / "datasheet_base.html").read_text()
-    assert 'src="/static/beehive.js?v={{ asset_version }}"' in datasheet
-    assert 'href="/static/admin.css?v={{ asset_version }}"' in datasheet
+    base = (_TEMPLATES_DIR / "base.html").read_text()
+    assert 'src="/static/beehive.js?v={{ asset_version }}"' in base
+    assert 'href="/static/{{ sheet }}.css?v={{ asset_version }}"' in base
 
 
 def test_dashboard_script_implements_displayed_keyboard_shortcuts():
@@ -298,7 +282,7 @@ def test_dashboard_script_implements_displayed_keyboard_shortcuts():
         'm: "button.rd",',
         '"+": ".vote button[value=\'1\']",',
         '"-": ".vote button[value=\'-1\']",',
-        'w: "button.tg-watch",',
+        'w: "button.watch-btn",',
     ):
         assert line in content, line
     assert "selectionStatus.textContent" in content
@@ -378,26 +362,27 @@ def test_keyboard_search_finds_the_search_field_on_each_key_press():
 
 
 def test_wide_reading_lists_split_into_lanes_that_scroll_on_their_own():
-    css = (_STATIC_DIR / "admin.css").read_text()
+    css = _css("reading")
     macros = (_TEMPLATES_DIR / "_reading_macros.html").read_text()
-    # A long list renders as one table with two row groups, one for each lane.
-    assert "{% macro lane_rows(rows) -%}" in macros
+    # A long list renders in two halves, one for each lane: stories as two lists that keep
+    # counting, listings and lots as one table with two row groups.
     assert macros.count("<tbody data-lane>") == 2
-    # Each reading table's box is the container, so the table's own width, not the screen's,
-    # decides when its row groups become lanes.
-    assert "container:ledger/inline-size" in _css_rule(css, ".page-reading .tbl-wrap")
+    assert macros.count("<ol data-lane") == 2
+    assert '<ol data-lane start="{{ half + 1 }}">' in macros
+    # Each list's box is the container, so the list's own width, not the screen's, decides when
+    # its halves become lanes: when two 56rem lanes and the gutter between them fit.
+    assert "container:ledger/inline-size" in _css_rule(css, ".lane-box")
     query = re.search(r"@container ledger \(min-width:([\d.]+)rem\)", css)
     assert query is not None
     ledger = _css_block(css, query.group(0))
-    gutter = re.findall(r"padding-(?:right|left):([\d.]+)rem", ledger.split("/* A story:")[0])
+    gutter = re.findall(r"padding-(?:right|left):([\d.]+)rem", ledger)
     assert len(gutter) == 2
-    # The rows turn into lanes exactly when two 56rem lanes and the gutter between them fit.
     assert float(query.group(1)) == 2 * 56 + sum(float(width) for width in gutter)
-    assert ".page-reading .tbl-lanes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in ledger
-    assert ".page-reading .tbl-lanes thead{display:none}" in ledger
+    assert ".feed-lanes,.tbl-lanes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in ledger
+    assert ".tbl-lanes>thead{display:none}" in ledger
     # Each lane scrolls on its own and never hands its scroll on to the page. It is positioned,
-    # so screen-reader text inside it clips with it rather than stretching the table or page.
-    lane = _css_rule(ledger, " .page-reading .tbl-lanes>tbody")
+    # so screen-reader text inside it clips with it rather than stretching the list or page.
+    lane = _css_rule(ledger, " :is(.feed-lanes>ol,.tbl-lanes>tbody)")
     for declaration in (
         "--lane-h:calc(100dvh - 6rem)",
         "position:relative",
@@ -412,8 +397,8 @@ def test_wide_reading_lists_split_into_lanes_that_scroll_on_their_own():
     for declaration in ("--lane-h:calc(100dvh - 2rem)", "position:relative", "max-height:var(--lane-h)"):
         assert declaration in section_lane, declaration
     assert "position:sticky;top:0" in sections
-    # A table inside a section lane never splits into lanes of its own.
-    assert ".cols.lanes:has(>:nth-child(2)) .tbl-wrap{container-type:normal}" in sections
+    # A list inside a section lane never splits into lanes of its own.
+    assert ".cols.lanes:has(>:nth-child(2)) .lane-box{container-type:normal}" in sections
     # The script fits each lane to the window and keeps its scroll through an htmx swap.
     script = (_STATIC_DIR / "beehive.js").read_text()
     assert 'lane.style.setProperty("--lane-h"' in script
@@ -443,15 +428,16 @@ def test_templates_avoid_inline_styles_and_nested_interactive_controls():
 
 
 def test_a_focused_control_is_not_scrolled_under_a_sticky_bar():
-    css = (_STATIC_DIR / "admin.css").read_text()
-    # At least as tall as the bars: about 95px, or 155px where a phone wraps their buttons.
+    css = _css("components")
+    # The save bar, and on a phone the top bar above and the tab bar below.
     assert "html:has(.savebar){scroll-padding-bottom:6rem}" in css
-    assert "html:has(.savebar){scroll-padding-bottom:10rem}" in css
-    assert "html:has(:is(.workspace-tabs,.channel-bulk-tools)){scroll-padding-top:5rem}" in css
+    phone = _css_block(css, "@media (max-width:55rem)")
+    assert "html{scroll-padding:4.25rem 0 calc(var(--tabbar) + 1rem)}" in phone
+    assert "html:has(.savebar){scroll-padding-bottom:calc(var(--tabbar) + 8rem)}" in phone
 
 
 def test_long_values_cannot_widen_their_column():
-    css = (_STATIC_DIR / "admin.css").read_text()
+    css = _css()
     # A grid without columns grows to its longest word: a citation, an address, a button's row.
     assert "grid-template-columns:minmax(0,1fr)" in _css_rule(css, ".nb-side")
     assert "grid-template-columns:minmax(0,1fr)" in _css_rule(css, ".param-ctl")
@@ -475,9 +461,11 @@ def test_a_channel_page_heading_follows_the_page_title():
 
 
 def test_the_brand_link_is_named_by_its_visible_text():
-    for name in ("datasheet_base.html", "error.html", "not_found.html"):
-        brand = re.search(r'<a class="adm-brand".*?>\s*<svg', (_TEMPLATES_DIR / name).read_text(), re.S)
-        assert brand is not None and "aria-label" not in brand.group(0), name
+    brand = re.search(
+        r'<a class="brand".*?</a>', (_TEMPLATES_DIR / "_shell_macros.html").read_text(), re.S)
+    assert brand is not None and "aria-label" not in brand.group(0)
+    for name in ("base.html", "error.html", "not_found.html", "admin_login.html"):
+        assert "brand(" in (_TEMPLATES_DIR / name).read_text(), name
 
 
 def test_a_refused_new_form_is_not_mistaken_for_a_change_made_elsewhere():

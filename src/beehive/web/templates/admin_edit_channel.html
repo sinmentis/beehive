@@ -1,16 +1,15 @@
 {% extends "admin_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.title.channel_edit', product=t('common.product_name'), channel=channel.name) }}{% endblock %}
-{% set current_chapter = "channels" %}
+{% set current_page = "channels" %}
 {% set crumbs = [(channel.name, None)] %}
-{% set toc_sections = [] %}
 {% block content %}
 {% set workspace_source_summary = t('web.admin.task.pending_sources', count=sources|length) if channel.setup_stage else source_summary %}
 <div class="channel-workspace" data-channel-workspace data-active-section="{{ section }}"{% if fetch_state in ("queued", "running") %} data-collection-watch="/admin/channels/{{ channel.id }}/workspace-status"{% endif %}>
-<div class="adm-head">
+<div class="page-head">
   <div><h1>{{ channel.name }}</h1>
-    <p class="adm-meta">{{ kind_display.label }} · {{ workspace_source_summary }} · {{ schedule_short }}</p></div>
-  <div class="adm-actions">
+    <p class="page-meta">{{ kind_display.label }} · {{ workspace_source_summary }} · {{ schedule_short }}</p></div>
+  <div class="page-actions">
     {% if not channel.setup_stage %}<a class="btn{{ ' btn-primary' if section == 'overview' and setup.ranked_item_count }}" href="/channels/{{ channel.id }}">{{ t('web.admin.channel_edit.open_channel') }}</a>{% endif %}
     {% if channel.setup_stage and section == "overview" %}
     {% if channel.setup_stage == "review" %}
@@ -32,7 +31,7 @@
     {% endif %}
   </div>
 </div>
-<nav class="workspace-tabs" aria-label="{{ t('web.admin.task.navigation') }}">
+<nav class="tabs workspace-tabs" aria-label="{{ t('web.admin.task.navigation') }}">
   {% for key, label in [("overview", t('web.admin.task.overview')), ("sources", t('web.admin.channel_edit.sources_heading')), ("rules", t('web.admin.task.rules')), ("delivery", t('web.admin.task.delivery')), ("settings", t('web.admin.task.advanced'))] %}
   <a href="/admin/channels/{{ channel.id }}/edit?section={{ key }}" data-section-link="{{ key }}"{% if section == key %} aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
@@ -50,7 +49,7 @@
 {% if cleared_count is not none %}{{ ui.flash(t('web.admin.channel_edit.clear_data_success', count=cleared_count)) }}{% endif %}
 {% if recovered %}{{ ui.flash(t('web.admin.channel_edit.recover_stale_success')) }}{% endif %}
 {% if undo_action_id %}
-<div class="note note-done adm-flash" role="status"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.done') }}</span>
+<div class="note note-done flash" role="status"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.done') }}</span>
   <div class="note-body">{{ t('web.admin.activity.undo_available') }}</div>
   <div class="note-act"><form method="post" action="/admin/actions/{{ undo_action_id }}/undo">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -59,7 +58,7 @@
   </form></div></div></div>
 {% endif %}
 {% if stale_recovery %}
-<div class="adm-flash">{% call ui.note('danger', 'alert') %}
+<div class="flash">{% call ui.note('danger', 'alert') %}
 <div class="note-body">{{ t('web.admin.channel_edit.recover_stale_body') }}</div>
 <div class="note-act"><form method="post" action="/admin/channels/{{ channel.id }}/recover-stale-fetch">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -70,7 +69,7 @@
 {% if channel.setup_stage %}
 <div class="setup-path">
   <h2>{{ t('web.admin.task.setup') }}</h2>
-  <p class="adm-lede">{{ t('web.admin.task.setup_hint') }}</p>
+  <p class="lede">{{ t('web.admin.task.setup_hint') }}</p>
   <ol>
     {% for key, label, target in [("sources", t('web.admin.channel_edit.sources_heading'), "sources"), ("rules", t('web.admin.task.rules'), "rules"), ("delivery", t('web.admin.task.delivery'), "delivery"), ("review", t('web.admin.task.review'), "overview")] %}
     <li><a href="/admin/channels/{{ channel.id }}/edit?section={{ target }}"{% if channel.setup_stage == key %} aria-current="step"{% endif %}><span>{{ loop.index }}</span>{{ label }}</a></li>
@@ -78,7 +77,7 @@
   </ol>
 </div>
 {% elif not setup.complete %}
-<div class="adm-flash">{% call ui.note('info') %}
+<div class="flash">{% call ui.note('info') %}
 <div class="note-body"><b>{{ t('web.admin.onboarding.heading') }}</b><small>{{ t('web.admin.onboarding.lede') }}</small>
   <ol class="setup-steps">
     <li><span class="st st-ok">{{ t('web.admin.onboarding.channel_step') }}</span><small>{{ t('web.admin.onboarding.channel_done') }}</small></li>
@@ -101,28 +100,22 @@
 {% endif %}
 
 <section class="workspace-section" data-workspace-section="overview"{% if section != "overview" %} hidden{% endif %}>
-  <div class="workspace-heading"><h2>{{ t('web.admin.task.overview') }}</h2>
-    <a class="btn{{ ' btn-primary' if not sources }}" href="/admin/channels/{{ channel.id }}/edit?section=sources">{{ t('web.admin.task.manage_sources') }}</a></div>
-  <p class="adm-lede" data-collection-progress aria-live="polite">{{ t('web.admin.task.collected', count=setup.item_count, ranked=setup.ranked_item_count) }}</p>
+  <h2>{{ t('web.admin.task.overview') }}</h2>
+  <p class="lede" data-collection-progress aria-live="polite">{{ t('web.admin.task.collected', count=setup.item_count, ranked=setup.ranked_item_count) }}</p>
   {% if setup.item_count > setup.ranked_item_count and not fetch_state %}<p class="form-help">{{ t('web.admin.task.unranked_hint') }} <a class="lnk" href="/admin/?tab=system">{{ t('web.admin.chapter.system') }}</a></p>{% endif %}
   <dl class="workspace-facts">
-    <div><dt>{{ t('web.admin.channel_edit.sources_heading') }}</dt><dd>{{ workspace_source_summary }}</dd></div>
+    <div><dt>{{ t('web.admin.channel_edit.sources_heading') }}</dt><dd>{{ workspace_source_summary }}<small><a class="lnk" href="/admin/channels/{{ channel.id }}/edit?section=sources">{{ t('web.admin.task.manage_sources') }}</a></small></dd></div>
     <div><dt>{{ t('web.admin.channel_schedule.heading') }}</dt><dd>{{ schedule_label }}{% if next_fetch_label and not channel.setup_stage %}<small>{{ t('web.admin.channel_schedule.next_fetch', time=next_fetch_label) }}</small>{% endif %}</dd></div>
     <div><dt>{{ t('web.admin.task.delivery') }}</dt><dd>{% if current_group %}<a class="lnk" href="/admin/channels/{{ channel.id }}/edit?section=delivery">{{ current_group.name }}</a><small>{{ t('web.admin.task.next_email', time=next_email_label) }}</small>{% else %}{{ t('web.admin.task.website_only') }}{% endif %}</dd></div>
     {% if channel.setup_stage == "review" %}
     <div class="setup-rule-fact"><dt>{{ t('web.admin.task.rules') }}</dt><dd>{{ channel.profile.splitlines()[0] if channel.profile else '' }}<small>{{ t('web.admin.channel_new.minimum_score_label') }}: {{ channel.minimum_score }} · {{ t('web.admin.channel_new.highlight_count_label') }}: {{ channel.highlight_count }}</small></dd></div>
     {% endif %}
   </dl>
-  <div class="workspace-links">
-    <a href="/admin/channels/{{ channel.id }}/edit?section=rules">{{ t('web.admin.task.rules') }}</a>
-    <a href="/admin/channels/{{ channel.id }}/edit?section=delivery">{{ t('web.admin.task.delivery') }}</a>
-    <a href="/admin/channels/{{ channel.id }}/edit?section=settings">{{ t('web.admin.channel_schedule.heading') }}</a>
-  </div>
 </section>
 
 <section class="workspace-section" data-workspace-section="rules"{% if section != "rules" %} hidden{% endif %}>
   <h2>{{ t('web.admin.task.rules') }}</h2>
-  <p class="adm-lede">{{ t('web.admin.task.rules_hint') }}</p>
+  <p class="lede">{{ t('web.admin.task.rules_hint') }}</p>
   <form id="channel-rules" class="task-form" method="post" action="/admin/channels/{{ channel.id }}/rules"
         data-preserve-draft data-dirty-track data-reset-url="/admin/channels/{{ channel.id }}/edit?section=rules"
         data-draft-restored="{{ t('web.admin.task.draft_restored') }}"{% if not channel.setup_stage %} data-save-when-dirty{% endif %}{% if unsaved_submission and (section == "rules" or legacy_dirty_rules) %} data-dirty-force{% endif %}>
@@ -167,7 +160,7 @@
 
 <section class="workspace-section" data-workspace-section="delivery"{% if section != "delivery" %} hidden{% endif %}>
   <h2>{{ t('web.admin.task.delivery') }}</h2>
-  <p class="adm-lede">{{ t('web.admin.task.delivery_hint') }}</p>
+  <p class="lede">{{ t('web.admin.task.delivery_hint') }}</p>
   {% if current_group %}
   <div class="delivery-summary">
     <h3>{{ current_group.name }}</h3>
@@ -227,7 +220,6 @@
       data-draft-restored="{{ t('web.admin.task.draft_restored') }}"{% if unsaved_submission and section == "settings" %} data-dirty-force{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <div class="params">
-    {{ ui.params_head() }}
     {% call ui.param(t('web.admin.channel_new.name_label'), for_id="channel-name", note=t('web.admin.channel_edit.name_note')) %}
     <input class="inp" id="channel-name" type="text" name="name" value="{{ channel.name }}" required autocomplete="off"{% if workspace_error_field == "channel-name" %} aria-invalid="true" aria-describedby="workspace-error" autofocus{% endif %}>
     {% endcall %}

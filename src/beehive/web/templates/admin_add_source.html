@@ -1,9 +1,8 @@
 {% extends "admin_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.title.source_edit' if is_edit else 'web.title.source_new', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "channels" %}
+{% set current_page = "channels" %}
 {% set crumbs = [(channel.name, "/admin/channels/" ~ channel.id ~ "/edit?section=sources"), (page_heading, None)] %}
-{% set toc_sections = [] %}
 
 {% macro describedby(id, hint=True) -%}
 {{ id ~ '-hint' if hint }}{{ ' ' if hint and error_field == id }}{{ id ~ '-error' if error_field == id }}
@@ -25,7 +24,7 @@
 {%- endmacro %}
 
 {% block content %}
-<div class="adm-head"><div><h1>{{ page_heading }}</h1><p class="adm-meta">{{ page_lede }}</p></div></div>
+<div class="page-head"><div><h1>{{ page_heading }}</h1><p class="page-meta">{{ page_lede }}</p></div></div>
 <form method="post" action="{{ form_action }}" class="source-form task-form" data-preserve-draft{% if is_edit %} data-dirty-track{% endif %}{% if unsaved_submission %} data-dirty-force{% endif %}>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   {% if error %}

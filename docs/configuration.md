@@ -91,4 +91,4 @@ channels stay current, and **Fetch now**, rule previews/reprocessing, **Deep rea
 **Refresh list** all work.
 The `run_collector` job modes run one pass by hand, which helps when testing a change. They only
 run while the jobs worker is stopped, so the two never fetch the same channel at once. The admin's
-**System** chapter says when the jobs worker last checked in.
+**System** page says when the jobs worker last checked in.

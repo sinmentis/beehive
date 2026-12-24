@@ -46,6 +46,8 @@ from beehive.web.formatting import (
     relative_time,
     short_time_label,
 )
+from beehive.web.reading import featured_unread_count
+from beehive.web.shell import build_shell
 from beehive.source_labels import (
     URL_SOURCE_TYPES,
     derived_source_label,
@@ -54,7 +56,7 @@ from beehive.source_labels import (
 )
 
 
-# The admin home is four numbered chapters. The old tab names still resolve, so bookmarks and
+# The admin home is four pages, or chapters. The old tab names still resolve, so bookmarks and
 # redirects written before the chapters were merged keep landing on the right one.
 _ADMIN_CHAPTERS = ("channels", "groups", "settings", "system")
 
@@ -357,7 +359,7 @@ def _source_confirmation_value(source: dict, t: Localizer) -> str:
 
 def _channel_attention_items(conn: sqlite3.Connection, t: Localizer) -> list[dict]:
     """Everything about collection that needs the Owner, worst first: failing Sources, stuck manual
-    fetches, then paused Sources. The admin contents rail counts this same list."""
+    fetches, then paused Sources. The admin navigation counts this same list."""
     channels = {channel["id"]: channel for channel in list_channels(conn)}
     items = []
     for channel_id, state in fetch_request_states(conn, datetime.now(timezone.utc)).items():
@@ -409,8 +411,8 @@ def _email_group_needs_attention(group: dict, default_recipient: ResolvedRecipie
 
 
 def _admin_nav(request: Request, t: Localizer) -> dict:
-    """The contents rail and running-head clock shared by every signed-in admin page. Each
-    problem is counted once, in the chapter where the Owner fixes it."""
+    """The shared navigation with the admin's own pages in it. Each problem is counted once, on
+    the page where the Owner fixes it."""
     conn = request.state.db
     default_recipient, _ = _resolve_default_for_admin(conn, t)
     health = _build_system_health_rows(conn, t, default_recipient)
@@ -426,26 +428,13 @@ def _admin_nav(request: Request, t: Localizer) -> dict:
             for row in health if row["key"] in {"reminders", "research", "research_chat"}
         ),
     }
-    return {
-        "home_href": "/admin/",
-        "label": t.text("web.nav.admin"),
-        "home_aria": t.text("web.admin.shell.home_aria", product=t.text("common.product_name")),
-        "toc_aria": t.text("web.admin.shell.toc_aria"),
-        "chapters": [
-            {
-                "key": key,
-                "number": number,
-                "label": t.text(f"web.admin.chapter.{key}"),
-                "href": f"/admin/?tab={key}",
-                "attention": attention[key],
-            }
-            for number, key in enumerate(_ADMIN_CHAPTERS, start=1)
-        ],
-        "clock": t.text(
-            "web.admin.shell.clock",
-            time=host_local_time_label(datetime.now(timezone.utc).isoformat()),
-        ),
-    }
+    return build_shell(
+        conn,
+        t,
+        is_owner=True,
+        featured_unread=featured_unread_count(conn, datetime.now(timezone.utc)),
+        admin_attention={key: attention[key] for key in _ADMIN_CHAPTERS},
+    )
 
 
 def _render_admin(

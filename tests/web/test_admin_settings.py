@@ -124,10 +124,10 @@ def test_admin_home_separates_settings_and_channel_management_into_tabs(
     assert "Every 3 hours" in response.text
     assert ">New channel</a>" in response.text
     for chapter in ("Channels", "Email groups", "Global settings", "System"):
-        assert f"<span>{chapter}</span>" in response.text
+        assert f'<span class="nav-text">{chapter}</span>' in response.text
     assert "Default email address" not in response.text
     assert 'class="channel-shelf"' not in response.text
-    assert response.text.index('class="toc"') < response.text.index(
+    assert response.text.index('<nav class="nav"') < response.text.index(
         '<main id="main-content"'
     )
 
@@ -288,7 +288,7 @@ def test_channel_empty_state_uses_explicit_styled_class(authed_client):
     assert '<div class="empty"><b>No channels yet.</b>' in response.text
     stylesheet = (
         Path(__file__).parent.parent.parent
-        / "src" / "beehive" / "web" / "static" / "admin.css"
+        / "src" / "beehive" / "web" / "static" / "components.css"
     ).read_text()
     assert ".empty{" in stylesheet
 
@@ -306,14 +306,13 @@ def test_channel_rows_wrap_on_narrow_screens(authed_client, db_path):
     assert '<td class="c-nw c-sched" data-label="Schedule"' in response.text
     stylesheet = (
         Path(__file__).parent.parent.parent
-        / "src" / "beehive" / "web" / "static" / "admin.css"
+        / "src" / "beehive" / "web" / "static" / "components.css"
     ).read_text()
-    mid = stylesheet.split("@container adm (max-width:1180px){", 1)[1].split("\n}", 1)[0]
-    narrow = stylesheet.split("@container adm (max-width:880px){", 1)[1].split("\n}", 1)[0]
+    mid = stylesheet.split("@container page (max-width:68rem){", 1)[1].split("\n", 1)[0]
+    narrow = stylesheet.split("@container page (max-width:50rem){\n .tbl-stack", 1)[1].split("\n}", 1)[0]
     assert ".tbl .c-nw{white-space:normal}" in mid
-    assert ".tbl-stack,.tbl-stack tbody,.tbl-stack tr,.tbl-stack td{display:block}" in narrow
+    assert ".tbl-stack>tbody>tr>td{display:block;" in narrow
     assert ".tbl-stack td[data-label]::before{content:attr(data-label)" in narrow
-    assert ".tbl-stack .nw{white-space:normal}" in narrow
 
 
 def test_clear_without_env_uses_english_exception_with_translated_display_text():

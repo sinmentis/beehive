@@ -1,11 +1,10 @@
 {% extends "admin_base.html" %}
 {% import "_admin_macros.html" as ui with context %}
 {% block title %}{{ t('web.title.email_group_new', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "groups" %}
+{% set current_page = "groups" %}
 {% set crumbs = [(t('web.admin.email_group.new_heading'), None)] %}
-{% set toc_sections = [("2.1", t('web.admin.channel_edit.settings_heading'), "#settings"), ("2.2", t('web.admin.email_group.channels_heading'), "#members")] %}
 {% block content %}
-<div class="adm-head"><div><h1>{{ t('web.admin.email_group.new_heading') }}</h1><p class="adm-meta">{{ t('web.admin.email_group.new_lede') }}</p></div></div>
+<div class="page-head"><div><h1>{{ t('web.admin.email_group.new_heading') }}</h1><p class="page-meta">{{ t('web.admin.email_group.new_lede') }}</p></div></div>
 {% if default_error %}{{ ui.flash(t('web.admin.settings.default_recipient_error', error=default_error), 'danger') }}{% endif %}
 <form method="post" action="/admin/email-groups/new" data-preserve-draft>
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

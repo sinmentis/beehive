@@ -1,7 +1,7 @@
 {#- 1.2 Evidence: every item in the latest sealed snapshot, a page at a time. Duplicate reports of
     one story stay together under a group row. No internal passage viewer: only title, snippet,
     publisher, quality, citation number, source link and the exclude or restore action. -#}
-<h2 id="evidence"><span class="no">1.2</span><span>{{ t('web.workspace.session.title_evidence') }}</span>{% if evidence.has_any_evidence %}<span class="tools">{{ t('web.workspace.session.evidence_tools', number=evidence.total_items|count(locale), page=evidence.page, pages=evidence.total_pages) }}</span>{% endif %}</h2>
+<h2 id="evidence"><span>{{ t('web.workspace.session.title_evidence') }}</span>{% if evidence.has_any_evidence %}<span class="tools">{{ t('web.workspace.session.evidence_tools', number=evidence.total_items|count(locale), page=evidence.page, pages=evidence.total_pages) }}</span>{% endif %}</h2>
 {% if evidence.all_excluded %}
 <div class="note note-caution"><div class="note-row"><span class="note-tag">{{ t('web.admin.note.caution') }}</span><div class="note-body">{{ t('web.research.evidence.all_excluded_notice') }}</div></div></div>
 {% endif %}

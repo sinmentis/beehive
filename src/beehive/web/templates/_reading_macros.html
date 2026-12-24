@@ -1,9 +1,11 @@
 {#- Parts shared by the reading pages. Import with context: rows read is_admin, csrf_token and
     return_url from the page. -#}
+{% from "_icons.html" import icon %}
 
-{#- A score is a tabular numeral: 90 and above in full ink, under 60 faint, unranked a dash. -#}
+{#- How well an item matches its Channel's rules, in a cell of the hive: filled at 90 and above,
+    tinted from 60, plain below, a dash when unranked. -#}
 {% macro score(value) -%}
-{%- if value is none %}<span class="score is-low">—</span>
+{%- if value is none %}<span class="score is-none">—</span>
 {%- else %}<span class="score{{ ' is-high' if value >= 90 else (' is-low' if value < 60 else '') }}" title="{{ t('web.reading.score_help') }}">{{ value }}</span>{% endif -%}
 {%- endmacro %}
 
@@ -15,42 +17,55 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <input type="hidden" name="next_url" value="{{ return_url }}">
   <span class="vote-set" role="group" aria-label="{{ t('web.item.feedback_group_aria') }}">
-  <button class="tg" type="submit" name="value" value="1" aria-pressed="{{ 'true' if value == 1 else 'false' }}"
-          data-focus-key="{{ focus_prefix }}-up" data-feedback-message="{{ t('web.item.vote_up_feedback') }}">{{ t('web.feedback.relevant') }}</button>
-  <button class="tg is-neg" type="submit" name="value" value="-1" aria-pressed="{{ 'true' if value == -1 else 'false' }}"
-          data-focus-key="{{ focus_prefix }}-down" data-feedback-message="{{ t('web.item.vote_down_feedback') }}">{{ t('web.feedback.not_relevant') }}</button>
+  <button class="vote-btn" type="submit" name="value" value="1" aria-pressed="{{ 'true' if value == 1 else 'false' }}" title="{{ t('web.feedback.relevant') }}"
+          data-focus-key="{{ focus_prefix }}-up" data-feedback-message="{{ t('web.item.vote_up_feedback') }}">{{ icon('up') }}<span class="sr-only">{{ t('web.feedback.relevant') }}</span></button>
+  <button class="vote-btn is-neg" type="submit" name="value" value="-1" aria-pressed="{{ 'true' if value == -1 else 'false' }}" title="{{ t('web.feedback.not_relevant') }}"
+          data-focus-key="{{ focus_prefix }}-down" data-feedback-message="{{ t('web.item.vote_down_feedback') }}">{{ icon('down') }}<span class="sr-only">{{ t('web.feedback.not_relevant') }}</span></button>
   </span>
 </form>
 {%- endmacro %}
 
-{#- One story row. The blue square is unread and is also the read toggle; `region` is the id of
+{#- One story: its score, the AI's one-line summary as the headline, then where it came from and
+    what can be done with it. The dot is unread and is also the read toggle; `region` is the id of
     the block the toggle re-renders in place and `oob` the counts it updates with it.
-    `channel_id` adds the channel column, `why` the AI's reason, `votes` the Owner's relevance
-    toggles, and `when`/`when_title` replace the age column. -#}
-{% macro story_row(story, region, oob, channel_name, channel_id=none, why=false, votes=false, when=none, when_title=none) %}
-<tr class="kb-row{{ ' is-read' if is_admin and story.is_read }}" id="story-{{ story.id }}" tabindex="-1" data-channel="{{ channel_name }}">
+    `channel_id` names the Channel, `why` adds the AI's reason, `votes` the Owner's relevance
+    toggles, and `when`/`when_title` replace the age. -#}
+{% macro story_item(story, region, oob, channel_name, channel_id=none, why=false, votes=false, when=none, when_title=none) %}
+<li class="story kb-row{{ ' is-read' if is_admin and story.is_read }}" id="story-{{ story.id }}" tabindex="-1" data-channel="{{ channel_name }}">
   {% if is_admin %}
-  <td class="c-rd">
-    <form method="post" action="/items/{{ story.id }}/read-state">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <input type="hidden" name="is_read" value="{{ 0 if story.is_read else 1 }}">
-      <input type="hidden" name="next_url" value="{{ return_url }}">
-      <button class="rd{{ ' is-read' if story.is_read }}" type="submit"
-              title="{{ t('web.item.mark_unread' if story.is_read else 'web.item.mark_read') }}"
-              aria-label="{{ t('web.item.mark_unread_aria' if story.is_read else 'web.item.mark_read_aria', title=story.title) }}"
-              hx-post="/items/{{ story.id }}/read-state" hx-target="#{{ region }}" hx-select="#{{ region }}" hx-swap="outerHTML"
-              hx-select-oob="{{ oob }}{% if oob %},{% endif %}#reading-action-notice" data-feedback-message="{{ t('web.reading.marked_unread' if story.is_read else 'web.reading.marked_read') }}"
-              {%- if not story.is_read %} data-read-title="{{ t('web.item.mark_unread') }}" data-read-aria="{{ t('web.item.mark_unread_aria', title=story.title) }}" data-read-feedback="{{ t('web.reading.marked_unread') }}"{% endif %}></button>
-    </form>
-  </td>
+  <form class="story-read" method="post" action="/items/{{ story.id }}/read-state">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="is_read" value="{{ 0 if story.is_read else 1 }}">
+    <input type="hidden" name="next_url" value="{{ return_url }}">
+    <button class="rd{{ ' is-read' if story.is_read }}" type="submit"
+            title="{{ t('web.item.mark_unread' if story.is_read else 'web.item.mark_read') }}"
+            aria-label="{{ t('web.item.mark_unread_aria' if story.is_read else 'web.item.mark_read_aria', title=story.title) }}"
+            hx-post="/items/{{ story.id }}/read-state" hx-target="#{{ region }}" hx-select="#{{ region }}" hx-swap="outerHTML"
+            hx-select-oob="{{ oob }}{% if oob %},{% endif %}#reading-action-notice" data-feedback-message="{{ t('web.reading.marked_unread' if story.is_read else 'web.reading.marked_read') }}"
+            {%- if not story.is_read %} data-read-title="{{ t('web.item.mark_unread') }}" data-read-aria="{{ t('web.item.mark_unread_aria', title=story.title) }}" data-read-feedback="{{ t('web.reading.marked_unread') }}"{% endif %}></button>
+  </form>
   {% endif %}
-  <td class="c-score" data-label="{{ t('web.dashboard.column_score') }}">{{ score(story.ai_score) }}</td>
-  <td class="c-sum">
-    <a href="{{ story.open_url }}" target="_blank" rel="noopener noreferrer" data-kb-open>{{ story.ai_summary or story.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
-    {%- if story.ai_summary %}<small>{{ story.title }}</small>{% endif %}
-    {%- if why and story.ai_rationale %}<small class="why">{{ story.ai_rationale }}</small>{% endif %}
+  <div class="story-score">{{ score(story.ai_score) }}</div>
+  <div class="story-main">
+    <a class="story-title" href="{{ story.open_url }}" target="_blank" rel="noopener noreferrer" data-kb-open>{{ story.ai_summary or story.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
+    {%- if story.ai_summary %}<p class="story-original">{{ story.title }}</p>{% endif %}
+    {%- if why and story.ai_rationale %}<p class="why">{{ story.ai_rationale }}</p>{% endif %}
+    <div class="story-foot">
+      <p class="story-meta">
+        {%- if channel_id is not none %}<a class="story-channel" href="/channels/{{ channel_id }}">{{ channel_name }}</a>{% endif %}
+        {%- if story.byline %}<span>{{ story.byline|join(' · ') }}</span>{% endif %}
+        {%- if when %}<span class="nw"{% if when_title %} title="{{ when_title }}"{% endif %}>{{ when }}</span>
+        {%- elif story.age %}<span class="nw" title="{{ story.exact_time }}">{{ story.age }}</span>{% endif -%}
+      </p>
+      <div class="story-actions">
+        {%- set item = story %}{% include "_deep_read_action.html" %}
+        {%- if votes and is_admin %}{{ relevance(story.id, story.vote_value, '/items/' ~ story.id ~ '/vote', 'story-' ~ story.id, 'vote-' ~ story.id, oob) }}
+        {%- elif votes and story.vote_value == 1 %}<span class="st">{{ t('web.feedback.relevant') }}</span>
+        {%- elif votes and story.vote_value == -1 %}<span class="st st-never">{{ t('web.feedback.not_relevant') }}</span>{% endif -%}
+      </div>
+    </div>
     {%- if story.best_comment_summary %}
-    <details class="cmt"><summary>{{ t('web.reading.best_comment') }}</summary><p>{{ story.best_comment_summary }}</p></details>
+    <details class="cmt"><summary>{{ icon('comment') }}{{ t('web.reading.best_comment') }}</summary><p>{{ story.best_comment_summary }}</p></details>
     {%- endif %}
     {%- if votes and is_admin and story.vote_value == -1 %}
     <form class="reason" method="post" action="/items/{{ story.id }}/vote" hx-post="/items/{{ story.id }}/vote" hx-target="#story-{{ story.id }}" hx-select="#story-{{ story.id }}" hx-swap="outerHTML">
@@ -62,36 +77,24 @@
       <button class="btn btn-sm" type="submit" data-focus-key="reason-{{ story.id }}" data-feedback-message="{{ t('web.item.reason_feedback') }}">{{ t('web.reading.reason_save') }}</button></span>
     </form>
     {%- endif %}
-  </td>
-  {% if channel_id is not none %}<td class="c-chan" data-label="{{ t('web.dashboard.column_channel') }}"><a href="/channels/{{ channel_id }}">{{ channel_name }}</a></td>{% endif %}
-  <td class="c-src" data-label="{{ t('web.reading.col_source') }}">{{ story.byline|join(' · ') }}</td>
-  <td class="c-age" data-label="{{ t('web.dashboard.column_time') }}">
-    {%- if when %}<span{% if when_title %} title="{{ when_title }}"{% endif %}>{{ when }}</span>
-    {%- elif story.age %}<span title="{{ story.exact_time }}">{{ story.age }}</span>
-    {%- else %}<span class="muted">—</span>{% endif -%}
-  </td>
-  <td class="c-ops">
-    {%- set item = story %}{% include "_deep_read_action.html" %}
-    {%- if votes and is_admin %}{{ relevance(story.id, story.vote_value, '/items/' ~ story.id ~ '/vote', 'story-' ~ story.id, 'vote-' ~ story.id, oob) }}
-    {%- elif votes and story.vote_value == 1 %}<span class="st">{{ t('web.feedback.relevant') }}</span>
-    {%- elif votes and story.vote_value == -1 %}<span class="st st-never">{{ t('web.feedback.not_relevant') }}</span>{% endif -%}
-  </td>
-</tr>
+  </div>
+</li>
 {% endmacro %}
 
-{% macro story_head(with_channel=false) %}
-<thead><tr>
-  {% if is_admin %}<th class="c-rd"><span class="sr-only">{{ t('web.dashboard.column_read_state') }}</span></th>{% endif %}
-  <th class="c-score">{{ t('web.dashboard.column_score') }}</th>
-  <th>{{ t('web.reading.col_summary') }}</th>
-  {% if with_channel %}<th>{{ t('web.dashboard.column_channel') }}</th>{% endif %}
-  <th>{{ t('web.reading.col_source') }}</th>
-  <th>{{ t('web.dashboard.column_time') }}</th>
-  <th class="c-ops"><span class="sr-only">{{ t('web.admin.form.actions') }}</span></th>
-</tr></thead>
-{% endmacro %}
+{#- A long list of stories in two halves. Below the lane width they read as one list; on a wide
+    screen each half is a lane that scrolls on its own (see "Lanes" in reading.css). Call it with
+    the story as the caller's argument: {% call(row) rd.story_feed(rows) %}...{% endcall %}. -#}
+{% macro story_feed(rows) -%}
+{%- set half = (rows|length + 1) // 2 %}
+<div class="lane-box"><div class="feed feed-lanes">
+<ol data-lane>{% for row in rows[:half] %}{{ caller(row) }}{% endfor %}</ol>
+{%- if rows|length > half %}
+<ol data-lane start="{{ half + 1 }}">{% for row in rows[half:] %}{{ caller(row) }}{% endfor %}</ol>
+{%- endif %}
+</div></div>
+{%- endmacro %}
 
-{#- The datasheet pager: previous, "page x of y", next. -#}
+{#- The pager: previous, "page x of y", next. -#}
 {% macro pager(pagination, previous_url, next_url, label) -%}
 {%- if pagination.page_count > 1 or pagination.page > 1 %}
 <nav class="pager" aria-label="{{ label }}">
@@ -104,15 +107,15 @@
 
 {% macro criteria(page, toggle_url, disclosure=true) -%}
 {% if disclosure %}
-<details class="chan-criteria criteria-disclosure" data-responsive-disclosure open>
+<details class="disclosure chan-criteria">
   <summary>{{ t('web.reading.channel_details') }}</summary>
 {% else %}
 <div class="catalog-details">
 {% endif %}
   <div class="channel-details-body">
   <div class="channel-facts">
-    <p class="adm-meta chan-sources">{{ t('web.channel.sources_label', sources=source_summary) }}</p>
-    {% if fetch_stats %}<p class="adm-meta">{{ fetch_stats }}</p>{% endif %}
+    <p class="page-meta chan-sources">{{ t('web.channel.sources_label', sources=source_summary) }}</p>
+    {% if fetch_stats %}<p class="page-meta">{{ fetch_stats }}</p>{% endif %}
   </div>
   <div class="criteria-content">
   <h2>{{ t('web.reading.score_explanation') }}</h2>
@@ -148,7 +151,7 @@
 {%- endmacro %}
 
 {#- A long list's rows in two halves. Below the lane width they read as one table; on a wide
-    sheet each half is a lane that scrolls on its own (see "Lanes" in admin.css). Call it with
+    screen each half is a lane that scrolls on its own (see "Lanes" in reading.css). Call it with
     the row as the caller's argument: {% call(row) rd.lane_rows(rows) %}...{% endcall %}. -#}
 {% macro lane_rows(rows) -%}
 {%- set half = (rows|length + 1) // 2 %}
@@ -187,11 +190,15 @@
 <span class="plate-score"><span class="plate-label">{{ t('web.dashboard.column_score') }}</span> {{ score(value) }}</span>
 {%- endmacro %}
 
-{#- One Monitor listing. A listing that is out of stock or gone reads as closed with its state. -#}
-{% macro watchlist_link(oob=False) -%}
-<a href="/watchlist" id="reading-watchlist-link"{% if oob %} hx-swap-oob="outerHTML"{% endif %}>{{ t('web.nav.watchlist') }}{% if watch_failure_count %}<span class="foot-count is-caution"><span aria-hidden="true">{{ watch_failure_count }}</span><span class="sr-only">{{ t('web.reading.reminder_failed_count', count=watch_failure_count) }}</span></span>{% endif %}</a>
+{#- The failed-reminder counts in the navigation, re-rendered with a watch control so removing a
+    lot updates them in place. -#}
+{% macro watch_badges_oob() -%}
+{%- for place in ('nav', 'tab') %}
+<span id="{{ place }}-count-watchlist" class="nav-n" hx-swap-oob="outerHTML">{% if watch_failure_count %}<span class="badge badge-attention"><span aria-hidden="true">{{ watch_failure_count }}</span><span class="sr-only">{{ t('web.reading.reminder_failed_count', count=watch_failure_count) }}</span></span>{% endif %}</span>
+{%- endfor %}
 {%- endmacro %}
 
+{#- One Monitor listing. A listing that is out of stock or gone reads as closed with its state. -#}
 {% macro listing_row(listing, channel_name='') %}
 {%- set closed = not (listing.is_present and listing.is_available) %}
 <tr class="kb-row{{ ' is-closed' if closed }}" id="listing-{{ listing.id }}" tabindex="-1" data-channel="{{ channel_name }}">
@@ -214,7 +221,7 @@
 {% endmacro %}
 
 {% macro listing_table(listings, channel_name='') %}
-<div class="tbl-wrap"><table class="tbl tbl-stack tbl-lanes">
+<div class="tbl-wrap lane-box"><table class="tbl tbl-stack tbl-lanes">
   <thead><tr><th>{{ t('web.reading.col_listing') }}</th><th>{{ t('web.reading.col_price') }}</th><th>{{ t('web.reading.col_discount') }}</th><th class="c-score">{{ t('web.dashboard.column_score') }}</th>{% if is_admin %}<th class="c-ops"><span class="sr-only">{{ t('web.feedback.prompt') }}</span></th>{% endif %}</tr></thead>
   {% call(listing) lane_rows(listings) %}{{ listing_row(listing, channel_name) }}{% endcall %}
 </table></div>
@@ -246,6 +253,31 @@
 </li>
 {% endmacro %}
 
+{#- The home page's strip: one listing or lot as a photo with the two or three facts that decide
+    whether to open it. -#}
+{% macro listing_tile(listing) %}
+<li class="tile">
+  <a class="plate-photo" href="{{ listing.open_url }}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">{{ plate_img(listing.image_url) }}
+    {%- if listing.discount_percent %}<span class="price-cut">−{{ listing.discount_percent }}%</span>{% endif %}</a>
+  <a class="tile-title" href="{{ listing.open_url }}" target="_blank" rel="noopener noreferrer">{{ listing.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
+  <p class="tile-price">
+    {%- if listing.price_label %}<span class="price-now">{{ listing.price_label }}</span>{% else %}<span class="muted">{{ t('web.monitor.price_unavailable') }}</span>{% endif %}
+    {%- if listing.discount_percent and listing.compare_at_price_label %} <s class="price-was"><span class="sr-only">{{ t('web.reading.merchant_reference') }} </span>{{ listing.compare_at_price_label }}</s>{% endif %}</p>
+  {%- if listing.change and listing.change.event_type == 'price_drop' %}<small class="chg">{{ t('web.reading.observed_price_change') }}</small>
+  {%- else %}{{ change_line(listing) }}{% endif %}
+</li>
+{% endmacro %}
+
+{% macro lot_tile(lot) %}
+<li class="tile">
+  <a class="plate-photo" href="{{ lot.open_url }}" target="_blank" rel="noopener noreferrer" tabindex="-1" aria-hidden="true">{{ plate_img(lot.image_url) }}</a>
+  <a class="tile-title" href="{{ lot.open_url }}" target="_blank" rel="noopener noreferrer">{{ lot.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
+  <p class="tile-when">{{ lot_when(lot) }}</p>
+  {%- if lot.pricing_facts %}<p class="tile-fact">{{ lot.pricing_facts[0] }}</p>{% endif %}
+  {%- if lot.reminder_failed %}<a class="lnk watch-failure" href="/watchlist#attention"><span class="st st-error">{{ t('web.reading.reminder_failed') }}</span></a>{% elif lot.is_watched %}<span class="st st-busy">{{ t('web.tracker.watching') }}</span>{% endif %}
+</li>
+{% endmacro %}
+
 {% macro listing_plates(listings, channel_name='') %}
 <ul class="plates" role="list">{% for listing in listings %}{{ listing_plate(listing, channel_name) }}{% endfor %}</ul>
 {% endmacro %}
@@ -267,7 +299,7 @@
 {% endmacro %}
 
 {% macro lot_table(lots, channel_name='') %}
-<div class="tbl-wrap"><table class="tbl tbl-stack tbl-lanes">
+<div class="tbl-wrap lane-box"><table class="tbl tbl-stack tbl-lanes">
   <thead><tr><th>{{ t('web.workspace.watch.col_lot') }}</th><th>{{ t('web.reading.col_closes') }}</th><th>{{ t('web.workspace.watch.col_price') }}</th><th class="c-score">{{ t('web.dashboard.column_score') }}</th>{% if is_admin %}<th class="c-ops"><span class="sr-only">{{ t('web.admin.form.actions') }}</span></th>{% endif %}</tr></thead>
   {% call(lot) lane_rows(lots) %}{{ lot_row(lot, channel_name) }}{% endcall %}
 </table></div>
@@ -302,11 +334,11 @@
 {%- endif -%}
 {%- endmacro %}
 
-{#- A hidden section: its numbered heading and state on one line above the sections still
-    shown, with the switch that shows it again. It keeps its id, so the rail still leads to it. -#}
+{#- A hidden section: its heading and state on one line above the sections still
+    shown, with the switch that shows it again. It keeps its id. -#}
 {% macro lane_stub(key, heading, state) -%}
 <section class="chan-sec lane-stub" id="{{ key }}" aria-labelledby="{{ key }}-h">
-  <h2 id="{{ key }}-h"><span class="no">{{ sec[key] }}</span><span>{{ heading }}</span><span class="tools"><span class="desk-state nw">{{ state }}</span>{{ lane_toggle(key, heading) }}</span></h2>
+  <h2 id="{{ key }}-h"><span>{{ heading }}</span><span class="tools"><span class="desk-state nw">{{ state }}</span>{{ lane_toggle(key, heading) }}</span></h2>
 </section>
 {%- endmacro %}
 
@@ -314,7 +346,7 @@
 {% macro view_controls() -%}
 <div class="view-ctl">
   <nav class="seg" aria-label="{{ t('web.reading.view.aria') }}">
-    {%- for value, href in view_links %}<a href="{{ href }}"{% if value == listing_view %} aria-current="page"{% endif %}>{{ t('web.reading.view.' ~ value) }}</a>{% endfor -%}
+    {%- for value, href in view_links %}<a href="{{ href }}"{% if value == listing_view %} aria-current="page"{% endif %}>{{ icon('grid' if value == 'gallery' else 'list') }}{{ t('web.reading.view.' ~ value) }}</a>{% endfor -%}
   </nav>
 </div>
 {%- endmacro %}

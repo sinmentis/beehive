@@ -2,8 +2,8 @@
     step failed in plain words; the stored technical detail stays folded underneath. -#}
 {% import "_admin_macros.html" as ui with context %}
 {% import "_research_macros.html" as rx with context %}
-<h2 id="runs"><span class="no">1.4</span><span>{{ t('web.workspace.session.title_history') }}</span>{% if history.runs %}<span class="tools">{{ t('web.workspace.session.fact_runs_value', count=history.runs|length, failed=summary.failed_run_count) }}</span>{% endif %}</h2>
-<p class="adm-lede">{{ t('web.workspace.runs.lede') }}</p>
+<h2 id="runs"><span>{{ t('web.workspace.session.title_history') }}</span>{% if history.runs %}<span class="tools">{{ t('web.workspace.session.fact_runs_value', count=history.runs|length, failed=summary.failed_run_count) }}</span>{% endif %}</h2>
+<p class="lede">{{ t('web.workspace.runs.lede') }}</p>
 {% if history.runs %}
 <div class="tbl-wrap"><table class="tbl tbl-stack">
   <thead><tr><th>{{ t('web.research.history.run') }}</th><th>{{ t('web.research.history.status') }}</th><th>{{ t('web.workspace.runs.col_started') }}</th><th>{{ t('web.research.history.duration_heading') }}</th><th>{{ t('web.research.history.work') }}</th><th>{{ t('web.workspace.runs.col_outcome') }}</th></tr></thead>

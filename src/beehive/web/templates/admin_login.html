@@ -3,11 +3,12 @@
 {% block title %}{{ t('web.title.admin_login', product=t('common.product_name')) }}{% endblock %}
 {% block body_class %}page-login{% endblock %}
 {% block shell %}
-<main id="main-content" class="adm-login">
-  <section class="adm-page" aria-labelledby="login-title">
-    <div class="adm-run"><span class="adm-brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8 20.2 7.4v9.2L12 21.2 3.8 16.6V7.4Z"/></svg>{{ t('common.product_name') }}<span class="brand-version" title="{{ t('common.version', version=app_version) }}" data-build-revision="{{ build_revision }}">v{{ app_version }}</span><span>{{ t('web.nav.admin') }}</span></span></div>
+{% from "_shell_macros.html" import brand, version with context %}
+<main id="main-content" class="solo">
+  <section class="solo-card" aria-labelledby="login-title">
+    <div class="solo-top">{{ brand() }}{{ version() }}</div>
     <h1 id="login-title">{{ t('web.admin.login.heading') }}</h1>
-    <p class="adm-meta">{{ t('web.admin.login.lede') }}</p>
+    <p class="page-meta">{{ t('web.admin.login.lede') }}</p>
     {% if expired %}{{ ui.flash(t('web.admin.login.expired'), 'info') }}{% elif reading_private and for_reading %}{{ ui.flash(t('web.admin.login.private_reading'), 'info') }}{% endif %}
     <form method="post" action="/admin/login">
       <input type="hidden" name="next" value="{{ next_path }}">

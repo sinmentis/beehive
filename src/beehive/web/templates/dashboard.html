@@ -1,7 +1,8 @@
 {% extends "reading_base.html" %}
 {% import "_reading_macros.html" as rd with context %}
+{% from "_icons.html" import icon %}
 {% block title %}{{ t('web.title.dashboard', product=t('common.product_name')) }}{% endblock %}
-{% set current_chapter = "featured" %}
+{% set current_page = "featured" %}
 {% if list_view %}
 {% if minimum_score is not none %}{% set list_label = t('web.reading.list.at_least', score=minimum_score) %}
 {% elif view == 'unread' %}{% set list_label = t('web.dashboard.state_unread') %}
@@ -14,22 +15,18 @@
 {%- if list_view %}<span class="nw">{{ text }}</span>{% else %}<a class="meta-link nw" href="{{ href }}">{{ text }}</a>{% endif -%}
 {%- endmacro %}
 
-{% macro desk_empty(section) -%}
-<div class="empty"><p>{{ section.empty_message }}</p><a class="lnk" href="{{ section.empty_href }}">{{ section.empty_link_label }}</a></div>
-{%- endmacro %}
-
 {% block content %}
-<div class="adm-head">
+<div class="page-head">
   <div>
     <h1>{{ t('web.dashboard.heading') }}</h1>
-    <p class="adm-meta" id="home-meta"><span class="nw">{{ t('web.reading.meta.window', count=featured_window_days) }}</span> · {{ count_link(t('web.reading.meta.stories', count=all_signal_count, number=all_signal_count|count(locale)), all_url) }}
+    <p class="page-meta" id="home-meta"><span class="nw">{{ t('web.reading.meta.window', count=featured_window_days) }}</span> · {{ count_link(t('web.reading.meta.stories', count=all_signal_count, number=all_signal_count|count(locale)), all_url) }}
       {%- if is_admin %} · {{ count_link(t('web.reading.meta.unread', count=unread_signal_count, number=unread_signal_count|count(locale)), unread_url) }}{% endif %} · {{ count_link(t('web.reading.meta.high', count=high_priority_count, number=high_priority_count|count(locale)), high_priority_url) }}</p>
   </div>
-  <div class="adm-actions">
-    <form class="head-search" action="/search" method="get" role="search">
+  <div class="page-actions">
+    <form class="head-search home-search" action="/search" method="get" role="search">
       <label class="sr-only" for="home-search">{{ t('web.dashboard.search_label') }}</label>
       <input class="inp" id="home-search" type="search" name="q" placeholder="{{ t('web.reading.search_placeholder') }}" aria-keyshortcuts="/" data-kb-search>
-      <button class="btn" type="submit">{{ t('web.reading.search_submit') }}</button>
+      <button class="search-go" type="submit" aria-label="{{ t('web.reading.search_submit') }}">{{ icon('search') }}</button>
     </form>
     {% if is_admin and unread_signal_count %}
     <form method="post" action="/dashboard/mark-all-read">
@@ -61,17 +58,8 @@
 </div>
 <div id="home-list" data-refocus-slot>
   {% if ranked %}
-  <div class="tbl-wrap"><table class="tbl tbl-feed tbl-lanes">
-    {{ rd.story_head(with_channel=true) }}
-    {% call(row) rd.lane_rows(ranked) %}{{ rd.story_row(row.story, 'home-list', '#home-meta,#home-seg,#toc-count-featured', row.channel_name, row.channel_id, votes=true) }}{% endcall %}
-  </table></div>
-  {% if pagination.page_count > 1 %}
-  <nav class="pager" aria-label="{{ t('web.reading.list.pager_aria') }}">
-    {% if previous_url %}<a class="btn btn-sm" href="{{ previous_url }}">{{ t('web.pagination.previous') }}</a>{% else %}<span class="btn btn-sm" aria-disabled="true">{{ t('web.pagination.previous') }}</span>{% endif %}
-    <span>{{ t('web.pagination.page_of', page=pagination.page, pages=pagination.page_count) }}</span>
-    {% if next_url %}<a class="btn btn-sm" href="{{ next_url }}">{{ t('web.pagination.next') }}</a>{% else %}<span class="btn btn-sm" aria-disabled="true">{{ t('web.pagination.next') }}</span>{% endif %}
-  </nav>
-  {% endif %}
+  {% call(row) rd.story_feed(ranked) %}{{ rd.story_item(row.story, 'home-list', '#home-meta,#home-seg,#nav-count-featured', row.channel_name, row.channel_id, votes=true) }}{% endcall %}
+  {{ rd.pager(pagination, previous_url, next_url, t('web.reading.list.pager_aria')) }}
   {% else %}
   <div class="empty home-empty" tabindex="-1" data-refocus-fallback><b>{{ t('web.dashboard.empty_signals_heading') }}</b>{{ t('web.dashboard.empty_signals_body', days=featured_window_days) }}</div>
   {% endif %}
@@ -80,87 +68,36 @@
 {% if not has_channels %}
 <div class="empty home-empty"><b>{{ t('web.dashboard.empty_channels_heading') }}</b>{{ t('web.dashboard.empty_channels_body') }}{% if is_admin %}<div><a class="btn btn-primary" href="/admin/channels/new">{{ t('web.dashboard.empty_channels_cta') }}</a></div>{% endif %}</div>
 {% endif %}
-<div class="cols desk">
+<div class="desk">
 {% for section in desk %}
-<section class="desk-sec" id="{{ section.anchor }}" aria-labelledby="{{ section.anchor }}-h" data-refocus-slot>
-  <h2 id="{{ section.anchor }}-h"><span class="no">{{ section.number }}</span><span>{{ section.name }}</span>
-    <span class="tools">
-      {% if section.kind == 'editorial' %}
-      <span class="desk-state nw">{{ t('web.reading.desk.stories', count=featured_window_days, number=section.story_total|count(locale)) }}</span>
-      {% if is_admin %}<span class="desk-state nw">{{ t('web.reading.desk.unread', count=section.story_unread, number=section.story_unread|count(locale)) }}</span>{% endif %}
+<section class="desk-sec desk-{{ section.kind }}{{ ' is-wide' if section.is_wide }}" id="{{ section.anchor }}" aria-labelledby="{{ section.anchor }}-h" data-refocus-slot>
+  <header class="desk-head">
+    <h2 id="{{ section.anchor }}-h"><a href="{{ section.href }}">{{ section.name }}</a></h2>
+    <p class="desk-state">
+      {%- if section.kind == 'editorial' %}
+      <span class="nw">{{ t('web.reading.desk.stories', count=featured_window_days, number=section.story_total|count(locale)) }}</span>
+      {% if is_admin %}<span class="nw">{{ t('web.reading.desk.unread', count=section.story_unread, number=section.story_unread|count(locale)) }}</span>{% endif %}
       {% elif section.kind == 'monitor' %}
-      <span class="desk-state nw">{{ t('web.reading.desk.listings', count=section.listing_total, number=section.listing_total|count(locale)) }}</span>
+      <span class="nw">{{ t('web.reading.desk.listings', count=section.listing_total, number=section.listing_total|count(locale)) }}</span>
       {% else %}
-      <span class="desk-state nw">{{ t('web.reading.desk.lots', count=section.lot_total, number=section.lot_total|count(locale), score=section.lot_minimum_score) }}</span>
-      {% if section.watched_total is not none %}<span class="desk-state nw">{{ t('web.reading.desk.watched', count=section.watched_total, number=section.watched_total|count(locale)) }}</span>{% endif %}
+      <span class="nw">{{ t('web.reading.desk.lots', count=section.lot_total, number=section.lot_total|count(locale), score=section.lot_minimum_score) }}</span>
+      {% if section.watched_total is not none %}<span class="nw">{{ t('web.reading.desk.watched', count=section.watched_total, number=section.watched_total|count(locale)) }}</span>{% endif %}
       {% if section.failed_reminder_count %}<a class="lnk st st-error watch-failure" href="/watchlist#attention">{{ t('web.reading.reminder_failed_count', count=section.failed_reminder_count) }}</a>{% endif %}
       {% endif %}
-      <span class="desk-state nw"{% if section.freshness_detail %} title="{{ section.freshness_detail }}"{% endif %}>{{ section.freshness }}</span>
-      <a class="btn btn-sm" href="{{ section.href }}">{{ t('web.reading.desk.open_channel') }}<span class="sr-only">: {{ section.name }}</span></a>
-    </span>
-  </h2>
-  {% if section.kind == 'editorial' %}
+      <span class="nw"{% if section.freshness_detail %} title="{{ section.freshness_detail }}"{% endif %}>{{ section.freshness }}</span>
+    </p>
+    <a class="desk-more" href="{{ section.href }}">{{ t('web.reading.desk.open_channel') }}<span class="sr-only">: {{ section.name }}</span></a>
+  </header>
   {% if section.stories %}
-  <div class="tbl-wrap"><table class="tbl tbl-feed">
-    {{ rd.story_head() }}
-    <tbody>
-      {% for story in section.stories %}{{ rd.story_row(story, section.anchor, '#home-meta,#toc-count-featured', section.name) }}{% endfor %}
-    </tbody>
-  </table></div>
+  <ol class="feed">
+    {% for story in section.stories %}{{ rd.story_item(story, section.anchor, '#home-meta,#nav-count-featured', section.name, why=section.is_wide and loop.first) }}{% endfor %}
+  </ol>
+  {% elif section.listings %}
+  <ul class="tiles" role="list">{% for listing in section.listings %}{{ rd.listing_tile(listing) }}{% endfor %}</ul>
+  {% elif section.lots %}
+  <ul class="tiles" role="list">{% for lot in section.lots %}{{ rd.lot_tile(lot) }}{% endfor %}</ul>
   {% else %}
-  {{ desk_empty(section) }}
-  {% endif %}
-  {% elif section.kind == 'monitor' %}
-  {% if section.listings %}
-  <div class="tbl-wrap"><table class="tbl tbl-stack">
-    <thead><tr><th>{{ t('web.reading.col_listing') }}</th><th>{{ t('web.reading.col_price') }}</th><th>{{ t('web.reading.col_discount') }}</th><th class="c-score">{{ t('web.dashboard.column_score') }}</th></tr></thead>
-    <tbody>
-      {% for listing in section.listings %}
-      <tr>
-        <td class="c-lot c-wide"><div class="lot">
-          {{ rd.thumb(listing.image_url) }}
-          <a class="lot-title" href="{{ listing.open_url }}" target="_blank" rel="noopener noreferrer">{{ listing.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
-          {% if listing.vendor %}<span class="lot-where">{{ listing.vendor }}</span>{% endif %}
-        </div></td>
-        <td class="c-price-now" data-label="{{ t('web.reading.col_price') }}">
-          {%- if listing.price_label %}<span class="price-now">{{ listing.price_label }}</span>{% else %}<span class="muted">—</span>{% endif %}
-          {{- rd.reference_price(listing) }}
-          {{- rd.change_line(listing) }}
-        </td>
-        <td class="c-discount" data-label="{{ t('web.reading.col_discount') }}">{{ rd.reference_discount(listing.discount_percent) }}</td>
-        <td class="c-score" data-label="{{ t('web.dashboard.column_score') }}">{{ rd.score(listing.ai_score) }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table></div>
-  {% else %}
-  {{ desk_empty(section) }}
-  {% endif %}
-  {% else %}
-  {% if section.lots %}
-  <div class="tbl-wrap"><table class="tbl tbl-stack">
-    <thead><tr><th>{{ t('web.workspace.watch.col_lot') }}</th><th>{{ t('web.reading.col_closes') }}</th><th>{{ t('web.workspace.watch.col_price') }}</th><th class="c-score">{{ t('web.dashboard.column_score') }}</th></tr></thead>
-    <tbody>
-      {% for lot in section.lots %}
-      <tr>
-        <td class="c-lot c-wide"><div class="lot">
-          {{ rd.thumb(lot.image_url) }}
-          <a class="lot-title" href="{{ lot.open_url }}" target="_blank" rel="noopener noreferrer">{{ lot.title }}<span class="sr-only">{{ t('web.item.opens_new_window') }}</span></a>
-          {% if lot.context %}<span class="lot-where">{{ lot.context }}</span>{% endif %}
-        </div></td>
-        <td class="c-when c-words" data-label="{{ t('web.reading.col_closes') }}">
-          {%- if lot.deadline %}<span class="nw">{{ lot.deadline_relative_label }}</span><small class="nw">{{ lot.deadline|short_time }}</small>{% else %}<span class="muted">{{ t('web.tracker.no_deadline') }}</span>{% endif %}
-          {%- if lot.reminder_failed %}<a class="rem lnk watch-failure" href="/watchlist#attention"><span class="st st-error">{{ t('web.reading.reminder_failed') }}</span></a>{% elif lot.is_watched %}<span class="rem"><span class="st st-busy">{{ t('web.tracker.watching') }}</span></span>{% endif -%}
-        </td>
-        <td class="c-price" data-label="{{ t('web.workspace.watch.col_price') }}">{% if lot.pricing_facts %}<div class="kv">{% for fact in lot.pricing_facts %}<span>{{ fact }}</span>{% endfor %}</div>{% else %}<span class="muted">—</span>{% endif %}</td>
-        <td class="c-score" data-label="{{ t('web.dashboard.column_score') }}">{{ rd.score(lot.ai_score) }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table></div>
-  {% else %}
-  {{ desk_empty(section) }}
-  {% endif %}
+  <div class="empty"><p>{{ section.empty_message }}</p><a class="lnk" href="{{ section.empty_href }}">{{ section.empty_link_label }}</a></div>
   {% endif %}
 </section>
 {% endfor %}

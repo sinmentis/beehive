@@ -107,8 +107,6 @@ from beehive.web.formatting import (
 from beehive.web.link_safety import safe_external_href
 from beehive.web.home import build_channel_desk, build_ranked_stories
 from beehive.web.reading import (
-    channel_chapter_number,
-    number_sections,
     reading_channels,
     render_reading,
 )
@@ -817,14 +815,14 @@ def channel_drilldown(
         ),
         **_read_batch_context(request, conn, read_batch if is_admin else None, now),
     }
-    sections: list[tuple[str, str, str]] = []
+    sections: list[str] = []
     if isinstance(page, EditorialPage):
         if page.folded_pagination.page == 1:
-            sections.append(("top", t.text("web.channel.priority_heading"), "#top"))
+            sections.append("top")
         # A later page keeps its section when it has emptied (its last unread story was just
         # read), so the reader still has the pager back.
         if page.folded or page.folded_pagination.page > 1:
-            sections.append(("more", t.text("web.channel.folded_heading"), "#more"))
+            sections.append("more")
         if page.folded_pagination.has_previous:
             context["editorial_previous_url"] = _editorial_page_url(
                 page,
@@ -849,9 +847,9 @@ def channel_drilldown(
             + len(page.categories) + len(page.excluded_categories)
             + len(page.excluded_sources) + len(page.excluded_vendors) + len(page.excluded_genders)
         )
-        sections.append(("available", t.text("web.monitor.available_heading"), "#available"))
+        sections.append("available")
         if page.history_pagination.total:
-            sections.append(("history", t.text("web.monitor.unavailable_heading"), "#history"))
+            sections.append("history")
         context["source_choices"] = [
             {
                 "value": option,
@@ -918,13 +916,13 @@ def channel_drilldown(
             page.minimum_score is not None, page.maximum_price is not None,
         ))
         if page.watched:
-            sections.append(("watched", t.text("web.tracker.watched_heading"), "#watched"))
+            sections.append("watched")
         if page.ending_pagination.total:
-            sections.append(("ending", t.text("web.tracker.ending_heading"), "#ending"))
+            sections.append("ending")
         if page.upcoming_pagination.total:
-            sections.append(("upcoming", t.text("web.tracker.upcoming_heading"), "#upcoming"))
+            sections.append("upcoming")
         if page.history_pagination.total:
-            sections.append(("history", t.text("web.tracker.history_heading"), "#history"))
+            sections.append("history")
         context["open_total"] = (
             len(page.watched) + page.ending_pagination.total + page.upcoming_pagination.total
         )
@@ -964,21 +962,14 @@ def channel_drilldown(
                 history_page=page.history_pagination.page + 1,
                 display=display,
             )
-    toc_sections, section_numbers = number_sections(
-        channel_chapter_number(channels, channel_id), sections
-    )
-    context.update(
-        current_chapter=f"channel-{channel_id}",
-        toc_sections=toc_sections,
-        sec=section_numbers,
-    )
+    context.update(current_page=f"channel-{channel_id}", sections=sections)
     if prefs is not None:
         context.update(_listing_display_links(request, prefs))
-    # A news Channel's two parts and a tracker's open lots sit side by side on a wide sheet, and
+    # A news Channel's two parts and a tracker's open lots sit side by side on a wide screen, and
     # the reader can hide any but the last so the rest take the width.
     present = [
         key
-        for key, _label, _anchor in sections
+        for key in sections
         if isinstance(page, (EditorialPage, TrackerPage)) and key != "history"
     ]
     lanes = resolve_hidden_sections(
@@ -1476,7 +1467,7 @@ def search(
     csrf_token = session["csrf_token"] if is_admin else None
     now = datetime.now(timezone.utc)
     channels = reading_channels(conn, is_owner=is_admin)
-    # The page's hits, newest first, sorted into one section per Channel in rail order. Each
+    # The page's hits, newest first, sorted into one section per Channel in navigation order. Each
     # section uses its Channel's own rows: stories, listings or lots.
     hits_by_channel: dict[int, list[dict]] = {}
     for item in items:
@@ -1507,15 +1498,12 @@ def search(
                 "href": f"/channels/{channel['id']}?{urlencode(channel_query)}",
             }
         )
-    toc_sections, section_numbers = number_sections(
-        1, [(section["anchor"], section["name"], f"#{section['anchor']}") for section in sections]
-    )
 
     total = sum(totals.values())
     pagination = Pagination(page=page, per_page=_SEARCH_PAGE_SIZE, total=total)
     previous_url = _search_url(q, pagination.previous_page) if pagination.has_previous else None
     next_url = _search_url(q, page + 1) if pagination.has_next else None
-    # Each Channel's hits sit side by side on a wide sheet; the reader can hide a Channel's.
+    # Each Channel's hits sit side by side on a wide screen; the reader can hide a Channel's.
     present = [section["anchor"] for section in sections]
     lanes = resolve_hidden_sections(request, page="search", present=present, hide=hide, show=show)
     response = render_reading(
@@ -1525,8 +1513,6 @@ def search(
         {
             **_lane_context(request, present, lanes),
             "sections": sections,
-            "sec": section_numbers,
-            "toc_sections": toc_sections,
             "query": q,
             "total": total,
             "pagination": pagination,
@@ -1611,11 +1597,6 @@ def archive(
     )
     days = _archive_days(groups, day_totals, t)
     channels = reading_channels(conn, is_owner=is_admin)
-    # The Archive is the rail's last chapter; its sections are the days on this page.
-    toc_sections, section_numbers = number_sections(
-        len(channels) + 2,
-        [(day["key"], f"{day['key']} {day['label']}", f"#{day['anchor']}") for day in days],
-    )
     pagination = Pagination(page=page, per_page=_ARCHIVE_PAGE_SIZE, total=total)
 
     def page_url(target: int) -> str:
@@ -1634,8 +1615,6 @@ def archive(
         "archive.html",
         {
             "days": days,
-            "sec": section_numbers,
-            "toc_sections": toc_sections,
             "channels": [channel for channel in channels if channel["kind"] == "editorial"],
             "total": total,
             "pagination": pagination,
@@ -1714,34 +1693,12 @@ def _brief_item(
     )[0]
 
 
-def _brief_chapter(
-    channels: list[dict], origin: str | None, channel_id: int | None
-) -> tuple[str, int]:
-    """The rail chapter a brief sits in and its number: the Channel it was opened from, the
-    Archive, or Featured."""
+def _brief_page_key(origin: str | None, channel_id: int | None) -> str:
+    """The navigation entry a brief sits under: the Channel it was opened from, the Archive, or
+    Featured."""
     if origin == "channel" and channel_id is not None:
-        return f"channel-{channel_id}", channel_chapter_number(channels, channel_id)
-    if origin == "archive":
-        return "archive", len(channels) + 2
-    return "featured", 1
-
-
-def _brief_sections(
-    t: Localizer, context: dict, chapter_number: int
-) -> tuple[list[tuple[str, str, str]], dict[str, str]]:
-    """A brief's numbered sections under its chapter: a finished brief's five parts, or else the
-    one status section that says where it stands."""
-    if context["brief"] is not None:
-        sections = [
-            ("bottom_line", t.text("web.deep_read.section_bottom_line"), "#brief-bottom-line"),
-            ("findings", t.text("web.deep_read.section_key_findings"), "#brief-findings"),
-            ("why", t.text("web.deep_read.section_why_it_matters"), "#brief-why"),
-            ("figures", t.text("web.deep_read.section_important_figures"), "#brief-figures"),
-            ("source", t.text("web.reading.col_source"), "#brief-source"),
-        ]
-    else:
-        sections = [("status", t.text("web.deep_read.eyebrow"), "#deep-read-status")]
-    return number_sections(chapter_number, sections)
+        return f"channel-{channel_id}"
+    return "archive" if origin == "archive" else "featured"
 
 
 @router.post("/items/{item_id}/deep-read")
@@ -1817,10 +1774,7 @@ def deep_read_brief(
     )
 
     channels = reading_channels(conn, is_owner=is_owner)
-    context["current_chapter"], chapter_number = _brief_chapter(
-        channels, resolved_origin, resolved_channel_id
-    )
-    context["toc_sections"], context["sec"] = _brief_sections(t, context, chapter_number)
+    context["current_page"] = _brief_page_key(resolved_origin, resolved_channel_id)
     return render_reading(
         request, t, "deep_read_brief.html", context, is_owner=is_owner, channels=channels
     )
@@ -1859,12 +1813,6 @@ def deep_read_brief_status(
     )
 
     templates = request.app.state.templates
-    # Each poll re-renders the status section with its numbered heading, so it is numbered the
-    # same way as on the page.
-    _, chapter_number = _brief_chapter(
-        reading_channels(conn, is_owner=is_owner), resolved_origin, resolved_channel_id
-    )
-    _, context["sec"] = _brief_sections(t, context, chapter_number)
     response = templates.TemplateResponse(request, "_deep_read_status.html", context)
     # Ready is terminal regardless of whether the cached result later turns out to parse (a
     # malformed cache still stops polling -- the brief page itself renders the localized
